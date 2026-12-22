@@ -1,0 +1,182 @@
+{
+  "session_id": "demo-ncert-jesc111-p176",
+  "filename": "NCERT_Class10_Science_Ch11_p176.pdf",
+  "page_count": 1,
+  "pages": [
+    {
+      "page_number": 176,
+      "width_px": 2400,
+      "height_px": 3270,
+      "clean_page_image_path": "/demo/jesc111_p6_clean.png",
+      "clean_page_url": "/demo/jesc111_p6_clean.png",
+      "crops": [
+        {
+          "region_id": "p001_r02",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 151,
+            "y1": 261,
+            "x2": 909,
+            "y2": 1271
+          },
+          "image_path": "/demo/jesc111_p6_fig11_3.png",
+          "image_width": 758,
+          "image_height": 1010,
+          "caption_text": "Figure 11.3 V–I graph for a nichrome wire",
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/jesc111_p6_fig11_3.png",
+          "order_index": 0
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "blk_p176_fig11_3",
+          "page_number": 176,
+          "order_index": 0,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r02",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 151,
+              "y1": 261,
+              "x2": 909,
+              "y2": 1271
+            },
+            "image_path": "/demo/jesc111_p6_fig11_3.png",
+            "image_width": 758,
+            "image_height": 1010,
+            "caption_text": "Figure 11.3 V–I graph for a nichrome wire",
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/jesc111_p6_fig11_3.png",
+            "order_index": 0
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "plot",
+            "title": "V–I graph for a nichrome wire",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [
+              {
+                "name": "x",
+                "label": "Current (I)",
+                "unit": "A",
+                "range_min": 0.0,
+                "range_max": 0.6,
+                "ticks": [
+                  "0",
+                  "0.1",
+                  "0.2",
+                  "0.3",
+                  "0.4",
+                  "0.5",
+                  "0.6"
+                ]
+              },
+              {
+                "name": "y",
+                "label": "Potential difference (V)",
+                "unit": "V",
+                "range_min": 0.0,
+                "range_max": 1.6,
+                "ticks": [
+                  "0",
+                  "0.4",
+                  "0.8",
+                  "1.2",
+                  "1.6"
+                ]
+              }
+            ],
+            "curves": [
+              {
+                "label": "Nichrome wire V–I line",
+                "description": "Straight line passing through the origin (0, 0).",
+                "trend": "linear increasing",
+                "key_points": [
+                  "(0, 0)"
+                ]
+              }
+            ],
+            "key_trends": [
+              "Potential difference V increases linearly with current I at constant temperature.",
+              "The straight line passes through the origin, confirming constant ratio V/I = R."
+            ],
+            "labels": [
+              "Figure 11.3",
+              "Potential difference (V)",
+              "Current (A)"
+            ],
+            "summary_en": "A straight-line V–I graph passing through the origin for a nichrome wire. As current I on the horizontal axis increases, potential difference V on the vertical axis increases proportionally, illustrating Ohm's law.",
+            "summary_hi": "निक्रोम तार के लिए मूल बिंदु से गुजरने वाला सरल रेखा V–I ग्राफ़। क्षैतिज अक्ष पर धारा I बढ़ने के साथ ऊर्ध्वाधर अक्ष पर विभवांतर V समानुपाती रूप से बढ़ता है, जो ओम के नियम को दर्शाता है।"
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p176_eq_11_5",
+          "page_number": 176,
+          "order_index": 1,
+          "block_type": "equation",
+          "source_crop": null,
+          "text_en": null,
+          "text_hi": null,
+          "diagram": null,
+          "table": null,
+          "equation": {
+            "latex": "V = I R",
+            "domain": "physics_units",
+            "spoken_en": "V equals I times R, where R is the constant resistance of the conductor in ohms.",
+            "spoken_hi": "V बराबर I गुणा R, जहाँ R ओम में चालक का नियत प्रतिरोध है।",
+            "steps": [
+              {
+                "latex": "V \\propto I",
+                "explanation_en": "Ohm's law (11.4)",
+                "explanation_hi": "ओम का नियम (11.4)"
+              },
+              {
+                "latex": "V = I R",
+                "explanation_en": "Proportionality constant R (11.5)",
+                "explanation_hi": "समानुपातिक स्थिरांक R (11.5)"
+              },
+              {
+                "latex": "R = \\frac{V}{I}",
+                "explanation_en": "Resistance definition (11.6)",
+                "explanation_hi": "प्रतिरोध की परिभाषा (11.6)"
+              }
+            ],
+            "is_multi_step": true
+          },
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        }
+      ]
+    }
+  ],
+  "processing_ms": 0.0,
+  "warnings": []
+}

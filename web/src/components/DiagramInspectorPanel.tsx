@@ -1,0 +1,775 @@
+"use client";
+
+import {
+  ChevronDown,
+  ChevronRight,
+  Contrast,
+  Play,
+  RotateCcw,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { MathView } from "@/components/MathView";
+import { VerificationBadge } from "@/components/VerificationBadge";
+import {
+  buildSemanticTree,
+  getBlockHeadline,
+  getCropImageUrl,
+  getShortChipLabel,
+  type SemanticTreeRow,
+} from "@/lib/readingOrder";
+import type { LanguageCode, PageBlock, TutorTourStep } from "@/types/stemsense";
+
+interface DiagramInspectorPanelProps {
+  block: PageBlock | null;
+  inspectableBlocks: PageBlock[];
+  lang: LanguageCode;
+  tourSteps: TutorTourStep[];
+  activeTourStepIndex: number;
+  isTourActive: boolean;
+  tourComplete: boolean;
+  pausedAtDiagram: boolean;
+  isActiveSpeechNode: boolean;
+  focusTrigger: number;
+  onSelectInspectable: (block: PageBlock) => void;
+  onPlayTourStep: (stepIndex: number, block: PageBlock) => void;
+  onReplayDiagramTour: (block: PageBlock) => void;
+  onPrevTourStep: () => void;
+  onRepeatTourStep: () => void;
+  onNextTourStep: () => void;
+  onSpeakRawRow: (row: SemanticTreeRow, block: PageBlock) => void;
+  onContinueReading: () => void;
+  onReturnToPage: () => void;
+  onExploreStateChange?: (exploring: boolean) => void;
+}
+
+function buildDeduplicatedChipLabels(
+  items: PageBlock[],
+  lang: LanguageCode
+): Map<string, string> {
+  const baseLabels = items.map((item) => getShortChipLabel(item, lang));
+  const counts = new Map<string, number>();
+  for (const lbl of baseLabels) {
+    counts.set(lbl, (counts.get(lbl) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  const result = new Map<string, string>();
+  items.forEach((item, idx) => {
+    const lbl = baseLabels[idx];
+    const total = counts.get(lbl) ?? 1;
+    if (total > 1) {
+      const n = (seen.get(lbl) ?? 0) + 1;
+      seen.set(lbl, n);
+      result.set(item.block_id, `${lbl} (${n})`);
+    } else {
+      result.set(item.block_id, lbl);
+    }
+  });
+  return result;
+}
+
+export function DiagramInspectorPanel({
+  block,
+  inspectableBlocks,
+  lang,
+  tourSteps,
+  activeTourStepIndex,
+  isTourActive,
+  tourComplete,
+  pausedAtDiagram,
+  isActiveSpeechNode,
+  focusTrigger,
+  onSelectInspectable,
+  onPlayTourStep,
+  onReplayDiagramTour,
+  onPrevTourStep,
+  onRepeatTourStep,
+  onNextTourStep,
+  onSpeakRawRow,
+  onContinueReading,
+  onReturnToPage,
+  onExploreStateChange,
+}: DiagramInspectorPanelProps) {
+  const panelBaseId = useId();
+  const [zoom, setZoom] = useState(1);
+  const [inverted, setInverted] = useState(false);
+  const [rawOpen, setRawOpen] = useState(false);
+  const [focusedRowId, setFocusedRowId] = useState("grp-overview");
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const stepRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const panelRef = useRef<HTMLElement | null>(null);
+  const continueBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevTourCompleteRef = useRef(tourComplete);
+  const activeTourStepIndexRef = useRef(activeTourStepIndex);
+
+  useEffect(() => {
+    activeTourStepIndexRef.current = activeTourStepIndex;
+  }, [activeTourStepIndex]);
+
+  const chipLabels = useMemo(
+    () => buildDeduplicatedChipLabels(inspectableBlocks, lang),
+    [inspectableBlocks, lang]
+  );
+
+  const allRows = useMemo(
+    () => (block ? buildSemanticTree(block, lang) : []),
+    [block, lang]
+  );
+
+  const blockId = block?.block_id ?? null;
+  const blockType = block?.block_type ?? null;
+
+  useEffect(() => {
+    setZoom(1);
+    setRawOpen(false);
+    setFocusedRowId("grp-overview");
+    if (!blockId) return;
+    if (blockType === "diagram") {
+      setCollapsedGroups(new Set(["grp-overview", "grp-labels", "grp-connections"]));
+    } else if (blockType === "table") {
+      setCollapsedGroups(new Set(["grp-overview", "grp-table-headers"]));
+    } else {
+      setCollapsedGroups(new Set());
+    }
+  }, [blockId, blockType]);
+
+  const visibleRows = useMemo(
+    () => allRows.filter((row) => !row.parentId || !collapsedGroups.has(row.parentId)),
+    [allRows, collapsedGroups]
+  );
+
+  const treeSetMeta = useMemo(() => {
+    const groups = new Map<string, SemanticTreeRow[]>();
+    for (const row of visibleRows) {
+      const key = row.parentId ?? "__root__";
+      const list = groups.get(key) ?? [];
+      list.push(row);
+      groups.set(key, list);
+    }
+    const meta = new Map<string, { setSize: number; posInSet: number }>();
+    groups.forEach((list) => {
+      list.forEach((row, idx) => {
+        meta.set(row.id, { setSize: list.length, posInSet: idx + 1 });
+      });
+    });
+    return meta;
+  }, [visibleRows]);
+
+  const activeRowIndex = useMemo(() => {
+    const idx = visibleRows.findIndex((r) => r.id === focusedRowId);
+    return idx >= 0 ? idx : 0;
+  }, [visibleRows, focusedRowId]);
+
+  const activeRow = visibleRows[activeRowIndex] ?? visibleRows[0] ?? null;
+
+  useEffect(() => {
+    if (focusTrigger <= 0) return;
+    const timer = window.setTimeout(() => {
+      const targetStep = stepRefs.current.get(Math.max(0, activeTourStepIndexRef.current));
+      if (targetStep) {
+        targetStep.focus({ preventScroll: false });
+      } else {
+        panelRef.current?.focus();
+      }
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [focusTrigger]);
+
+  useEffect(() => {
+    if (!isTourActive || activeTourStepIndex < 0) return;
+    const el = stepRefs.current.get(activeTourStepIndex);
+    if (!el) return;
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({
+      block: "nearest",
+      behavior: prefersReduced ? "auto" : "smooth",
+    });
+  }, [isTourActive, activeTourStepIndex]);
+
+  useEffect(() => {
+    const wasComplete = prevTourCompleteRef.current;
+    prevTourCompleteRef.current = tourComplete;
+    if (tourComplete && !wasComplete && tourSteps.length > 0) {
+      const timer = window.setTimeout(() => {
+        continueBtnRef.current?.focus();
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+  }, [tourComplete, tourSteps.length]);
+
+  const moveRawFocus = (nextIdx: number, speakNow: boolean) => {
+    if (!block || visibleRows.length === 0) return;
+    const clamped = Math.max(0, Math.min(visibleRows.length - 1, nextIdx));
+    const target = visibleRows[clamped];
+    setFocusedRowId(target.id);
+    itemRefs.current.get(target.id)?.focus();
+    if (speakNow) onSpeakRawRow(target, block);
+  };
+
+  const toggleGroup = (groupId: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  };
+
+  const handleTreeKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    row: SemanticTreeRow,
+    idx: number
+  ) => {
+    if (!block) return;
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        moveRawFocus(idx + 1, true);
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        moveRawFocus(idx - 1, true);
+        break;
+      case "Home":
+        e.preventDefault();
+        moveRawFocus(0, true);
+        break;
+      case "End":
+        e.preventDefault();
+        moveRawFocus(visibleRows.length - 1, true);
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        if (row.hasChildren && collapsedGroups.has(row.id)) toggleGroup(row.id);
+        else if (row.hasChildren) moveRawFocus(idx + 1, true);
+        else onSpeakRawRow(row, block);
+        break;
+      case "ArrowLeft":
+        e.preventDefault();
+        if (row.hasChildren && !collapsedGroups.has(row.id)) toggleGroup(row.id);
+        else if (row.parentId) {
+          const parentIdx = visibleRows.findIndex((r) => r.id === row.parentId);
+          if (parentIdx >= 0) moveRawFocus(parentIdx, true);
+        }
+        break;
+      case "Enter":
+      case " ":
+        e.preventDefault();
+        e.stopPropagation();
+        onSpeakRawRow(row, block);
+        break;
+      case "Escape":
+        e.preventDefault();
+        e.stopPropagation();
+        onReturnToPage();
+        break;
+      default:
+        break;
+    }
+  };
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIdx: number) => {
+    if (inspectableBlocks.length <= 1) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") {
+      nextIdx = (currentIdx + 1) % inspectableBlocks.length;
+    } else if (e.key === "ArrowLeft") {
+      nextIdx = (currentIdx - 1 + inspectableBlocks.length) % inspectableBlocks.length;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = inspectableBlocks.length - 1;
+    }
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      const target = inspectableBlocks[nextIdx];
+      onSelectInspectable(target);
+      tabRefs.current.get(target.block_id)?.focus();
+    }
+  };
+
+  if (!block) {
+    return (
+      <aside
+        aria-label={lang === "hi" ? "आरेख गाइडेड टूर" : "Guided diagram tour"}
+        className="border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 lg:h-full flex flex-col"
+      >
+        <h2 className="text-base font-bold text-[var(--ink-primary)]">
+          {lang === "hi" ? "गाइडेड टूर" : "Guided Tour"}
+        </h2>
+        <p className="text-sm text-[var(--ink-secondary)] mt-2">
+          {lang === "hi"
+            ? "इस पृष्ठ पर अभी कोई आरेख, तालिका या समीकरण उपलब्ध नहीं है।"
+            : "No diagrams, tables, or equations detected on this page yet."}
+        </p>
+      </aside>
+    );
+  }
+
+  const cropUrl = getCropImageUrl(block.source_crop);
+  const headline = getBlockHeadline(block, lang);
+  const clampedStepIdx =
+    activeTourStepIndex >= 0 && activeTourStepIndex < tourSteps.length
+      ? activeTourStepIndex
+      : 0;
+  const activeStep = tourSteps[clampedStepIdx] ?? null;
+  const hasMultipleTabs = inspectableBlocks.length > 1;
+  const tabPanelId = `${panelBaseId}-tabpanel`;
+  const activeTabId = `${panelBaseId}-tab-${block.block_id}`;
+  const warnings =
+    block.verification
+      ? lang === "hi"
+        ? block.verification.warnings_hi
+        : block.verification.warnings_en
+      : [];
+
+  return (
+    <aside
+      ref={panelRef}
+      tabIndex={-1}
+      onFocus={() => onExploreStateChange?.(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          onExploreStateChange?.(false);
+        }
+      }}
+      aria-label={
+        lang === "hi"
+          ? `${headline} गाइडेड टूर`
+          : `${headline} guided tour`
+      }
+      className={`border-2 bg-[var(--bg-surface)] flex flex-col lg:h-full lg:min-h-0 lg:overflow-hidden ${
+        isTourActive || pausedAtDiagram
+          ? "border-[var(--accent)]"
+          : "border-[var(--border-strong)]"
+      }`}
+    >
+      {/* Header */}
+      <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex flex-col gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 basis-[180px]">
+            <h2 className="text-base font-bold text-[var(--ink-primary)] leading-snug break-words">
+              {headline}
+            </h2>
+            <p className="mono-data text-xs text-[var(--ink-secondary)] mt-0.5">
+              {tourSteps.length > 0
+                ? isTourActive && activeTourStepIndex >= 0
+                  ? lang === "hi"
+                    ? `गाइडेड टूर · चरण ${clampedStepIdx + 1} / ${tourSteps.length}`
+                    : `Guided Tour · Step ${clampedStepIdx + 1} of ${tourSteps.length}`
+                  : lang === "hi"
+                    ? `गाइडेड टूर · ${tourSteps.length} चरण`
+                    : `Guided Tour · ${tourSteps.length} steps`
+                : lang === "hi"
+                  ? "आरेख विवरण"
+                  : "Figure details"}
+            </p>
+          </div>
+          <div className="shrink-0">
+            <VerificationBadge
+              verification={block.verification}
+              lang={lang}
+              showWarnings={false}
+            />
+          </div>
+        </div>
+
+        {/* Deduplicated switcher when page has multiple figures/tables/equations */}
+        {hasMultipleTabs && (
+          <div
+            role="tablist"
+            aria-label={lang === "hi" ? "आरेख व तालिका चुनें" : "Select diagram, table, or equation"}
+            className="flex flex-wrap gap-1.5 pt-1"
+          >
+            {inspectableBlocks.map((item, idx) => {
+              const selected = item.block_id === block.block_id;
+              return (
+                <button
+                  key={item.block_id}
+                  id={`${panelBaseId}-tab-${item.block_id}`}
+                  ref={(el) => {
+                    if (el) tabRefs.current.set(item.block_id, el);
+                    else tabRefs.current.delete(item.block_id);
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={tabPanelId}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => onSelectInspectable(item)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className={`mono-data text-xs font-bold min-h-8 px-2.5 py-1 border-[1.5px] transition-colors ${
+                    selected
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
+                      : "bg-[var(--bg-surface)] text-[var(--ink-primary)] border-[var(--border-muted)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  {chipLabels.get(item.block_id) ?? getShortChipLabel(item, lang)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Optional pause banner if user explicitly turned Pause at Diagrams ON */}
+        {pausedAtDiagram && (
+          <div className="border-[1.5px] border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold text-[var(--ink-primary)]">
+              {lang === "hi"
+                ? "आरेख पर रुका हुआ है — 1/2/3 से चरण सुनें"
+                : "Paused at figure — press 1/2/3 for steps"}
+            </p>
+            <button
+              type="button"
+              onClick={onContinueReading}
+              className="min-h-8 inline-flex items-center gap-1.5 px-2.5 py-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 transition-opacity"
+            >
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{lang === "hi" ? "आगे पढ़ें (3)" : "Continue (3)"}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Scrollable Body */}
+      <div
+        id={hasMultipleTabs ? tabPanelId : undefined}
+        role={hasMultipleTabs ? "tabpanel" : undefined}
+        aria-labelledby={hasMultipleTabs ? activeTabId : undefined}
+        className="flex-1 overflow-y-auto flex flex-col"
+      >
+        {/* Compact cropped preview */}
+        {cropUrl && (
+          <div className="border-b border-[var(--border-muted)] bg-[var(--bg-plate)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="mono-data text-xs font-bold text-[var(--ink-secondary)]">
+                {block.source_crop
+                  ? `${block.source_crop.image_width}×${block.source_crop.image_height}px`
+                  : lang === "hi"
+                    ? "आरेख झलक"
+                    : "Diagram preview"}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
+                  disabled={zoom <= 1}
+                  className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                  aria-label={lang === "hi" ? "ज़ूम कम करें" : "Zoom out"}
+                >
+                  <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <span className="mono-data text-xs font-bold px-1.5 min-w-[42px] text-center text-[var(--ink-primary)]">
+                  {zoom.toFixed(zoom === 1 ? 0 : 2)}×
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                  disabled={zoom >= 3}
+                  className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                  aria-label={lang === "hi" ? "ज़ूम बढ़ाएँ" : "Zoom in"}
+                >
+                  <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInverted((v) => !v)}
+                  aria-pressed={inverted}
+                  className={`min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] text-xs mono-data font-bold transition-colors ${
+                    inverted
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
+                      : "bg-[var(--bg-surface)] text-[var(--ink-primary)] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                  aria-label={lang === "hi" ? "रंग उलटें" : "Invert diagram colors"}
+                >
+                  <Contrast className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === "hi" ? "उलट" : "Invert"}</span>
+                </button>
+                {zoom > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setZoom(1)}
+                    className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                    aria-label={lang === "hi" ? "आकार रीसेट करें" : "Reset zoom"}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-auto h-[156px] flex items-center justify-center p-1.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={cropUrl}
+                alt={block.source_crop?.caption_text || headline}
+                style={
+                  zoom === 1
+                    ? { filter: inverted ? "invert(1) hue-rotate(180deg)" : "none" }
+                    : {
+                        transform: `scale(${zoom})`,
+                        transformOrigin: "top center",
+                        filter: inverted ? "invert(1) hue-rotate(180deg)" : "none",
+                      }
+                }
+                className={
+                  zoom === 1
+                    ? "max-h-[142px] w-auto max-w-full object-contain block select-none"
+                    : "max-w-full h-auto block select-none"
+                }
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Verification warnings if any (static metadata note, not role="alert") */}
+        {warnings.length > 0 && (
+          <div
+            role="note"
+            className="mx-3 mt-3 border-[1.5px] border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] px-3 py-2 text-xs"
+          >
+            {warnings.map((w, idx) => (
+              <p key={idx}>{w}</p>
+            ))}
+          </div>
+        )}
+
+        {/* End-of-tour prompt: continue reading page OR replay diagram */}
+        {tourComplete && tourSteps.length > 0 && (
+          <div
+            aria-live="off"
+            className="mx-3 mt-3 border-2 border-[var(--accent)] bg-[var(--accent-soft)] p-3 flex flex-col gap-2"
+          >
+            <p className="text-xs font-bold text-[var(--ink-primary)]">
+              {lang === "hi"
+                ? "आरेख टूर पूरा हुआ। आगे का पृष्ठ पढ़ें या इस आरेख को फिर समझाएँ?"
+                : "Tour finished. Continue reading the page, or replay this diagram?"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                ref={continueBtnRef}
+                type="button"
+                onClick={onContinueReading}
+                className="min-h-8 h-8 px-3 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90"
+              >
+                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === "hi" ? "आगे पढ़ें (3)" : "Continue Page (3)"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onReplayDiagramTour(block)}
+                className="min-h-8 h-8 px-3 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === "hi" ? "फिर समझाएँ (2)" : "Replay Diagram (2)"}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Primary View: Continuous Guided Audio Tour */}
+        <div className="p-3 flex flex-col gap-2">
+          {tourSteps.length > 0 ? (
+            <ol
+              aria-label={lang === "hi" ? "आरेख टूर चरण" : "Guided tour steps"}
+              className="flex flex-col gap-2"
+            >
+              {tourSteps.map((step, idx) => {
+                const isCurrent = isTourActive && idx === activeTourStepIndex;
+                return (
+                  <li key={`${block.block_id}-step-${idx}`}>
+                    <button
+                      ref={(el) => {
+                        if (el) stepRefs.current.set(idx, el);
+                        else stepRefs.current.delete(idx);
+                      }}
+                      type="button"
+                      aria-current={isCurrent ? "step" : undefined}
+                      onClick={() => onPlayTourStep(idx, block)}
+                      className={`w-full text-left px-3 py-2.5 border-[1.5px] transition-colors flex items-start gap-2.5 ${
+                        isCurrent
+                          ? "border-[var(--accent)] border-l-[4px] bg-[var(--accent-soft)] text-[var(--ink-primary)]"
+                          : "border-[var(--border-muted)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <span
+                        className={`mono-data text-xs font-bold w-6 h-6 shrink-0 inline-flex items-center justify-center border ${
+                          isCurrent
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                            : "border-[var(--border-strong)] bg-[var(--bg-chrome)] text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold leading-snug">
+                          {step.title}
+                        </span>
+                        <span className="block text-xs text-[var(--ink-secondary)] leading-relaxed mt-1">
+                          {step.narration}
+                        </span>
+                      </span>
+                      {isCurrent && (
+                        <Volume2
+                          className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p className="text-sm text-[var(--ink-secondary)] px-1 py-2">
+              {lang === "hi"
+                ? "इस आइटम के लिए सीधी व्याख्या बाईं ओर पढ़ी जाएगी।"
+                : "This item plays straight through on the left. Open extracted parts below to inspect extracted details."}
+            </p>
+          )}
+
+          {/* Collapsed Reviewer Toggle: Extracted Parts Tree */}
+          <details
+            open={rawOpen}
+            onToggle={(e) => setRawOpen((e.currentTarget as HTMLDetailsElement).open)}
+            className="mt-2 border-t border-[var(--border-muted)] pt-2"
+          >
+            <summary className="cursor-pointer mono-data text-xs font-bold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] py-1.5 select-none">
+              {lang === "hi"
+                ? `निकाले गए भाग देखें (${allRows.length})`
+                : `Inspect extracted parts (${allRows.length})`}
+            </summary>
+
+            {rawOpen && (
+              <div
+                role="tree"
+                aria-label={
+                  lang === "hi"
+                    ? `${headline} निकाले गए भाग`
+                    : `${headline} extracted parts`
+                }
+                className="flex flex-col gap-1 mt-1.5 pb-1"
+              >
+                {visibleRows.map((row, idx) => {
+                  const isFocused = row.id === (activeRow?.id ?? "");
+                  const isExpanded = row.hasChildren && !collapsedGroups.has(row.id);
+                  const setInfo = treeSetMeta.get(row.id);
+
+                  return (
+                    <div
+                      key={row.id}
+                      ref={(el) => {
+                        if (el) itemRefs.current.set(row.id, el);
+                        else itemRefs.current.delete(row.id);
+                      }}
+                      role="treeitem"
+                      aria-level={row.depth + 1}
+                      aria-setsize={setInfo?.setSize}
+                      aria-posinset={setInfo?.posInSet}
+                      aria-selected={isFocused}
+                      aria-expanded={row.hasChildren ? isExpanded : undefined}
+                      tabIndex={isFocused ? 0 : -1}
+                      onClick={() => {
+                        setFocusedRowId(row.id);
+                        if (row.hasChildren) toggleGroup(row.id);
+                        onSpeakRawRow(row, block);
+                      }}
+                      onKeyDown={(e) => handleTreeKeyDown(e, row, idx)}
+                      className={`flex items-start gap-2 px-2 py-1.5 cursor-pointer text-xs transition-colors ${
+                        row.depth === 1
+                          ? "ml-4 border-l-[2px] border-l-[var(--border-muted)]"
+                          : ""
+                      } ${
+                        isFocused
+                          ? "border-[1.5px] border-[var(--accent)] bg-[var(--accent-soft)] font-bold"
+                          : "border-[1.5px] border-transparent bg-[var(--bg-plate)] hover:bg-[var(--bg-subtle)]"
+                      }`}
+                    >
+                      <span className="mt-0.5 w-3.5 h-3.5 shrink-0 inline-flex items-center justify-center text-[var(--ink-secondary)]">
+                        {row.hasChildren ? (
+                          isExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          )
+                        ) : (
+                          <span className="w-1.5 h-1.5 bg-[var(--accent)]" aria-hidden="true" />
+                        )}
+                      </span>
+                      <span className="flex-1 min-w-0 leading-snug">
+                        {row.latex && (
+                          <span className="block mb-1">
+                            <MathView latex={row.latex} displayMode={false} />
+                          </span>
+                        )}
+                        <span className="block break-words">{row.label}</span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </details>
+        </div>
+      </div>
+
+      {/* Tour Transport Footer */}
+      {tourSteps.length > 0 && (
+        <div className="border-t-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-2.5 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onPrevTourStep}
+                aria-label={lang === "hi" ? "पिछला चरण (1)" : "Previous step (1)"}
+                className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] mono-data text-xs font-bold"
+              >
+                <SkipBack className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>1</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRepeatTourStep}
+                aria-label={lang === "hi" ? "चरण दोहराएँ (2)" : "Repeat step (2)"}
+                className={`min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] mono-data text-xs font-bold ${
+                  isActiveSpeechNode
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
+                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>2</span>
+              </button>
+              <button
+                type="button"
+                onClick={onNextTourStep}
+                aria-label={lang === "hi" ? "अगला चरण (3)" : "Next step (3)"}
+                className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] mono-data text-xs font-bold"
+              >
+                <span>3</span>
+                <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="mono-data text-xs text-[var(--ink-secondary)] truncate">
+              {activeStep ? activeStep.title : ""}
+            </p>
+          </div>
+          <p className="mono-data text-xs text-[var(--ink-secondary)]">
+            {lang === "hi"
+              ? "1 पिछला · 2 दोहराएँ · 3 अगला · 5 रोकें/चलाएँ · Esc बाहर"
+              : "1 Prev · 2 Repeat · 3 Next · 5 Play/Pause · Esc Exit"}
+          </p>
+        </div>
+      )}
+    </aside>
+  );
+}

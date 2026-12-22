@@ -1,0 +1,335 @@
+"""Interactive study companion: grounded Q&A (Ask the Page) and Quick Check quizzes."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from groq import AsyncGroq
+from pydantic import BaseModel, Field
+
+from api.app.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+_DEFAULT_TIMEOUT_S = 16.0
+
+
+class _AskPayload(BaseModel):
+    answer: str = Field(..., min_length=1)
+    follow_up_hint: str = Field(default="")
+
+
+class QuizQuestion(BaseModel):
+    """One grounded multiple-choice comprehension check question."""
+
+    question: str = Field(..., min_length=1)
+    options: list[str] = Field(..., min_length=2, max_length=4)
+    correct_index: int = Field(..., ge=0, le=3)
+    explanation: str = Field(..., min_length=1)
+
+
+class _QuizPayload(BaseModel):
+    questions: list[QuizQuestion] = Field(..., min_length=1, max_length=4)
+
+
+@dataclass(slots=True)
+class AskResult:
+    answer: str
+    follow_up_hint: str = ""
+    model: str = ""
+    lang: str = "en"
+    fallback: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "answer": self.answer,
+            "follow_up_hint": self.follow_up_hint,
+            "model": self.model,
+            "lang": self.lang,
+            "fallback": self.fallback,
+        }
+
+
+@dataclass(slots=True)
+class QuizResult:
+    questions: list[dict[str, Any]] = field(default_factory=list)
+    model: str = ""
+    lang: str = "en"
+    fallback: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "questions": self.questions,
+            "model": self.model,
+            "lang": self.lang,
+            "fallback": self.fallback,
+        }
+
+
+def _normalize_lang(lang: str) -> str:
+    return "hi" if str(lang).lower().startswith("hi") else "en"
+
+
+def _clean_spoken(text: str) -> str:
+    cleaned = text.strip()
+    if "<think>" in cleaned and "</think>" in cleaned:
+        cleaned = cleaned[cleaned.rfind("</think>") + len("</think>") :].strip()
+    cleaned = re.sub(r"\*{1,3}([^*]+)\*{1,3}", r"\1", cleaned)
+    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+    cleaned = re.sub(r"^#{1,6}\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"^\s*[-•*]\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _extract_json(raw_text: str) -> dict[str, Any]:
+    text = raw_text.strip()
+    if "<think>" in text and "</think>" in text:
+        text = text[text.rfind("</think>") + len("</think>") :].strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        s = text.find("{")
+        e = text.rfind("}")
+        if s < 0 or e <= s:
+            raise
+        parsed = json.loads(text[s : e + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object.")
+    return parsed
+
+
+async def ask_page_async(
+    *,
+    question: str,
+    page_context: str,
+    active_block_text: str = "",
+    lang: str = "en",
+    groq_client: Any | None = None,
+    api_key: str | None = None,
+    primary_model: str | None = None,
+    fallback_model: str | None = None,
+    timeout_s: float = _DEFAULT_TIMEOUT_S,
+) -> AskResult:
+    """Answer a student's voice/text question grounded in the active textbook page."""
+    clean_q = question.strip()
+    if not clean_q:
+        raise ValueError("Question must not be empty.")
+    norm_lang = _normalize_lang(lang)
+    cfg = get_settings()
+    model_primary = primary_model or cfg.GROQ_TUTOR_MODEL
+    model_fallback = fallback_model or cfg.GROQ_TUTOR_FALLBACK_MODEL
+    resolved_key = (api_key if api_key is not None else cfg.GROQ_API_KEY).strip()
+
+    if groq_client is None and not resolved_key:
+        msg = (
+            "अभी उत्तर तैयार करने के लिए Groq API कुंजी उपलब्ध नहीं है।"
+            if norm_lang == "hi"
+            else "I cannot answer right now because no Groq API key is configured."
+        )
+        return AskResult(answer=msg, model="fallback", lang=norm_lang, fallback=True)
+
+    lang_rule = (
+        "Answer in lively, warm, conversational Hindi (Devanagari script) using '।' for full stops."
+        if norm_lang == "hi"
+        else "Answer in lively, warm, plain spoken English with short punchy sentences."
+    )
+    system_prompt = (
+        "You are STEMSense, an encouraging voice tutor sitting beside a blind or low-vision student.\n"
+        "Strict rules:\n"
+        "1. Answer the student's question directly in 2 to 4 short spoken sentences (40 to 85 words). "
+        "Start with the core answer immediately — NO 'Great question!' or filler.\n"
+        "2. Ground your answer in the textbook page context provided. If the question asks beyond the page, "
+        "give the accurate core idea briefly and note how it connects back to the page.\n"
+        "3. Return ONLY valid JSON with keys:\n"
+        '   - "answer": plain spoken text (NO markdown, NO LaTeX backslashes, NO bullet symbols).\n'
+        '   - "follow_up_hint": one short optional question (<= 14 words) inviting deeper curiosity.\n'
+        f"4. {lang_rule}"
+    )
+
+    user_parts = []
+    if page_context.strip():
+        user_parts.append(f"Textbook page context:\n{page_context.strip()[:4000]}")
+    if active_block_text.strip():
+        user_parts.append(f"Current section the student is listening to:\n{active_block_text.strip()[:1200]}")
+    user_parts.append(f"Student's question: {clean_q}")
+
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": "\n\n".join(user_parts)},
+    ]
+
+    from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
+
+    models = [model_primary] + ([model_fallback] if model_fallback and model_fallback != model_primary else [])
+
+    last_exc: Exception | None = None
+    for model_name in models:
+        if groq_client is not None:
+            clients_to_try: list[tuple[str | None, Any]] = [(None, groq_client)]
+        else:
+            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or [resolved_key]
+            clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=timeout_s)) for k in pool_keys]
+
+        for cur_key, client in clients_to_try:
+            try:
+                kwargs: dict[str, Any] = {
+                    "model": model_name,
+                    "messages": messages,
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.4,
+                    "max_tokens": 1600,
+                }
+                if "gpt-oss" in model_name:
+                    kwargs["reasoning_effort"] = "low"
+                resp = await asyncio.wait_for(
+                    client.chat.completions.create(**kwargs),
+                    timeout=timeout_s,
+                )
+                parsed = _AskPayload.model_validate(_extract_json(resp.choices[0].message.content or ""))
+                ans = _clean_spoken(parsed.answer)
+                if not ans:
+                    raise ValueError("Empty answer.")
+                return AskResult(
+                    answer=ans,
+                    follow_up_hint=_clean_spoken(parsed.follow_up_hint),
+                    model=model_name,
+                    lang=norm_lang,
+                    fallback=False,
+                )
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if cur_key and is_pool_rotation_error(exc):
+                    mark_key_error(cur_key, model_name, exc)
+                    continue
+                logger.warning("Ask tutor model %s failed (%s); trying fallback.", model_name, exc)
+                break
+
+    logger.warning("All ask tutor models failed (%s).", last_exc)
+    msg = (
+        "क्षमा करें, अभी उत्तर नहीं मिल पाया। कृपया दोबारा प्रयास करें।"
+        if norm_lang == "hi"
+        else "Sorry, I could not generate an answer just now. Please try again."
+    )
+    return AskResult(answer=msg, model="fallback", lang=norm_lang, fallback=True)
+
+
+async def generate_quiz_async(
+    *,
+    page_context: str,
+    lang: str = "en",
+    count: int = 2,
+    groq_client: Any | None = None,
+    api_key: str | None = None,
+    primary_model: str | None = None,
+    fallback_model: str | None = None,
+    timeout_s: float = _DEFAULT_TIMEOUT_S,
+) -> QuizResult:
+    """Generate 1-3 short grounded spoken multiple-choice questions for the active page."""
+    clean_ctx = page_context.strip()
+    if not clean_ctx:
+        raise ValueError("Page context must not be empty.")
+    target_count = max(1, min(3, count))
+    norm_lang = _normalize_lang(lang)
+    cfg = get_settings()
+    model_primary = primary_model or cfg.GROQ_TUTOR_MODEL
+    model_fallback = fallback_model or cfg.GROQ_TUTOR_FALLBACK_MODEL
+    resolved_key = (api_key if api_key is not None else cfg.GROQ_API_KEY).strip()
+
+    if groq_client is None and not resolved_key:
+        return QuizResult(questions=[], model="fallback", lang=norm_lang, fallback=True)
+
+    lang_rule = (
+        "Write ALL questions, options, and explanations in natural, clear Hindi (Devanagari script)."
+        if norm_lang == "hi"
+        else "Write ALL questions, options, and explanations in crisp, friendly plain English."
+    )
+    system_prompt = (
+        "You are STEMSense Quiz Master creating a quick ear-friendly understanding check for a blind student.\n"
+        f"Generate exactly {target_count} multiple-choice questions grounded ONLY in the provided page.\n"
+        "Strict rules:\n"
+        "1. Test real understanding (why/how/cause-effect), NOT rote page numbers or trivia.\n"
+        "2. Each question has EXACTLY 4 short spoken options (<= 10 words each, NO A/B/C/D prefix).\n"
+        "3. `correct_index` is an integer 0, 1, 2, or 3.\n"
+        "4. `explanation` is 1 to 2 encouraging spoken sentences explaining why the answer is right.\n"
+        "5. Plain text ONLY — NO markdown, NO LaTeX backslashes.\n"
+        f"6. {lang_rule}\n"
+        '7. Return ONLY valid JSON: {"questions": [{"question": "...", "options": ["...","...","...","..."], "correct_index": 0, "explanation": "..."}]}'
+    )
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": f"Active textbook page:\n{clean_ctx[:4000]}"},
+    ]
+
+    from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
+
+    models = [model_primary] + ([model_fallback] if model_fallback and model_fallback != model_primary else [])
+
+    last_exc: Exception | None = None
+    for model_name in models:
+        if groq_client is not None:
+            clients_to_try: list[tuple[str | None, Any]] = [(None, groq_client)]
+        else:
+            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or [resolved_key]
+            clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=timeout_s)) for k in pool_keys]
+
+        for cur_key, client in clients_to_try:
+            try:
+                kwargs: dict[str, Any] = {
+                    "model": model_name,
+                    "messages": messages,
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.45,
+                    "max_tokens": 2000,
+                }
+                if "gpt-oss" in model_name:
+                    kwargs["reasoning_effort"] = "low"
+                resp = await asyncio.wait_for(
+                    client.chat.completions.create(**kwargs),
+                    timeout=timeout_s,
+                )
+                parsed = _QuizPayload.model_validate(_extract_json(resp.choices[0].message.content or ""))
+                cleaned_qs: list[dict[str, Any]] = []
+                for q in parsed.questions[:target_count]:
+                    opts = [_clean_spoken(o) for o in q.options if o.strip()]
+                    if len(opts) < 2:
+                        continue
+                    idx = min(max(0, q.correct_index), len(opts) - 1)
+                    cleaned_qs.append(
+                        {
+                            "question": _clean_spoken(q.question),
+                            "options": opts,
+                            "correct_index": idx,
+                            "explanation": _clean_spoken(q.explanation),
+                        }
+                    )
+                if not cleaned_qs:
+                    raise ValueError("No valid quiz questions generated.")
+                return QuizResult(
+                    questions=cleaned_qs,
+                    model=model_name,
+                    lang=norm_lang,
+                    fallback=False,
+                )
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if cur_key and is_pool_rotation_error(exc):
+                    mark_key_error(cur_key, model_name, exc)
+                    continue
+                logger.warning("Quiz tutor model %s failed (%s); trying fallback.", model_name, exc)
+                break
+
+    logger.warning("All quiz tutor models failed (%s).", last_exc)
+    return QuizResult(questions=[], model="fallback", lang=norm_lang, fallback=True)

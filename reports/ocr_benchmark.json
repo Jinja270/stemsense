@@ -1,0 +1,259 @@
+{
+  "ocr_local": [
+    {
+      "engine": "rapidocr_ppocrv4_fp32",
+      "load_s": 0.405,
+      "ram_delta_mb": 35.8,
+      "pages": [
+        {
+          "id": "en_wave_p1",
+          "lang": "en",
+          "latency_s": 33.596,
+          "chars_out": 1430,
+          "gt_chars": 1445,
+          "cer": 0.0249,
+          "wer": 0.082,
+          "sample": "Chapter Ten 12090CH10 WAVE OPTICS 10.1 INTRODUCTION In 1637 Descartes gave the corpuscular model of light and derived Snell's law. It explained the laws of reflection and refractio"
+        },
+        {
+          "id": "en_wave_p3",
+          "lang": "en",
+          "latency_s": 54.845,
+          "chars_out": 2381,
+          "gt_chars": 2477,
+          "cer": 0.2089,
+          "wer": 0.2573,
+          "sample": "Wave Optics 1O.2 HUYGENS PRINCIPLE We would first define a wavefront: when we drop a small stone on a calm pool of water, waves spread out from the point of impact. Every point on "
+        },
+        {
+          "id": "hi_vigyan_p1",
+          "lang": "hi",
+          "latency_s": 37.294,
+          "chars_out": 407,
+          "gt_chars": 2083,
+          "cer": 0.9408,
+          "wer": 0.9925,
+          "sample": "11 faaa W 1065CH12   3g    Haquf r   , ft, 3ea, 3af 3   g 3f 可  引  ,   可 ?   g   ya t?    , ft f q f   f 3e可T 11.1 fagd TT3tuRqg RT 可t  f yR aa fa 3ay ft am a yaa a  (3alau    3   "
+        }
+      ]
+    },
+    {
+      "engine": "rapidocr_ppocrv4_fp32_8t",
+      "load_s": 0.304,
+      "ram_delta_mb": 34.7,
+      "pages": [
+        {
+          "id": "en_wave_p1",
+          "lang": "en",
+          "latency_s": 12.036,
+          "chars_out": 1430,
+          "gt_chars": 1445,
+          "cer": 0.0249,
+          "wer": 0.082,
+          "sample": "Chapter Ten 12090CH10 WAVE OPTICS 10.1 INTRODUCTION In 1637 Descartes gave the corpuscular model of light and derived Snell's law. It explained the laws of reflection and refractio"
+        },
+        {
+          "id": "en_wave_p3",
+          "lang": "en",
+          "latency_s": 30.604,
+          "chars_out": 2381,
+          "gt_chars": 2477,
+          "cer": 0.2089,
+          "wer": 0.2573,
+          "sample": "Wave Optics 1O.2 HUYGENS PRINCIPLE We would first define a wavefront: when we drop a small stone on a calm pool of water, waves spread out from the point of impact. Every point on "
+        },
+        {
+          "id": "hi_vigyan_p1",
+          "lang": "hi",
+          "latency_s": 21.887,
+          "chars_out": 407,
+          "gt_chars": 2083,
+          "cer": 0.9408,
+          "wer": 0.9925,
+          "sample": "11 faaa W 1065CH12   3g    Haquf r   , ft, 3ea, 3af 3   g 3f 可  引  ,   可 ?   g   ya t?    , ft f q f   f 3e可T 11.1 fagd TT3tuRqg RT 可t  f yR aa fa 3ay ft am a yaa a  (3alau    3   "
+        }
+      ]
+    },
+    {
+      "engine": "rapidocr_ppocrv4_int8_8t",
+      "load_s": 1.888,
+      "ram_delta_mb": 23.3,
+      "pages": [
+        {
+          "id": "en_wave_p1",
+          "lang": "en",
+          "latency_s": 17.156,
+          "chars_out": 1430,
+          "gt_chars": 1445,
+          "cer": 0.0249,
+          "wer": 0.082,
+          "sample": "Chapter Ten 12090CH10 WAVE OPTICS 10.1 INTRODUCTION In 1637 Descartes gave the corpuscular model of light and derived Snell's law. It explained the laws of reflection and refractio"
+        },
+        {
+          "id": "en_wave_p3",
+          "lang": "en",
+          "latency_s": 29.922,
+          "chars_out": 2452,
+          "gt_chars": 2477,
+          "cer": 0.202,
+          "wer": 0.2506,
+          "sample": "Wave Optics 1O.2 HUYGENS PRINCIPLE We would first define a wavefront: when we drop a small stone on a calm pool of water, waves spread out from the point of impact. Every point on "
+        },
+        {
+          "id": "hi_vigyan_p1",
+          "lang": "hi",
+          "latency_s": 14.938,
+          "chars_out": 407,
+          "gt_chars": 2083,
+          "cer": 0.9408,
+          "wer": 0.9925,
+          "sample": "11 faaa W 1065CH12   3g    Haquf r   , ft, 3ea, 3af 3   g 3f 可  引  ,   可 ?   g   ya t?    , ft f q f   f 3e可T 11.1 fagd TT3tuRqg RT 可t  f yR aa fa 3ay ft am a yaa a  (3alau    3   "
+        }
+      ],
+      "quant_notes": [
+        "det:matmul_gemm_quint8",
+        "rec:matmul_gemm_quint8",
+        "cls:full_quint8"
+      ]
+    }
+  ],
+  "math_local": {
+    "engine": "rapid_latex_ocr_onnx",
+    "load_s": 29.311,
+    "ram_delta_mb": 165.8,
+    "equations": [
+      {
+        "id": "eq_10_1",
+        "latency_s": 8.556,
+        "latex_gt": "\\sin i = \\frac{BC}{AC} = \\frac{v_1 \\tau}{AC}",
+        "latex_pred": "\\mathrm{Sin}\\ i={\\frac{\\mathrm{BC}}{\\mathrm{AC}}}={\\frac{v_{1}\\tau}{\\mathrm{AC}}}",
+        "exact_match": false,
+        "norm_cer": 1.1316
+      },
+      {
+        "id": "eq_10_2",
+        "latency_s": 10.653,
+        "latex_gt": "\\sin r = \\frac{AE}{AC} = \\frac{v_2 \\tau}{AC}",
+        "latex_pred": "\\mathrm{Sin}\\,r={\\frac{\\Delta\\mathrm{E}}{\\Delta\\mathrm{C}}}={\\frac{v_{2}\\,\\tau}{\\Delta\\mathrm{C}}}",
+        "exact_match": false,
+        "norm_cer": 1.5789
+      },
+      {
+        "id": "eq_10_3",
+        "latency_s": 6.181,
+        "latex_gt": "\\frac{\\sin i}{\\sin r} = \\frac{v_1}{v_2}",
+        "latex_pred": "{\\frac{\\sin i}{\\sin r}}={\\frac{v_{1}}{v_{2}}}",
+        "exact_match": false,
+        "norm_cer": 0.2286
+      },
+      {
+        "id": "eq_10_4",
+        "latency_s": 5.51,
+        "latex_gt": "n_1 = \\frac{c}{v_1}",
+        "latex_pred": "n_{1}={\\frac{\\mathrm{c}}{v_{1}}}\\mathrm{e}",
+        "exact_match": false,
+        "norm_cer": 1.4706
+      },
+      {
+        "id": "eq_10_6",
+        "latency_s": 6.367,
+        "latex_gt": "n_1 \\sin i = n_2 \\sin r",
+        "latex_pred": "\\operatorname*{m}_{\\mathbf{rw.}z,\\mathbf{z}=s_{2}\\operatorname{sin}_{T}}",
+        "exact_match": false,
+        "norm_cer": 3.6471
+      }
+    ]
+  },
+  "cloud_vision": {
+    "engine": "groq_vision:qwen/qwen3.8-27b",
+    "pages": [
+      {
+        "id": "en_wave_p1",
+        "lang": "en",
+        "latency_s": 1.977,
+        "chars_out": 1443,
+        "gt_chars": 1445,
+        "cer": 0.0194,
+        "wer": 0.0246,
+        "usage": {
+          "prompt_tokens": 1828,
+          "completion_tokens": 320,
+          "total_tokens": 2148
+        },
+        "sample": "Chapter Ten WAVE OPTICS 12090CH10  10.1 INTRODUCTION  In 1637 Descartes gave the corpuscular model of light and derived Snell's law. It explained the laws of reflection and refract"
+      },
+      {
+        "id": "en_wave_p3",
+        "lang": "en",
+        "latency_s": 2.048,
+        "chars_out": 2485,
+        "gt_chars": 2477,
+        "cer": 0.1103,
+        "wer": 0.1332,
+        "usage": {
+          "prompt_tokens": 1828,
+          "completion_tokens": 605,
+          "total_tokens": 2433
+        },
+        "sample": "Wave Optics  10.2 HUYGENS PRINCIPLE  We would first define a wavefront: when we drop a small stone on a calm pool of water, waves spread out from the point of impact. Every point o"
+      },
+      {
+        "id": "hi_vigyan_p1",
+        "lang": "hi",
+        "latency_s": 2.726,
+        "chars_out": 1740,
+        "gt_chars": 2083,
+        "cer": 0.3531,
+        "wer": 0.5388,
+        "usage": {
+          "prompt_tokens": 1828,
+          "completion_tokens": 703,
+          "total_tokens": 2531
+        },
+        "sample": "अध्याय 11 विद्युत  विद्युत का आधुनिक समाज में एक महत्वपूर्ण स्थान है। यह घरों, विद्यालयों, अस्पतालों, उद्योगों तथा ऐसे ही अन्य संस्थानों के विभिन्न उपयोगों के लिए एक नियंत्रित कर स"
+      }
+    ],
+    "equations": [
+      {
+        "id": "eq_10_1",
+        "latency_s": 0.511,
+        "latex_gt": "\\sin i = \\frac{BC}{AC} = \\frac{v_1 \\tau}{AC}",
+        "latex_pred": "\\sin i = \\frac{\\mathrm{BC}}{\\mathrm{AC}} = \\frac{v_{1} \\tau}{\\mathrm{AC}}",
+        "exact_match": false,
+        "norm_cer": 0.7632
+      },
+      {
+        "id": "eq_10_2",
+        "latency_s": 17.877,
+        "latex_gt": "\\sin r = \\frac{AE}{AC} = \\frac{v_2 \\tau}{AC}",
+        "latex_pred": "\\sin r = \\frac{\\mathrm{AE}}{\\mathrm{AC}} = \\frac{v_{2} \\tau}{\\mathrm{AC}}",
+        "exact_match": false,
+        "norm_cer": 0.7632
+      },
+      {
+        "id": "eq_10_3",
+        "latency_s": 18.71,
+        "latex_gt": "\\frac{\\sin i}{\\sin r} = \\frac{v_1}{v_2}",
+        "latex_pred": "\\frac{\\sin i}{\\sin r}=\\frac{v_{1}}{v_{2}}",
+        "exact_match": false,
+        "norm_cer": 0.1143
+      },
+      {
+        "id": "eq_10_4",
+        "latency_s": 18.727,
+        "latex_gt": "n_1 = \\frac{c}{v_1}",
+        "latex_pred": "$$n _ { 1 } = { \\frac { c } { v _ { 1 } } }$$",
+        "exact_match": false,
+        "norm_cer": 0.3529
+      },
+      {
+        "id": "eq_10_6",
+        "latency_s": 18.55,
+        "latex_gt": "n_1 \\sin i = n_2 \\sin r",
+        "latex_pred": "$$n _ { 1 } \\sin i = n _ { 2 } \\sin r$$",
+        "exact_match": false,
+        "norm_cer": 0.2353
+      }
+    ]
+  }
+}

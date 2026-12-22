@@ -1,0 +1,1935 @@
+{
+  "session_id": "demo-leph202-wave-optics",
+  "filename": "NCERT Class 12 Physics · Ch 10 Wave Optics (leph202.pdf)",
+  "page_count": 4,
+  "processing_ms": 0,
+  "warnings": [],
+  "pages": [
+    {
+      "page_number": 1,
+      "width_px": 2363,
+      "height_px": 3195,
+      "clean_page_image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_clean.png",
+      "clean_page_url": "/demo/leph202/page_001_clean.png",
+      "crops": [
+        {
+          "region_id": "p001_r01",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 158,
+            "y1": 418,
+            "x2": 985,
+            "y2": 615
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r01_text.png",
+          "image_width": 827,
+          "image_height": 197,
+          "caption_text": null,
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_001_r01_text.png",
+          "order_index": 0
+        },
+        {
+          "region_id": "p001_r02",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 159,
+            "y1": 633,
+            "x2": 1545,
+            "y2": 883
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r02_text.png",
+          "image_width": 1386,
+          "image_height": 250,
+          "caption_text": null,
+          "text_hint": "Chapter Ten\nWAVE OPTICS",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_001_r02_text.png",
+          "order_index": 1
+        },
+        {
+          "region_id": "p001_r03",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 580,
+            "y1": 1805,
+            "x2": 1248,
+            "y2": 1938
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r03_text.png",
+          "image_width": 668,
+          "image_height": 133,
+          "caption_text": null,
+          "text_hint": "10.1  INTRODUCTION",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_001_r03_text.png",
+          "order_index": 2
+        },
+        {
+          "region_id": "p001_r04",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 1958,
+            "y1": 1370,
+            "x2": 2140,
+            "y2": 1548
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r04_diagram.png",
+          "image_width": 182,
+          "image_height": 178,
+          "caption_text": null,
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_001_r04_diagram.png",
+          "order_index": 3
+        },
+        {
+          "region_id": "p001_r05",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 575,
+            "y1": 1902,
+            "x2": 2149,
+            "y2": 2409
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r05_text.png",
+          "image_width": 1574,
+          "image_height": 507,
+          "caption_text": null,
+          "text_hint": "In 1637 Descartes gave the corpuscular model of light and derived Snell’s\nlaw. It explained the laws of reflection and refraction of light at an interface.\nThe corpuscular model predicted that if the ray of light (on refraction)\nbends towards the normal then the speed of light would be greater in the\nsecond medium. This corpuscular model of light was further developed\nby Isaac Newton in his famous book entitled OPTICKS and because of\nthe tremendous popularity of this book, the corpuscular model is very\noften attributed to Newton.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_001_r05_text.png",
+          "order_index": 4
+        },
+        {
+          "region_id": "p001_r06",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 574,
+            "y1": 2354,
+            "x2": 2150,
+            "y2": 2974
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r06_text.png",
+          "image_width": 1576,
+          "image_height": 620,
+          "caption_text": null,
+          "text_hint": "In 1678, the Dutch physicist Christiaan Huygens put forward the\nwave theory of light – it is this wave model of light that we will discuss in\nthis chapter. As we will see, the wave model could satisfactorily explain\nthe phenomena of reflection and refraction; however, it predicted that on\nrefraction if the wave bends towards the normal then the speed of light\nwould be less in the second medium. This is in contradiction to the\nprediction made by using the corpuscular model of light. It was much\nlater confirmed by experiments where it was shown that the speed of\nlight in water is less than the speed in air confirming the prediction of the\nwave model; Foucault carried out this experiment in 1850.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_001_r06_text.png",
+          "order_index": 5
+        },
+        {
+          "region_id": "p001_r07",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 578,
+            "y1": 2917,
+            "x2": 2151,
+            "y2": 3087
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r07_text.png",
+          "image_width": 1573,
+          "image_height": 170,
+          "caption_text": null,
+          "text_hint": "The wave theory was not readily accepted primarily because of\nNewton’s authority and also because light could travel through vacuum\n255",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_001_r07_text.png",
+          "order_index": 6
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "blk_p001_r01",
+          "page_number": 1,
+          "order_index": 0,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r01",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 158,
+              "y1": 418,
+              "x2": 985,
+              "y2": 615
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r01_text.png",
+            "image_width": 827,
+            "image_height": 197,
+            "caption_text": null,
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_001_r01_text.png",
+            "order_index": 0
+          },
+          "text_en": "Extraction unavailable for p001_r01.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r02",
+          "page_number": 1,
+          "order_index": 1,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r02",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 159,
+              "y1": 633,
+              "x2": 1545,
+              "y2": 883
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r02_text.png",
+            "image_width": 1386,
+            "image_height": 250,
+            "caption_text": null,
+            "text_hint": "Chapter Ten\nWAVE OPTICS",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_001_r02_text.png",
+            "order_index": 1
+          },
+          "text_en": "Chapter Ten\nWAVE OPTICS",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r03",
+          "page_number": 1,
+          "order_index": 2,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r03",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 580,
+              "y1": 1805,
+              "x2": 1248,
+              "y2": 1938
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r03_text.png",
+            "image_width": 668,
+            "image_height": 133,
+            "caption_text": null,
+            "text_hint": "10.1  INTRODUCTION",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_001_r03_text.png",
+            "order_index": 2
+          },
+          "text_en": "10.1 INTRODUCTION",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r04",
+          "page_number": 1,
+          "order_index": 3,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r04",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 1958,
+              "y1": 1370,
+              "x2": 2140,
+              "y2": 1548
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r04_diagram.png",
+            "image_width": 182,
+            "image_height": 178,
+            "caption_text": null,
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_001_r04_diagram.png",
+            "order_index": 3
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "other",
+            "title": null,
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "A decorative graphic element consisting of two overlapping squares, one grey and one blue, set against a light blue background. This is a design motif used in the textbook layout.",
+            "summary_hi": "हल्के नीले पृष्ठभूमि पर दो एक-दूसरे के ऊपर आने वाले वर्गों से बना एक सजावटी ग्राफिक तत्व, जिसमें एक वर्ग भूरा और दूसरा नीला है। यह पाठ्यपुस्तक लेआउट में उपयोग किया गया एक डिज़ाइन मोटिफ है।"
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r05",
+          "page_number": 1,
+          "order_index": 4,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r05",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 575,
+              "y1": 1902,
+              "x2": 2149,
+              "y2": 2409
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r05_text.png",
+            "image_width": 1574,
+            "image_height": 507,
+            "caption_text": null,
+            "text_hint": "In 1637 Descartes gave the corpuscular model of light and derived Snell’s\nlaw. It explained the laws of reflection and refraction of light at an interface.\nThe corpuscular model predicted that if the ray of light (on refraction)\nbends towards the normal then the speed of light would be greater in the\nsecond medium. This corpuscular model of light was further developed\nby Isaac Newton in his famous book entitled OPTICKS and because of\nthe tremendous popularity of this book, the corpuscular model is very\noften attributed to Newton.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_001_r05_text.png",
+            "order_index": 4
+          },
+          "text_en": "In 1637 Descartes gave the corpuscular model of light and derived Snell’s\nlaw. It explained the laws of reflection and refraction of light at an interface.\nThe corpuscular model predicted that if the ray of light (on refraction)\nbends towards the normal then the speed of light would be greater in the\nsecond medium. This corpuscular model of light was further developed\nby Isaac Newton in his famous book entitled OPTICKS and because of\nthe tremendous popularity of this book, the corpuscular model is very\noften attributed to Newton.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r06",
+          "page_number": 1,
+          "order_index": 5,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r06",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 574,
+              "y1": 2354,
+              "x2": 2150,
+              "y2": 2974
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r06_text.png",
+            "image_width": 1576,
+            "image_height": 620,
+            "caption_text": null,
+            "text_hint": "In 1678, the Dutch physicist Christiaan Huygens put forward the\nwave theory of light – it is this wave model of light that we will discuss in\nthis chapter. As we will see, the wave model could satisfactorily explain\nthe phenomena of reflection and refraction; however, it predicted that on\nrefraction if the wave bends towards the normal then the speed of light\nwould be less in the second medium. This is in contradiction to the\nprediction made by using the corpuscular model of light. It was much\nlater confirmed by experiments where it was shown that the speed of\nlight in water is less than the speed in air confirming the prediction of the\nwave model; Foucault carried out this experiment in 1850.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_001_r06_text.png",
+            "order_index": 5
+          },
+          "text_en": "In 1678, the Dutch physicist Christiaan Huygens put forward the\nwave theory of light – it is this wave model of light that we will discuss in\nthis chapter. As we will see, the wave model could satisfactorily explain\nthe phenomena of reflection and refraction; however, it predicted that on\nrefraction if the wave bends towards the normal then the speed of light\nwould be less in the second medium. This is in contradiction to the\nprediction made by using the corpuscular model of light. It was much\nlater confirmed by experiments where it was shown that the speed of\nlight in water is less than the speed in air confirming the prediction of the\nwave model; Foucault carried out this experiment in 1850.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r07",
+          "page_number": 1,
+          "order_index": 6,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r07",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 578,
+              "y1": 2917,
+              "x2": 2151,
+              "y2": 3087
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_001_r07_text.png",
+            "image_width": 1573,
+            "image_height": 170,
+            "caption_text": null,
+            "text_hint": "The wave theory was not readily accepted primarily because of\nNewton’s authority and also because light could travel through vacuum\n255",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_001_r07_text.png",
+            "order_index": 6
+          },
+          "text_en": "The wave theory was not readily accepted primarily because of\nNewton’s authority and also because light could travel through vacuum\n255",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        }
+      ]
+    },
+    {
+      "page_number": 2,
+      "width_px": 2363,
+      "height_px": 3195,
+      "clean_page_image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_clean.png",
+      "clean_page_url": "/demo/leph202/page_002_clean.png",
+      "crops": [
+        {
+          "region_id": "p002_r01",
+          "page_number": 2,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 317,
+            "y1": 260,
+            "x2": 770,
+            "y2": 405
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_r01_diagram.png",
+          "image_width": 453,
+          "image_height": 145,
+          "caption_text": null,
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_002_r01_diagram.png",
+          "order_index": 0
+        },
+        {
+          "region_id": "p002_r02",
+          "page_number": 2,
+          "block_type": "text",
+          "bbox": {
+            "x1": 641,
+            "y1": 394,
+            "x2": 2209,
+            "y2": 1169
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_r02_text.png",
+          "image_width": 1568,
+          "image_height": 775,
+          "caption_text": null,
+          "text_hint": "and it was felt that a wave would always require a medium to propagate\nfrom one point to the other. However, when Thomas Young performed\nhis famous interference experiment in 1801, it was firmly established\nthat light is indeed a wave phenomenon. The wavelength of visible\nlight was measured and found to be extremely small; for example, the\nwavelength of yellow light is about 0.6 mm. Because of the smallness\nof the wavelength of visible light (in comparison to the dimensions of\ntypical mirrors and lenses), light can be assumed to approximately\ntravel in straight lines. This is the field of geometrical optics, which we\nhad discussed in the previous chapter. Indeed, the branch of optics in\nwhich one completely neglects the finiteness of the wavelength is called\ngeometrical optics and a ray is defined as the path of energy\npropagation in the limit of wavelength tending to zero.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_002_r02_text.png",
+          "order_index": 1
+        },
+        {
+          "region_id": "p002_r03",
+          "page_number": 2,
+          "block_type": "text",
+          "bbox": {
+            "x1": 641,
+            "y1": 1112,
+            "x2": 2210,
+            "y2": 2409
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_r03_text.png",
+          "image_width": 1569,
+          "image_height": 1297,
+          "caption_text": null,
+          "text_hint": "After the interference experiment of Young in 1801, for the next 40\nyears or so, many experiments were carried out involving the\ninterference and diffraction of lightwaves; these experiments could only\nbe satisfactorily explained by assuming a wave model of light. Thus,\naround the middle of the nineteenth century, the wave theory seemed\nto be very well established. The only major difficulty was that since it\nwas thought that a wave required a medium for its propagation, how\ncould light waves propagate through vacuum. This was explained\nwhen Maxwell put forward his famous electromagnetic theory of light.\nMaxwell had developed a set of equations describing the laws of\nelectricity and magnetism and using these equations he derived what\nis known as the wave equation from which he predicted the existence\nof electromagnetic waves*. From the wave equation, Maxwell could\ncalculate the speed of electromagnetic waves in free space and he found\nthat the theoretical value was very close to the measured value of speed\nof light. From this, he propounded that light must be an\nelectromagnetic wave. Thus, according to Maxwell, light waves are\nassociated with changing electric and magnetic fields; changing electric\nfield produces a time and space varying magnetic field and a changing\nmagnetic field produces a time and space varying electric field. The\nchanging electric and magnetic fields result in the propagation of\nelectromagnetic waves (or light waves) even in vacuum.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_002_r03_text.png",
+          "order_index": 2
+        },
+        {
+          "region_id": "p002_r04",
+          "page_number": 2,
+          "block_type": "text",
+          "bbox": {
+            "x1": 641,
+            "y1": 2350,
+            "x2": 2210,
+            "y2": 2856
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_r04_text.png",
+          "image_width": 1569,
+          "image_height": 506,
+          "caption_text": null,
+          "text_hint": "In this chapter we will first discuss the original formulation of the\nHuygens principle and derive the laws of reflection and refraction. In\nSections 10.4 and 10.5, we will discuss the phenomenon of interference\nwhich is based on the principle of superposition. In Section 10.6 we\nwill discuss the phenomenon of diffraction which is based on Huygens-\nFresnel principle. Finally in Section 10.7 we will discuss the\nphenomenon of polarisation which is based on the fact that the light\nwaves are transverse electromagnetic waves.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_002_r04_text.png",
+          "order_index": 3
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "blk_p002_r01",
+          "page_number": 2,
+          "order_index": 0,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p002_r01",
+            "page_number": 2,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 317,
+              "y1": 260,
+              "x2": 770,
+              "y2": 405
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_r01_diagram.png",
+            "image_width": 453,
+            "image_height": 145,
+            "caption_text": null,
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_002_r01_diagram.png",
+            "order_index": 0
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "other",
+            "title": "p002_r01",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "Extraction unavailable for p002_r01.",
+            "summary_hi": ""
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p002_r02",
+          "page_number": 2,
+          "order_index": 1,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p002_r02",
+            "page_number": 2,
+            "block_type": "text",
+            "bbox": {
+              "x1": 641,
+              "y1": 394,
+              "x2": 2209,
+              "y2": 1169
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_r02_text.png",
+            "image_width": 1568,
+            "image_height": 775,
+            "caption_text": null,
+            "text_hint": "and it was felt that a wave would always require a medium to propagate\nfrom one point to the other. However, when Thomas Young performed\nhis famous interference experiment in 1801, it was firmly established\nthat light is indeed a wave phenomenon. The wavelength of visible\nlight was measured and found to be extremely small; for example, the\nwavelength of yellow light is about 0.6 mm. Because of the smallness\nof the wavelength of visible light (in comparison to the dimensions of\ntypical mirrors and lenses), light can be assumed to approximately\ntravel in straight lines. This is the field of geometrical optics, which we\nhad discussed in the previous chapter. Indeed, the branch of optics in\nwhich one completely neglects the finiteness of the wavelength is called\ngeometrical optics and a ray is defined as the path of energy\npropagation in the limit of wavelength tending to zero.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_002_r02_text.png",
+            "order_index": 1
+          },
+          "text_en": "and it was felt that a wave would always require a medium to propagate\nfrom one point to the other. However, when Thomas Young performed\nhis famous interference experiment in 1801, it was firmly established\nthat light is indeed a wave phenomenon. The wavelength of visible\nlight was measured and found to be extremely small; for example, the\nwavelength of yellow light is about 0.6 mm. Because of the smallness\nof the wavelength of visible light (in comparison to the dimensions of\ntypical mirrors and lenses), light can be assumed to approximately\ntravel in straight lines. This is the field of geometrical optics, which we\nhad discussed in the previous chapter. Indeed, the branch of optics in\nwhich one completely neglects the finiteness of the wavelength is called\ngeometrical optics and a ray is defined as the path of energy\npropagation in the limit of wavelength tending to zero.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p002_r03",
+          "page_number": 2,
+          "order_index": 2,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p002_r03",
+            "page_number": 2,
+            "block_type": "text",
+            "bbox": {
+              "x1": 641,
+              "y1": 1112,
+              "x2": 2210,
+              "y2": 2409
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_r03_text.png",
+            "image_width": 1569,
+            "image_height": 1297,
+            "caption_text": null,
+            "text_hint": "After the interference experiment of Young in 1801, for the next 40\nyears or so, many experiments were carried out involving the\ninterference and diffraction of lightwaves; these experiments could only\nbe satisfactorily explained by assuming a wave model of light. Thus,\naround the middle of the nineteenth century, the wave theory seemed\nto be very well established. The only major difficulty was that since it\nwas thought that a wave required a medium for its propagation, how\ncould light waves propagate through vacuum. This was explained\nwhen Maxwell put forward his famous electromagnetic theory of light.\nMaxwell had developed a set of equations describing the laws of\nelectricity and magnetism and using these equations he derived what\nis known as the wave equation from which he predicted the existence\nof electromagnetic waves*. From the wave equation, Maxwell could\ncalculate the speed of electromagnetic waves in free space and he found\nthat the theoretical value was very close to the measured value of speed\nof light. From this, he propounded that light must be an\nelectromagnetic wave. Thus, according to Maxwell, light waves are\nassociated with changing electric and magnetic fields; changing electric\nfield produces a time and space varying magnetic field and a changing\nmagnetic field produces a time and space varying electric field. The\nchanging electric and magnetic fields result in the propagation of\nelectromagnetic waves (or light waves) even in vacuum.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_002_r03_text.png",
+            "order_index": 2
+          },
+          "text_en": "After the interference experiment of Young in 1801, for the next 40\nyears or so, many experiments were carried out involving the\ninterference and diffraction of lightwaves; these experiments could only\nbe satisfactorily explained by assuming a wave model of light. Thus,\naround the middle of the nineteenth century, the wave theory seemed\nto be very well established. The only major difficulty was that since it\nwas thought that a wave required a medium for its propagation, how\ncould light waves propagate through vacuum. This was explained\nwhen Maxwell put forward his famous electromagnetic theory of light.\nMaxwell had developed a set of equations describing the laws of\nelectricity and magnetism and using these equations he derived what\nis known as the wave equation from which he predicted the existence\nof electromagnetic waves*. From the wave equation, Maxwell could\ncalculate the speed of electromagnetic waves in free space and he found\nthat the theoretical value was very close to the measured value of speed\nof light. From this, he propounded that light must be an\nelectromagnetic wave. Thus, according to Maxwell, light waves are\nassociated with changing electric and magnetic fields; changing electric\nfield produces a time and space varying magnetic field and a changing\nmagnetic field produces a time and space varying electric field. The\nchanging electric and magnetic fields result in the propagation of\nelectromagnetic waves (or light waves) even in vacuum.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p002_r04",
+          "page_number": 2,
+          "order_index": 3,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p002_r04",
+            "page_number": 2,
+            "block_type": "text",
+            "bbox": {
+              "x1": 641,
+              "y1": 2350,
+              "x2": 2210,
+              "y2": 2856
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_002_r04_text.png",
+            "image_width": 1569,
+            "image_height": 506,
+            "caption_text": null,
+            "text_hint": "In this chapter we will first discuss the original formulation of the\nHuygens principle and derive the laws of reflection and refraction. In\nSections 10.4 and 10.5, we will discuss the phenomenon of interference\nwhich is based on the principle of superposition. In Section 10.6 we\nwill discuss the phenomenon of diffraction which is based on Huygens-\nFresnel principle. Finally in Section 10.7 we will discuss the\nphenomenon of polarisation which is based on the fact that the light\nwaves are transverse electromagnetic waves.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_002_r04_text.png",
+            "order_index": 3
+          },
+          "text_en": "In this chapter we will first discuss the original formulation of the\nHuygens principle and derive the laws of reflection and refraction. In\nSections 10.4 and 10.5, we will discuss the phenomenon of interference\nwhich is based on the principle of superposition. In Section 10.6 we\nwill discuss the phenomenon of diffraction which is based on Huygens-\nFresnel principle. Finally in Section 10.7 we will discuss the\nphenomenon of polarisation which is based on the fact that the light\nwaves are transverse electromagnetic waves.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        }
+      ]
+    },
+    {
+      "page_number": 3,
+      "width_px": 2363,
+      "height_px": 3195,
+      "clean_page_image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_clean.png",
+      "clean_page_url": "/demo/leph202/page_003_clean.png",
+      "crops": [
+        {
+          "region_id": "p003_r01",
+          "page_number": 3,
+          "block_type": "text",
+          "bbox": {
+            "x1": 162,
+            "y1": 396,
+            "x2": 990,
+            "y2": 527
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r01_text.png",
+          "image_width": 828,
+          "image_height": 131,
+          "caption_text": null,
+          "text_hint": "10.2  HUYGENS PRINCIPLE",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_003_r01_text.png",
+          "order_index": 0
+        },
+        {
+          "region_id": "p003_r02",
+          "page_number": 3,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 1692,
+            "y1": 488,
+            "x2": 2193,
+            "y2": 1270
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r02_diagram.png",
+          "image_width": 501,
+          "image_height": 782,
+          "caption_text": "FIGURE 10.1 (a) A\ndiverging spherical\nwave emanating from\na point source. The\nwavefronts are\nspherical.",
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_003_r02_diagram.png",
+          "order_index": 1
+        },
+        {
+          "region_id": "p003_r03",
+          "page_number": 3,
+          "block_type": "text",
+          "bbox": {
+            "x1": 158,
+            "y1": 491,
+            "x2": 1731,
+            "y2": 1159
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r03_text.png",
+          "image_width": 1573,
+          "image_height": 668,
+          "caption_text": null,
+          "text_hint": "We would first define a wavefront: when we drop a small stone on a\ncalm pool of water, waves spread out from the point of impact. Every\npoint on the surface starts oscillating with time. At any instant, a\nphotograph of the surface would show circular rings on which the\ndisturbance is maximum. Clearly, all points on such a circle are\noscillating in phase because they are at the same distance from the\nsource. Such a locus of points, which oscillate in phase is called a\nwavefront; thus a wavefront is defined as a surface of constant\nphase. The speed with which the wavefront moves outwards from the\nsource is called the speed of the wave. The energy of the wave travels\nin a direction perpendicular to the wavefront.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_003_r03_text.png",
+          "order_index": 2
+        },
+        {
+          "region_id": "p003_r04",
+          "page_number": 3,
+          "block_type": "text",
+          "bbox": {
+            "x1": 159,
+            "y1": 1101,
+            "x2": 1729,
+            "y2": 1488
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r04_text.png",
+          "image_width": 1570,
+          "image_height": 387,
+          "caption_text": null,
+          "text_hint": "If we have a point source emitting waves uniformly in all directions,\nthen the locus of points which have the same amplitude and vibrate in\nthe same phase are spheres and we have what is known as a spherical\nwave as shown in Fig. 10.1(a). At a large distance from the source, a\nsmall portion of the sphere can be considered as a plane and we have\nwhat is known as a plane wave [Fig. 10.1(b)].",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_003_r04_text.png",
+          "order_index": 3
+        },
+        {
+          "region_id": "p003_r05",
+          "page_number": 3,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 1679,
+            "y1": 1375,
+            "x2": 2202,
+            "y2": 2072
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r05_diagram.png",
+          "image_width": 523,
+          "image_height": 697,
+          "caption_text": "FIGURE 10.1 (b) At a\nlarge distance from\nthe source, a small\nportion of the\nspherical wave can\nbe approximated by a\nplane wave.",
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_003_r05_diagram.png",
+          "order_index": 4
+        },
+        {
+          "region_id": "p003_r06",
+          "page_number": 3,
+          "block_type": "text",
+          "bbox": {
+            "x1": 158,
+            "y1": 1430,
+            "x2": 1731,
+            "y2": 2202
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r06_text.png",
+          "image_width": 1573,
+          "image_height": 772,
+          "caption_text": null,
+          "text_hint": "Now, if we know the shape of the wavefront at t = 0, then Huygens\nprinciple allows us to determine the shape of the wavefront at a later\ntime t. Thus, Huygens principle is essentially a geometrical construction,\nwhich given the shape of the wafefront at any time allows us to determine\nthe shape of the wavefront at a later time. Let us consider a diverging\nwave and let F1F2 represent a portion of the spherical wavefront at t = 0\n(Fig. 10.2). Now, according to Huygens principle, each point of the\nwavefront is the source of a secondary disturbance and the wavelets\nemanating from these points spread out in all directions with the speed\nof the wave. These wavelets emanating from the wavefront are usually\nreferred to as secondary wavelets and if we draw a common tangent\nto all these spheres, we obtain the new position of the wavefront at a\nlater time.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_003_r06_text.png",
+          "order_index": 5
+        },
+        {
+          "region_id": "p003_r07",
+          "page_number": 3,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 235,
+            "y1": 2208,
+            "x2": 1645,
+            "y2": 3049
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r07_diagram.png",
+          "image_width": 1410,
+          "image_height": 841,
+          "caption_text": "FIGURE 10.2 F1F2 represents the spherical wavefront (with O as\ncentre) at t = 0. The envelope of the secondary wavelets\nemanating from F1F2 produces the forward moving  wavefront G1G2.\nThe backwave D1D2 does not exist.",
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_003_r07_diagram.png",
+          "order_index": 6
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "blk_p003_r01",
+          "page_number": 3,
+          "order_index": 0,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p003_r01",
+            "page_number": 3,
+            "block_type": "text",
+            "bbox": {
+              "x1": 162,
+              "y1": 396,
+              "x2": 990,
+              "y2": 527
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r01_text.png",
+            "image_width": 828,
+            "image_height": 131,
+            "caption_text": null,
+            "text_hint": "10.2  HUYGENS PRINCIPLE",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_003_r01_text.png",
+            "order_index": 0
+          },
+          "text_en": "10.2 HUYGENS PRINCIPLE",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p003_r02",
+          "page_number": 3,
+          "order_index": 1,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p003_r02",
+            "page_number": 3,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 1692,
+              "y1": 488,
+              "x2": 2193,
+              "y2": 1270
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r02_diagram.png",
+            "image_width": 501,
+            "image_height": 782,
+            "caption_text": "FIGURE 10.1 (a) A\ndiverging spherical\nwave emanating from\na point source. The\nwavefronts are\nspherical.",
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_003_r02_diagram.png",
+            "order_index": 1
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "biology_diagram",
+            "title": "FIGURE 10.1 (a)",
+            "nodes": [
+              {
+                "id": "n1",
+                "label": "Point Source",
+                "role": "origin",
+                "description": "The central point from which the wave emanates."
+              },
+              {
+                "id": "n2",
+                "label": "Wavefront 1",
+                "role": "wavefront",
+                "description": "The innermost spherical wavefront."
+              },
+              {
+                "id": "n3",
+                "label": "Wavefront 2",
+                "role": "wavefront",
+                "description": "The middle spherical wavefront."
+              },
+              {
+                "id": "n4",
+                "label": "Wavefront 3",
+                "role": "wavefront",
+                "description": "The outermost spherical wavefront."
+              }
+            ],
+            "edges": [
+              {
+                "source": "n1",
+                "target": "n2",
+                "label": "propagation",
+                "directed": true
+              },
+              {
+                "source": "n1",
+                "target": "n3",
+                "label": "propagation",
+                "directed": true
+              },
+              {
+                "source": "n1",
+                "target": "n4",
+                "label": "propagation",
+                "directed": true
+              }
+            ],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [
+              "The wavefronts are concentric circles (spherical waves in 3D).",
+              "The wave propagates radially outward from the central point source."
+            ],
+            "labels": [
+              "FIGURE 10.1 (a)",
+              "A diverging spherical wave emanating from a point source.",
+              "The wavefronts are spherical."
+            ],
+            "summary_en": "A diagram illustrating a diverging spherical wave emanating from a central point source. It shows three concentric spherical wavefronts expanding outward, with arrows indicating the radial direction of wave propagation.",
+            "summary_hi": "एक बिंदु स्रोत से उत्पन्न होने वाली एक विचलित गोलाकार तरंग का चित्र। यह केंद्र से बाहर की ओर फैलती तीन समकेंद्र गोलाकार तरंग-अग्रणी (wavefronts) दिखाता है, जिसमें तीर तरंग के प्रसार की दायैविक दिशा को दर्शाते हैं।"
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p003_r03",
+          "page_number": 3,
+          "order_index": 2,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p003_r03",
+            "page_number": 3,
+            "block_type": "text",
+            "bbox": {
+              "x1": 158,
+              "y1": 491,
+              "x2": 1731,
+              "y2": 1159
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r03_text.png",
+            "image_width": 1573,
+            "image_height": 668,
+            "caption_text": null,
+            "text_hint": "We would first define a wavefront: when we drop a small stone on a\ncalm pool of water, waves spread out from the point of impact. Every\npoint on the surface starts oscillating with time. At any instant, a\nphotograph of the surface would show circular rings on which the\ndisturbance is maximum. Clearly, all points on such a circle are\noscillating in phase because they are at the same distance from the\nsource. Such a locus of points, which oscillate in phase is called a\nwavefront; thus a wavefront is defined as a surface of constant\nphase. The speed with which the wavefront moves outwards from the\nsource is called the speed of the wave. The energy of the wave travels\nin a direction perpendicular to the wavefront.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_003_r03_text.png",
+            "order_index": 2
+          },
+          "text_en": "We would first define a wavefront: when we drop a small stone on a\ncalm pool of water, waves spread out from the point of impact. Every\npoint on the surface starts oscillating with time. At any instant, a\nphotograph of the surface would show circular rings on which the\ndisturbance is maximum. Clearly, all points on such a circle are\noscillating in phase because they are at the same distance from the\nsource. Such a locus of points, which oscillate in phase is called a\nwavefront; thus a wavefront is defined as a surface of constant\nphase. The speed with which the wavefront moves outwards from the\nsource is called the speed of the wave. The energy of the wave travels\nin a direction perpendicular to the wavefront.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p003_r04",
+          "page_number": 3,
+          "order_index": 3,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p003_r04",
+            "page_number": 3,
+            "block_type": "text",
+            "bbox": {
+              "x1": 159,
+              "y1": 1101,
+              "x2": 1729,
+              "y2": 1488
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r04_text.png",
+            "image_width": 1570,
+            "image_height": 387,
+            "caption_text": null,
+            "text_hint": "If we have a point source emitting waves uniformly in all directions,\nthen the locus of points which have the same amplitude and vibrate in\nthe same phase are spheres and we have what is known as a spherical\nwave as shown in Fig. 10.1(a). At a large distance from the source, a\nsmall portion of the sphere can be considered as a plane and we have\nwhat is known as a plane wave [Fig. 10.1(b)].",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_003_r04_text.png",
+            "order_index": 3
+          },
+          "text_en": "If we have a point source emitting waves uniformly in all directions,\nthen the locus of points which have the same amplitude and vibrate in\nthe same phase are spheres and we have what is known as a spherical\nwave as shown in Fig. 10.1(a). At a large distance from the source, a\nsmall portion of the sphere can be considered as a plane and we have\nwhat is known as a plane wave [Fig. 10.1(b)].",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p003_r05",
+          "page_number": 3,
+          "order_index": 4,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p003_r05",
+            "page_number": 3,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 1679,
+              "y1": 1375,
+              "x2": 2202,
+              "y2": 2072
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r05_diagram.png",
+            "image_width": 523,
+            "image_height": 697,
+            "caption_text": "FIGURE 10.1 (b) At a\nlarge distance from\nthe source, a small\nportion of the\nspherical wave can\nbe approximated by a\nplane wave.",
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_003_r05_diagram.png",
+            "order_index": 4
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "other",
+            "title": "FIGURE 10.1 (b)",
+            "nodes": [
+              {
+                "id": "n1",
+                "label": "Plane Wavefront 1",
+                "role": "wavefront",
+                "description": "The first of three parallel planes representing the wavefront at a specific instant."
+              },
+              {
+                "id": "n2",
+                "label": "Plane Wavefront 2",
+                "role": "wavefront",
+                "description": "The second parallel plane representing the wavefront at a later instant."
+              },
+              {
+                "id": "n3",
+                "label": "Plane Wavefront 3",
+                "role": "wavefront",
+                "description": "The third parallel plane representing the wavefront at an even later instant."
+              }
+            ],
+            "edges": [
+              {
+                "source": "n1",
+                "target": "n2",
+                "label": "Propagation",
+                "directed": true
+              },
+              {
+                "source": "n2",
+                "target": "n3",
+                "label": "Propagation",
+                "directed": true
+              }
+            ],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [
+              "The wavefronts are depicted as parallel planes, indicating a plane wave.",
+              "The wave propagates in a single direction perpendicular to the wavefronts."
+            ],
+            "labels": [
+              "FIGURE 10.1 (b)",
+              "At a large distance from the source, a small portion of the spherical wave can be approximated by a plane wave."
+            ],
+            "summary_en": "This diagram illustrates a plane wave, showing three parallel planes representing wavefronts propagating in a specific direction. It demonstrates that at a large distance from a source, a small portion of a spherical wave can be approximated as a plane wave.",
+            "summary_hi": "यह आरेख एक समतल तरंग (plane wave) को दर्शाता है, जिसमें तीन समानांतर तल तरंग-अग्रणी (wavefronts) के रूप में प्रदर्शित हैं जो एक निश्चित दिशा में प्रसारित हो रहे हैं। यह दर्शाता है कि स्रोत से बहुत दूर, गोलाकार तरंग का एक छोटा भाग समतल तरंग के रूप में अनुमानित किया जा सकता है।"
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p003_r06",
+          "page_number": 3,
+          "order_index": 5,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p003_r06",
+            "page_number": 3,
+            "block_type": "text",
+            "bbox": {
+              "x1": 158,
+              "y1": 1430,
+              "x2": 1731,
+              "y2": 2202
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r06_text.png",
+            "image_width": 1573,
+            "image_height": 772,
+            "caption_text": null,
+            "text_hint": "Now, if we know the shape of the wavefront at t = 0, then Huygens\nprinciple allows us to determine the shape of the wavefront at a later\ntime t. Thus, Huygens principle is essentially a geometrical construction,\nwhich given the shape of the wafefront at any time allows us to determine\nthe shape of the wavefront at a later time. Let us consider a diverging\nwave and let F1F2 represent a portion of the spherical wavefront at t = 0\n(Fig. 10.2). Now, according to Huygens principle, each point of the\nwavefront is the source of a secondary disturbance and the wavelets\nemanating from these points spread out in all directions with the speed\nof the wave. These wavelets emanating from the wavefront are usually\nreferred to as secondary wavelets and if we draw a common tangent\nto all these spheres, we obtain the new position of the wavefront at a\nlater time.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_003_r06_text.png",
+            "order_index": 5
+          },
+          "text_en": "Now, if we know the shape of the wavefront at t = 0, then Huygens\nprinciple allows us to determine the shape of the wavefront at a later\ntime t. Thus, Huygens principle is essentially a geometrical construction,\nwhich given the shape of the wafefront at any time allows us to determine\nthe shape of the wavefront at a later time. Let us consider a diverging\nwave and let F1F2 represent a portion of the spherical wavefront at t = 0\n(Fig. 10.2). Now, according to Huygens principle, each point of the\nwavefront is the source of a secondary disturbance and the wavelets\nemanating from these points spread out in all directions with the speed\nof the wave. These wavelets emanating from the wavefront are usually\nreferred to as secondary wavelets and if we draw a common tangent\nto all these spheres, we obtain the new position of the wavefront at a\nlater time.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p003_r07",
+          "page_number": 3,
+          "order_index": 6,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p003_r07",
+            "page_number": 3,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 235,
+              "y1": 2208,
+              "x2": 1645,
+              "y2": 3049
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_003_r07_diagram.png",
+            "image_width": 1410,
+            "image_height": 841,
+            "caption_text": "FIGURE 10.2 F1F2 represents the spherical wavefront (with O as\ncentre) at t = 0. The envelope of the secondary wavelets\nemanating from F1F2 produces the forward moving  wavefront G1G2.\nThe backwave D1D2 does not exist.",
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_003_r07_diagram.png",
+            "order_index": 6
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "other",
+            "title": "FIGURE 10.2 F1F2 represents the spherical wavefront (with O as\ncentre) at t = 0. The envelope of the secondary wavelets\nemanating from F1F2 produces the forward moving  wavefront G1G2.\nThe backwave D1D2 does not exist.",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "FIGURE 10.2 F1F2 represents the spherical wavefront (with O as\ncentre) at t = 0. The envelope of the secondary wavelets\nemanating from F1F2 produces the forward moving  wavefront G1G2.\nThe backwave D1D2 does not exist.",
+            "summary_hi": ""
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        }
+      ]
+    },
+    {
+      "page_number": 4,
+      "width_px": 2363,
+      "height_px": 3195,
+      "clean_page_image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_clean.png",
+      "clean_page_url": "/demo/leph202/page_004_clean.png",
+      "crops": [
+        {
+          "region_id": "p004_r01",
+          "page_number": 4,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 317,
+            "y1": 260,
+            "x2": 770,
+            "y2": 405
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r01_diagram.png",
+          "image_width": 453,
+          "image_height": 145,
+          "caption_text": null,
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r01_diagram.png",
+          "order_index": 0
+        },
+        {
+          "region_id": "p004_r02",
+          "page_number": 4,
+          "block_type": "text",
+          "bbox": {
+            "x1": 639,
+            "y1": 393,
+            "x2": 2210,
+            "y2": 777
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r02_text.png",
+          "image_width": 1571,
+          "image_height": 384,
+          "caption_text": null,
+          "text_hint": "Thus, if we wish to determine the shape of the wavefront at t = t, we\ndraw spheres of radius vt from each point on the spherical wavefront\nwhere v represents the speed of the waves in the medium. If we now draw\na common tangent to all these spheres, we obtain the new position of the\nwavefront at t = t.  The new wavefront shown as G1G2 in Fig. 10.2 is again\nspherical with point O as the centre.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r02_text.png",
+          "order_index": 1
+        },
+        {
+          "region_id": "p004_r03",
+          "page_number": 4,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 214,
+            "y1": 395,
+            "x2": 568,
+            "y2": 1247
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r03_diagram.png",
+          "image_width": 354,
+          "image_height": 852,
+          "caption_text": null,
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r03_diagram.png",
+          "order_index": 2
+        },
+        {
+          "region_id": "p004_r04",
+          "page_number": 4,
+          "block_type": "text",
+          "bbox": {
+            "x1": 638,
+            "y1": 719,
+            "x2": 2209,
+            "y2": 1154
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r04_text.png",
+          "image_width": 1571,
+          "image_height": 435,
+          "caption_text": null,
+          "text_hint": "The above model has one shortcoming: we also have a backwave which\nis shown as D1D2 in Fig. 10.2. Huygens argued that the amplitude of the\nsecondary wavelets is maximum in the forward direction and zero in the\nbackward direction; by making this adhoc assumption, Huygens could\nexplain the absence of the backwave. However, this adhoc assumption is\nnot satisfactory and the absence of the backwave is really justified from\nmore rigorous wave theory.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r04_text.png",
+          "order_index": 3
+        },
+        {
+          "region_id": "p004_r05",
+          "page_number": 4,
+          "block_type": "text",
+          "bbox": {
+            "x1": 641,
+            "y1": 1095,
+            "x2": 2204,
+            "y2": 1318
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r05_text.png",
+          "image_width": 1563,
+          "image_height": 223,
+          "caption_text": null,
+          "text_hint": "In a similar manner, we can use Huygens principle to determine the\nshape of the wavefront for a plane wave propagating through a medium\n(Fig. 10.3).",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r05_text.png",
+          "order_index": 4
+        },
+        {
+          "region_id": "p004_r06",
+          "page_number": 4,
+          "block_type": "text",
+          "bbox": {
+            "x1": 174,
+            "y1": 1221,
+            "x2": 674,
+            "y2": 1965
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r06_text.png",
+          "image_width": 500,
+          "image_height": 744,
+          "caption_text": null,
+          "text_hint": "FIGURE 10.3\nHuygens geometrical\nconstruction for a\nplane wave\npropagating to the\nright. F1 F2 is the\nplane wavefront at\nt = 0 and G1G2 is the\nwavefront at a later\ntime t. The lines A1A2,\nB1B2 … etc., are\nnormal to both F1F2\nand G1G2 and\nrepresent rays.",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r06_text.png",
+          "order_index": 5
+        },
+        {
+          "region_id": "p004_r07",
+          "page_number": 4,
+          "block_type": "text",
+          "bbox": {
+            "x1": 643,
+            "y1": 1289,
+            "x2": 2074,
+            "y2": 1500
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r07_text.png",
+          "image_width": 1431,
+          "image_height": 211,
+          "caption_text": null,
+          "text_hint": "10.3 REFRACTION AND REFLECTION OF\nPLANE WAVES USING HUYGENS PRINCIPLE",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r07_text.png",
+          "order_index": 6
+        },
+        {
+          "region_id": "p004_r08",
+          "page_number": 4,
+          "block_type": "text",
+          "bbox": {
+            "x1": 644,
+            "y1": 1482,
+            "x2": 1583,
+            "y2": 1601
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r08_text.png",
+          "image_width": 939,
+          "image_height": 119,
+          "caption_text": null,
+          "text_hint": "10.3.1  Refraction of a plane wave",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r08_text.png",
+          "order_index": 7
+        },
+        {
+          "region_id": "p004_r09",
+          "page_number": 4,
+          "block_type": "text",
+          "bbox": {
+            "x1": 639,
+            "y1": 1560,
+            "x2": 2209,
+            "y2": 1992
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r09_text.png",
+          "image_width": 1570,
+          "image_height": 432,
+          "caption_text": null,
+          "text_hint": "We will now use Huygens principle to derive the laws of refraction. Let PP¢\nrepresent the surface separating medium 1 and medium 2, as shown in\nFig. 10.4. Let v1 and v2 represent the speed of light in medium 1 and\nmedium 2, respectively. We assume a plane wavefront AB propagating in\nthe direction A¢A incident on the interface at an angle i as shown in the\nfigure. Let t be the time taken by the wavefront to travel the distance BC.\nThus,",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r09_text.png",
+          "order_index": 8
+        },
+        {
+          "region_id": "p004_r10",
+          "page_number": 4,
+          "block_type": "equation",
+          "bbox": {
+            "x1": 787,
+            "y1": 1959,
+            "x2": 1052,
+            "y2": 2075
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r10_equation.png",
+          "image_width": 265,
+          "image_height": 116,
+          "caption_text": null,
+          "text_hint": "BC = v1 t",
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r10_equation.png",
+          "order_index": 9
+        },
+        {
+          "region_id": "p004_r11",
+          "page_number": 4,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 674,
+            "y1": 2065,
+            "x2": 2174,
+            "y2": 3078
+          },
+          "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r11_diagram.png",
+          "image_width": 1500,
+          "image_height": 1013,
+          "caption_text": "FIGURE 10.4 A plane wave AB is incident at an angle i on the surface\nPP¢  separating medium 1 and medium 2. The plane wave undergoes\nrefraction and CE represents the refracted wavefront. The figure\ncorresponds to v2 < v1 so that the refracted waves bends towards the\nnormal.",
+          "text_hint": null,
+          "image_base64": null,
+          "crop_url": "/demo/leph202/page_004_r11_diagram.png",
+          "order_index": 10
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "blk_p004_r01",
+          "page_number": 4,
+          "order_index": 0,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p004_r01",
+            "page_number": 4,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 317,
+              "y1": 260,
+              "x2": 770,
+              "y2": 405
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r01_diagram.png",
+            "image_width": 453,
+            "image_height": 145,
+            "caption_text": null,
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r01_diagram.png",
+            "order_index": 0
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "other",
+            "title": "p004_r01",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "Extraction unavailable for p004_r01.",
+            "summary_hi": ""
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r02",
+          "page_number": 4,
+          "order_index": 1,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p004_r02",
+            "page_number": 4,
+            "block_type": "text",
+            "bbox": {
+              "x1": 639,
+              "y1": 393,
+              "x2": 2210,
+              "y2": 777
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r02_text.png",
+            "image_width": 1571,
+            "image_height": 384,
+            "caption_text": null,
+            "text_hint": "Thus, if we wish to determine the shape of the wavefront at t = t, we\ndraw spheres of radius vt from each point on the spherical wavefront\nwhere v represents the speed of the waves in the medium. If we now draw\na common tangent to all these spheres, we obtain the new position of the\nwavefront at t = t.  The new wavefront shown as G1G2 in Fig. 10.2 is again\nspherical with point O as the centre.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r02_text.png",
+            "order_index": 1
+          },
+          "text_en": "Thus, if we wish to determine the shape of the wavefront at t = t, we\ndraw spheres of radius vt from each point on the spherical wavefront\nwhere v represents the speed of the waves in the medium. If we now draw\na common tangent to all these spheres, we obtain the new position of the\nwavefront at t = t. The new wavefront shown as G1G2 in Fig. 10.2 is again\nspherical with point O as the centre.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r03",
+          "page_number": 4,
+          "order_index": 2,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p004_r03",
+            "page_number": 4,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 214,
+              "y1": 395,
+              "x2": 568,
+              "y2": 1247
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r03_diagram.png",
+            "image_width": 354,
+            "image_height": 852,
+            "caption_text": null,
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r03_diagram.png",
+            "order_index": 2
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "other",
+            "title": "p004_r03",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "Extraction unavailable for p004_r03.",
+            "summary_hi": ""
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r04",
+          "page_number": 4,
+          "order_index": 3,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p004_r04",
+            "page_number": 4,
+            "block_type": "text",
+            "bbox": {
+              "x1": 638,
+              "y1": 719,
+              "x2": 2209,
+              "y2": 1154
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r04_text.png",
+            "image_width": 1571,
+            "image_height": 435,
+            "caption_text": null,
+            "text_hint": "The above model has one shortcoming: we also have a backwave which\nis shown as D1D2 in Fig. 10.2. Huygens argued that the amplitude of the\nsecondary wavelets is maximum in the forward direction and zero in the\nbackward direction; by making this adhoc assumption, Huygens could\nexplain the absence of the backwave. However, this adhoc assumption is\nnot satisfactory and the absence of the backwave is really justified from\nmore rigorous wave theory.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r04_text.png",
+            "order_index": 3
+          },
+          "text_en": "The above model has one shortcoming: we also have a backwave which\nis shown as D1D2 in Fig. 10.2. Huygens argued that the amplitude of the\nsecondary wavelets is maximum in the forward direction and zero in the\nbackward direction; by making this adhoc assumption, Huygens could\nexplain the absence of the backwave. However, this adhoc assumption is\nnot satisfactory and the absence of the backwave is really justified from\nmore rigorous wave theory.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r05",
+          "page_number": 4,
+          "order_index": 4,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p004_r05",
+            "page_number": 4,
+            "block_type": "text",
+            "bbox": {
+              "x1": 641,
+              "y1": 1095,
+              "x2": 2204,
+              "y2": 1318
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r05_text.png",
+            "image_width": 1563,
+            "image_height": 223,
+            "caption_text": null,
+            "text_hint": "In a similar manner, we can use Huygens principle to determine the\nshape of the wavefront for a plane wave propagating through a medium\n(Fig. 10.3).",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r05_text.png",
+            "order_index": 4
+          },
+          "text_en": "In a similar manner, we can use Huygens principle to determine the\nshape of the wavefront for a plane wave propagating through a medium\n(Fig. 10.3).",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r06",
+          "page_number": 4,
+          "order_index": 5,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p004_r06",
+            "page_number": 4,
+            "block_type": "text",
+            "bbox": {
+              "x1": 174,
+              "y1": 1221,
+              "x2": 674,
+              "y2": 1965
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r06_text.png",
+            "image_width": 500,
+            "image_height": 744,
+            "caption_text": null,
+            "text_hint": "FIGURE 10.3\nHuygens geometrical\nconstruction for a\nplane wave\npropagating to the\nright. F1 F2 is the\nplane wavefront at\nt = 0 and G1G2 is the\nwavefront at a later\ntime t. The lines A1A2,\nB1B2 … etc., are\nnormal to both F1F2\nand G1G2 and\nrepresent rays.",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r06_text.png",
+            "order_index": 5
+          },
+          "text_en": "FIGURE 10.3\nHuygens geometrical\nconstruction for a\nplane wave\npropagating to the\nright. F1 F2 is the\nplane wavefront at\nt = 0 and G1G2 is the\nwavefront at a later\ntime t. The lines A1A2,\nB1B2 … etc., are\nnormal to both F1F2\nand G1G2 and\nrepresent rays.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r07",
+          "page_number": 4,
+          "order_index": 6,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p004_r07",
+            "page_number": 4,
+            "block_type": "text",
+            "bbox": {
+              "x1": 643,
+              "y1": 1289,
+              "x2": 2074,
+              "y2": 1500
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r07_text.png",
+            "image_width": 1431,
+            "image_height": 211,
+            "caption_text": null,
+            "text_hint": "10.3 REFRACTION AND REFLECTION OF\nPLANE WAVES USING HUYGENS PRINCIPLE",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r07_text.png",
+            "order_index": 6
+          },
+          "text_en": "10.3 REFRACTION AND REFLECTION OF\nPLANE WAVES USING HUYGENS PRINCIPLE",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r08",
+          "page_number": 4,
+          "order_index": 7,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p004_r08",
+            "page_number": 4,
+            "block_type": "text",
+            "bbox": {
+              "x1": 644,
+              "y1": 1482,
+              "x2": 1583,
+              "y2": 1601
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r08_text.png",
+            "image_width": 939,
+            "image_height": 119,
+            "caption_text": null,
+            "text_hint": "10.3.1  Refraction of a plane wave",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r08_text.png",
+            "order_index": 7
+          },
+          "text_en": "10.3.1 Refraction of a plane wave",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r09",
+          "page_number": 4,
+          "order_index": 8,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p004_r09",
+            "page_number": 4,
+            "block_type": "text",
+            "bbox": {
+              "x1": 639,
+              "y1": 1560,
+              "x2": 2209,
+              "y2": 1992
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r09_text.png",
+            "image_width": 1570,
+            "image_height": 432,
+            "caption_text": null,
+            "text_hint": "We will now use Huygens principle to derive the laws of refraction. Let PP¢\nrepresent the surface separating medium 1 and medium 2, as shown in\nFig. 10.4. Let v1 and v2 represent the speed of light in medium 1 and\nmedium 2, respectively. We assume a plane wavefront AB propagating in\nthe direction A¢A incident on the interface at an angle i as shown in the\nfigure. Let t be the time taken by the wavefront to travel the distance BC.\nThus,",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r09_text.png",
+            "order_index": 8
+          },
+          "text_en": "We will now use Huygens principle to derive the laws of refraction. Let PP¢\nrepresent the surface separating medium 1 and medium 2, as shown in\nFig. 10.4. Let v1 and v2 represent the speed of light in medium 1 and\nmedium 2, respectively. We assume a plane wavefront AB propagating in\nthe direction A¢A incident on the interface at an angle i as shown in the\nfigure. Let t be the time taken by the wavefront to travel the distance BC.\nThus,",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r10",
+          "page_number": 4,
+          "order_index": 9,
+          "block_type": "equation",
+          "source_crop": {
+            "region_id": "p004_r10",
+            "page_number": 4,
+            "block_type": "equation",
+            "bbox": {
+              "x1": 787,
+              "y1": 1959,
+              "x2": 1052,
+              "y2": 2075
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r10_equation.png",
+            "image_width": 265,
+            "image_height": 116,
+            "caption_text": null,
+            "text_hint": "BC = v1 t",
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r10_equation.png",
+            "order_index": 9
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": null,
+          "table": null,
+          "equation": {
+            "latex": "BC = v_1 \\tau",
+            "domain": "physics_units",
+            "spoken_en": "B C equals v sub 1 tau",
+            "spoken_hi": "B C बराबर v सबस्क्रिप्ट 1 टाऊ",
+            "steps": [],
+            "is_multi_step": false
+          },
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p004_r11",
+          "page_number": 4,
+          "order_index": 10,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p004_r11",
+            "page_number": 4,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 674,
+              "y1": 2065,
+              "x2": 2174,
+              "y2": 3078
+            },
+            "image_path": "C:\\Users\\Anandu\\AppData\\Local\\Temp\\stemsense_sessions\\a0aeeed31309462eaf4825c4e992c88f\\page_004_r11_diagram.png",
+            "image_width": 1500,
+            "image_height": 1013,
+            "caption_text": "FIGURE 10.4 A plane wave AB is incident at an angle i on the surface\nPP¢  separating medium 1 and medium 2. The plane wave undergoes\nrefraction and CE represents the refracted wavefront. The figure\ncorresponds to v2 < v1 so that the refracted waves bends towards the\nnormal.",
+            "text_hint": null,
+            "image_base64": null,
+            "crop_url": "/demo/leph202/page_004_r11_diagram.png",
+            "order_index": 10
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "other",
+            "title": "FIGURE 10.4 A plane wave AB is incident at an angle i on the surface\nPP¢  separating medium 1 and medium 2. The plane wave undergoes\nrefraction and CE represents the refracted wavefront. The figure\ncorresponds to v2 < v1 so that the refracted waves bends towards the\nnormal.",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "FIGURE 10.4 A plane wave AB is incident at an angle i on the surface\nPP¢  separating medium 1 and medium 2. The plane wave undergoes\nrefraction and CE represents the refracted wavefront. The figure\ncorresponds to v2 < v1 so that the refracted waves bends towards the\nnormal.",
+            "summary_hi": ""
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5302 @@
+"use client";
+
+import {
+  AlertCircle,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Contrast,
+  FileImage,
+  FileText,
+  FolderOpen,
+  HelpCircle,
+  Layers,
+  Loader2,
+  MessageSquare,
+  Search,
+  Sun,
+  Type,
+  Upload,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
+import { DiagramInspectorPanel } from "@/components/DiagramInspectorPanel";
+import { ReaderDock } from "@/components/ReaderDock";
+import { ReadingMagnifier } from "@/components/ReadingMagnifier";
+import { ScreenMaskRuler } from "@/components/ScreenMaskRuler";
+import { AskPageDialog, JumpPageDialog, QuizDialog } from "@/components/StudyDialogs";
+import { LibraryHub } from "@/components/LibraryHub";
+import { ParitySuiteModal, type ParityTab } from "@/components/ParitySuiteModal";
+import { openLibraryPdfSession } from "@/lib/parityClient";
+import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
+import { TextbookPageView } from "@/components/TextbookPageView";
+import {
+  playEarcon,
+  playTourStepSpatialCue,
+  setEarconsEnabled,
+  sonifyBlock,
+} from "@/lib/audioCues";
+import {
+  buildDiagramGraphFacts,
+  buildEquationDrillDownSteps,
+  buildSpeechTextForBlock,
+  getBlockHeadline,
+  getDisplayText,
+  getShortChipLabel,
+  isAutoPauseBlock,
+  isDecorativeBlock,
+  isInspectableBlock,
+  mapTimingToDisplayWordIndex,
+  tokenizeForHighlight,
+  type SemanticTreeRow,
+} from "@/lib/readingOrder";
+import { fetchDemoDocument, SAMPLE_DOCUMENT } from "@/lib/sampleData";
+import {
+  downloadOfflineStudyPackHtml,
+  downloadTactileDiagramSvg,
+} from "@/lib/studyPackExport";
+import {
+  applyAccessibleFont,
+  downloadBrailleBrf,
+  downloadTeacherReviewTicket,
+  loadAccessibleFont,
+  loadBookmarks,
+  loadBookShelf,
+  loadPronunciationMap,
+  saveBookmarks,
+  savePronunciationMap,
+  saveReadingPosition,
+  upsertBookShelfEntry,
+  type AccessibleFontId,
+  type BookmarkEntry,
+  type BookShelfEntry,
+} from "@/lib/studyTools";
+import {
+  applyVisionSettingsToDom,
+  DEFAULT_VISION_SETTINGS,
+  loadVisionSettings,
+  saveVisionSettings,
+  VISION_PROFILES,
+  type LensStyle,
+  type VisionProfileId,
+  type VisionSettings,
+} from "@/lib/visionProfiles";
+import {
+  createVoiceCommandListener,
+  isVoiceCommandsSupported,
+  type VoiceCommandAction,
+} from "@/lib/voiceCommands";
+import {
+  buildPageContext,
+  fetchPageTutorNarrations,
+  fetchTutorNarration,
+} from "@/lib/tutorClient";
+import {
+  DEFAULT_VOICES,
+  fetchTtsVoices,
+  getDefaultVoice,
+  synthesizeSpeech,
+  UnifiedSpeechController,
+} from "@/lib/ttsClient";
+import type {
+  DocumentAnalysisResponse,
+  LanguageCode,
+  NarrationMode,
+  NcertSampleInfo,
+  PageBlock,
+  ReaderViewMode,
+  SpeechRate,
+  TextScale,
+  ThemeMode,
+  TtsVoiceInfo,
+  TutorNarrationResponse,
+  TutorTourStep,
+} from "@/types/stemsense";
+
+const TEXT_SCALES: TextScale[] = [100, 115, 130];
+const SCALE_PERCENT: Record<TextScale, string> = {
+  100: "100%",
+  115: "115%",
+  130: "130%",
+};
+const PAGE_CACHE_MAX = 15;
+const TUTOR_CACHE_MAX = 20;
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function buildPageEndMessage(
+  pageNum: number,
+  hasNext: boolean,
+  curLang: LanguageCode
+): string {
+  if (curLang === "hi") {
+    return hasNext
+      ? `आपने पृष्ठ ${pageNum} पूरा कर लिया। अगले पृष्ठ के लिए 3 या 9 दबाएँ, फिर से समझाने के लिए 2 दबाएँ, या प्रश्न पूछने के लिए 4 दबाएँ।`
+      : "आपने अंतिम पृष्ठ पूरा कर लिया। फिर से समझाने के लिए 2 दबाएँ, या प्रश्न पूछने के लिए 4 दबाएँ।";
+  }
+  return hasNext
+    ? `You finished page ${pageNum}. Press 3 or 9 for the next page, 2 to re-explain this page, or 4 to ask a question.`
+    : "You finished the last page. Press 2 to re-explain this page, or 4 to ask a question.";
+}
+
+function buildTourEndMessage(curLang: LanguageCode): string {
+  return curLang === "hi"
+    ? "आरेख टूर पूरा हुआ। आगे का पृष्ठ पढ़ने के लिए 3 दबाएँ, या फिर समझने के लिए 2 दबाएँ।"
+    : "End of diagram tour. Press 3 to continue reading the page, or 2 to replay this diagram.";
+}
+
+function buildFallbackStatusMessage(curLang: LanguageCode): string {
+  return curLang === "hi"
+    ? "डिवाइस की आवाज़ से वाचन जारी है।"
+    : "Using device voice for playback.";
+}
+
+function friendlyErrorText(
+  raw: string | null | undefined,
+  fallbackEn: string,
+  fallbackHi: string,
+  curLang: LanguageCode
+): string {
+  const cleaned = (raw ?? "").trim();
+  const looksLikeMarkupOrJson =
+    !cleaned ||
+    cleaned.startsWith("{") ||
+    cleaned.startsWith("[") ||
+    cleaned.startsWith("<!") ||
+    cleaned.startsWith("<html") ||
+    /traceback|exception|econnrefused|failed to fetch|networkerror/i.test(cleaned);
+  if (looksLikeMarkupOrJson) {
+    return curLang === "hi" ? fallbackHi : fallbackEn;
+  }
+  const singleLine = cleaned.replace(/\s+/g, " ").slice(0, 180);
+  return singleLine || (curLang === "hi" ? fallbackHi : fallbackEn);
+}
+
+function getTourStepsForBlock(
+  block: PageBlock | null,
+  note: TutorNarrationResponse | undefined,
+  lang: LanguageCode
+): TutorTourStep[] {
+  if (!block) return [];
+  if (note?.tour_steps && note.tour_steps.length > 0) {
+    return note.tour_steps;
+  }
+  if (block.block_type === "equation" && block.equation) {
+    return buildEquationDrillDownSteps(block, note?.glossary, lang);
+  }
+  if (block.block_type !== "diagram" || !block.diagram) {
+    return [];
+  }
+  const d = block.diagram;
+  const steps: TutorTourStep[] = [];
+  const items: Array<{
+    label?: string | null;
+    description?: string | null;
+    name?: string | null;
+    type?: string | null;
+    value?: string | null;
+  }> = [...(d.nodes || []), ...(d.components || [])];
+  for (const item of items) {
+    if (steps.length >= 4) break;
+    const title = (item.label || item.name || item.type || "").trim();
+    if (!title) continue;
+    const desc = (item.description || item.value || "").trim();
+    const prefix =
+      lang === "hi"
+        ? steps.length === 0
+          ? "शुरुआत करें "
+          : "इसके बाद है "
+        : steps.length === 0
+          ? "Start with "
+          : "Next is ";
+    steps.push({
+      title: title.slice(0, 60),
+      narration: desc
+        ? lang === "hi"
+          ? `${prefix}${title}। ${desc}`
+          : `${prefix}${title}. ${desc}`
+        : lang === "hi"
+          ? `${prefix}${title}।`
+          : `${prefix}${title}.`,
+    });
+  }
+  if (steps.length < 5 && d.key_trends && d.key_trends.length > 0) {
+    steps.push({
+      title: lang === "hi" ? "मुख्य पैटर्न" : "Key pattern",
+      narration: d.key_trends[0],
+    });
+  }
+  return steps;
+}
+
+function getNumberKeyDigit(code: string, key?: string): number | null {
+  if (/^Digit[0-9]$/.test(code)) return Number(code.slice(5));
+  if (/^Numpad[0-9]$/.test(code)) return Number(code.slice(6));
+  if (key && /^[0-9]$/.test(key)) return Number(key);
+  return null;
+}
+
+export function WorkspaceShell() {
+  const [doc, setDoc] = useState<DocumentAnalysisResponse>(SAMPLE_DOCUMENT);
+  const [pageIdx, setPageIdx] = useState(0);
+  const [viewMode, setViewMode] = useState<ReaderViewMode>("reading");
+  const [lang, setLang] = useState<LanguageCode>("en");
+  const [theme, setTheme] = useState<ThemeMode>("paper");
+  const [textScale, setTextScale] = useState<TextScale>(100);
+  const [visionSettings, setVisionSettings] = useState<VisionSettings>(DEFAULT_VISION_SETTINGS);
+  const visionHydratedRef = useRef(false);
+  const [fontId, setFontId] = useState<AccessibleFontId>("default");
+  const [readingRuler, setReadingRuler] = useState(false);
+  const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
+  const [pronunciationMap, setPronunciationMap] = useState<Record<string, string>>({});
+  const [bookShelf, setBookShelf] = useState<BookShelfEntry[]>([]);
+  useEffect(() => {
+    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
+  const [studyToolsOpen, setStudyToolsOpen] = useState(false);
+  const [appScreen, setAppScreen] = useState<"library" | "reader">("library");
+  const [parityOpen, setParityOpen] = useState(false);
+  const [parityTab, setParityTab] = useState<ParityTab>("math");
+  const [studyToolsTab, setStudyToolsTab] = useState<StudyToolsTab>("bookmarks");
+  const [isExportingAudio, setIsExportingAudio] = useState(false);
+  const [voiceCmdsOn, setVoiceCmdsOn] = useState(false);
+  const voiceListenerRef = useRef<{ start: () => void; stop: () => void } | null>(null);
+
+  // Audio & TTS state
+  const [voices, setVoices] = useState<TtsVoiceInfo[]>(DEFAULT_VOICES);
+  const [selectedVoice, setSelectedVoice] = useState<string>(getDefaultVoice("en", DEFAULT_VOICES));
+  const [rate, setRate] = useState<SpeechRate>(1.0);
+  const [narrationMode, setNarrationMode] = useState<NarrationMode>("teach");
+  const [tutorNotes, setTutorNotes] = useState<Record<string, TutorNarrationResponse>>({});
+  const [isPreparingTutorPage, setIsPreparingTutorPage] = useState(false);
+  const [isGeneratingTutor, setIsGeneratingTutor] = useState(false);
+  const [autoPauseDiagrams, setAutoPauseDiagrams] = useState(false);
+  const [activeTourBlockId, setActiveTourBlockId] = useState<string | null>(null);
+  const [activeTourStepIndex, setActiveTourStepIndex] = useState(-1);
+  const [tourCompleteBlockId, setTourCompleteBlockId] = useState<string | null>(null);
+  const [pageComplete, setPageComplete] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [audioMode, setAudioMode] = useState<"idle" | "neural" | "browser">("idle");
+  const [pausedAtDiagram, setPausedAtDiagram] = useState(false);
+  const [isSpeakingNode, setIsSpeakingNode] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string>(
+    "Ready. Press Space or 5 to read aloud, 1/2/3 to move, and 0 to hear all number keys."
+  );
+
+  // Reading cursor state
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(
+    SAMPLE_DOCUMENT.pages[0]?.blocks[0]?.block_id ?? null
+  );
+  const [inspectedBlockId, setInspectedBlockId] = useState<string | null>(
+    SAMPLE_DOCUMENT.pages[0]?.blocks.find(isInspectableBlock)?.block_id ?? null
+  );
+  const [activeWordIndex, setActiveWordIndex] = useState(-1);
+  const [activeSentenceIndex, setActiveSentenceIndex] = useState(-1);
+  const [inspectorFocusTrigger, setInspectorFocusTrigger] = useState(0);
+
+  // Upload / Samples / Loading / Errors
+  const [samples, setSamples] = useState<NcertSampleInfo[]>([]);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadPageNumber, setUploadPageNumber] = useState<string>("1");
+  const [bookSession, setBookSession] = useState<{
+    sessionId: string;
+    filename: string;
+    totalPages: number;
+    currentPage: number;
+  } | null>(null);
+  const [pageJumpInput, setPageJumpInput] = useState<string>("1");
+  const [isPrefetchingPage, setIsPrefetchingPage] = useState(false);
+  const [failedPageRequest, setFailedPageRequest] = useState<{
+    sessionId: string;
+    filename: string;
+    totalPages: number;
+    targetPage: number;
+  } | null>(null);
+  const [samplesOpen, setSamplesOpen] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [paletteMode, setPaletteMode] = useState<"closed" | "commands" | "help">("closed");
+  const [askOpen, setAskOpen] = useState(false);
+  const [quizOpen, setQuizOpen] = useState(false);
+  const [jumpPageOpen, setJumpPageOpen] = useState(false);
+  const [magnifierOpen, setMagnifierOpen] = useState(false);
+  const [earconsOn, setEarconsOn] = useState(true);
+  const [numberShortcutsOn, setNumberShortcutsOn] = useState(true);
+
+  const controllerRef = useRef<UnifiedSpeechController | null>(null);
+  const continuousRef = useRef(false);
+  const playRequestIdRef = useRef(0);
+  const pageLoadSeqRef = useRef(0);
+  const pageLoadAbortRef = useRef<AbortController | null>(null);
+  const pageCacheRef = useRef<Map<string, DocumentAnalysisResponse>>(new Map());
+  const prefetchedTutorNotesRef = useRef<Map<string, Record<string, TutorNarrationResponse>>>(
+    new Map()
+  );
+  const prefetchTimerRef = useRef<number | null>(null);
+  const prefetchPollTimerRef = useRef<number | null>(null);
+  const prefetchAbortRef = useRef<AbortController | null>(null);
+  const ttsWarmAbortRef = useRef<AbortController | null>(null);
+  const pendingTimersRef = useRef<Set<number>>(new Set());
+  const lastFocusRef = useRef<HTMLElement | null>(null);
+  const uploadBtnRef = useRef<HTMLButtonElement | null>(null);
+  const samplesBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lensBtnRef = useRef<HTMLButtonElement | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const uploadPopoverRef = useRef<HTMLDivElement | null>(null);
+  const samplesPopoverRef = useRef<HTMLDivElement | null>(null);
+  const uploadStartInputRef = useRef<HTMLInputElement | null>(null);
+  const samplesCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const currentPage = doc.pages[pageIdx] ?? doc.pages[0];
+  const rawBlocks = useMemo(() => currentPage?.blocks ?? [], [currentPage]);
+  const blocks = useMemo(() => rawBlocks.filter((b) => !isDecorativeBlock(b)), [rawBlocks]);
+  const pageContext = useMemo(() => buildPageContext(blocks), [blocks]);
+  const inspectableBlocks = useMemo(() => blocks.filter(isInspectableBlock), [blocks]);
+
+  const chipLabelMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    const bases = inspectableBlocks.map((item) => getShortChipLabel(item, lang));
+    for (const base of bases) {
+      counts.set(base, (counts.get(base) ?? 0) + 1);
+    }
+    const seen = new Map<string, number>();
+    const result = new Map<string, string>();
+    inspectableBlocks.forEach((item, idx) => {
+      const base = bases[idx];
+      const total = counts.get(base) ?? 1;
+      if (total > 1) {
+        const rank = (seen.get(base) ?? 0) + 1;
+        seen.set(base, rank);
+        result.set(item.block_id, `${base} (${rank})`);
+      } else {
+        result.set(item.block_id, base);
+      }
+    });
+    return result;
+  }, [inspectableBlocks, lang]);
+
+  const activeBlockIndex = useMemo(() => {
+    if (!activeBlockId) return 0;
+    const idx = blocks.findIndex((b) => b.block_id === activeBlockId);
+    return idx >= 0 ? idx : 0;
+  }, [blocks, activeBlockId]);
+
+  const inspectedBlock = useMemo(() => {
+    if (inspectedBlockId) {
+      const found = blocks.find((b) => b.block_id === inspectedBlockId);
+      if (found) return found;
+    }
+    return inspectableBlocks[0] ?? null;
+  }, [blocks, inspectedBlockId, inspectableBlocks]);
+
+  // Keep refs fresh for async callbacks and keyboard handler
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const voicesRef = useRef(voices);
+  voicesRef.current = voices;
+  const voiceRef = useRef(selectedVoice);
+  voiceRef.current = selectedVoice;
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
+  const autoPauseRef = useRef(autoPauseDiagrams);
+  autoPauseRef.current = autoPauseDiagrams;
+  const narrationModeRef = useRef(narrationMode);
+  narrationModeRef.current = narrationMode;
+  const tutorNotesRef = useRef(tutorNotes);
+  tutorNotesRef.current = tutorNotes;
+  const pageContextRef = useRef(pageContext);
+  pageContextRef.current = pageContext;
+  const activeBlockIndexRef = useRef(activeBlockIndex);
+  activeBlockIndexRef.current = activeBlockIndex;
+  const bookSessionRef = useRef(bookSession);
+  bookSessionRef.current = bookSession;
+  const activeTourStepIndexRef = useRef(-1);
+  activeTourStepIndexRef.current = activeTourStepIndex;
+  const activeTourBlockIdRef = useRef<string | null>(null);
+  activeTourBlockIdRef.current = activeTourBlockId;
+  const tourCompleteBlockIdRef = useRef<string | null>(null);
+  tourCompleteBlockIdRef.current = tourCompleteBlockId;
+  const pageCompleteRef = useRef(false);
+  pageCompleteRef.current = pageComplete;
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const pageIdxRef = useRef(pageIdx);
+  pageIdxRef.current = pageIdx;
+  const magnifierOpenRef = useRef(magnifierOpen);
+  magnifierOpenRef.current = magnifierOpen;
+  const numberShortcutsOnRef = useRef(numberShortcutsOn);
+  numberShortcutsOnRef.current = numberShortcutsOn;
+  const pausedAtDiagramRef = useRef(pausedAtDiagram);
+  pausedAtDiagramRef.current = pausedAtDiagram;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
+  const isSynthesizingRef = useRef(isSynthesizing);
+  isSynthesizingRef.current = isSynthesizing;
+  const loadBookPageRef = useRef<
+    (sessionId: string, filename: string, totalPages: number, targetPage: number) => Promise<void>
+  >(async () => {});
+
+  const scheduleTimer = useCallback((fn: () => void, ms: number): number => {
+    const id = window.setTimeout(() => {
+      pendingTimersRef.current.delete(id);
+      fn();
+    }, ms);
+    pendingTimersRef.current.add(id);
+    return id;
+  }, []);
+
+  const captureFocus = useCallback(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) {
+      lastFocusRef.current = active;
+    } else {
+      lastFocusRef.current = null;
+    }
+  }, []);
+
+  const restoreFocus = useCallback((fallback?: HTMLElement | null) => {
+    const target = lastFocusRef.current;
+    lastFocusRef.current = null;
+    if (target && document.body.contains(target)) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    if (fallback && document.body.contains(fallback)) {
+      fallback.focus({ preventScroll: true });
+      return;
+    }
+    const main = document.getElementById("reader-main") as HTMLElement | null;
+    main?.focus({ preventScroll: true });
+  }, []);
+
+  // Initialize speech controller once and focus #reader-main only if focus is still on document.body
+  useEffect(() => {
+    controllerRef.current = new UnifiedSpeechController();
+    const timers = pendingTimersRef.current;
+    const focusTimer = scheduleTimer(() => {
+      if (document.activeElement === document.body) {
+        const main = document.getElementById("reader-main") as HTMLElement | null;
+        main?.focus({ preventScroll: true });
+      }
+    }, 60);
+    return () => {
+      window.clearTimeout(focusTimer);
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+      controllerRef.current?.stop();
+    };
+  }, [scheduleTimer]);
+
+  const pickDefaultInspected = (blks: PageBlock[]): string | null => {
+    const firstDiagram = blks.find((b) => b.block_type === "diagram");
+    if (firstDiagram) return firstDiagram.block_id;
+    return blks.find(isInspectableBlock)?.block_id ?? null;
+  };
+
+  // Load real demo JSON, TTS voices, and NCERT samples on mount
+  useEffect(() => {
+    let cancelled = false;
+    const samplesAbort = new AbortController();
+
+    void fetchDemoDocument().then(({ doc: loaded }) => {
+      if (cancelled) return;
+      setDoc(loaded);
+      const startPageIdx =
+        loaded.session_id === "demo-leph202-wave-optics" && loaded.pages.length >= 3 ? 2 : 0;
+      setPageIdx(startPageIdx);
+      const loadedPage = loaded.pages[startPageIdx] ?? loaded.pages[0];
+      const firstBlocks = (loadedPage?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
+      setActiveBlockId(firstBlocks[0]?.block_id ?? null);
+      setInspectedBlockId(pickDefaultInspected(firstBlocks));
+      const pgNum = loadedPage?.page_number ?? startPageIdx + 1;
+      const curLang = langRef.current;
+      setStatusMessage(
+        curLang === "hi"
+          ? `${loaded.filename} तैयार (पृष्ठ ${pgNum}, ${firstBlocks.length} अनुभाग)। पढ़ने के लिए Space या 5 दबाएँ, सभी नंबर कुंजियों के लिए 0 दबाएँ।`
+          : `Ready: ${loaded.filename}, page ${pgNum} (${firstBlocks.length} sections). Press Space or 5 to read, 1/2/3 to move, and 0 for help.`
+      );
+      // Attach lazy 19-page backend session for default Wave Optics PDF while keeping cached P1-P4 instant
+      if (loaded.session_id === "demo-leph202-wave-optics") {
+        void fetch("/api/v1/sessions/demo/leph202", {
+          method: "POST",
+          signal: samplesAbort.signal,
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((meta: { session_id?: string; filename?: string; total_pages?: number } | null) => {
+            if (cancelled || !meta?.session_id || !meta.total_pages) return;
+            const sid = meta.session_id;
+            const fname = meta.filename || loaded.filename;
+            const total = meta.total_pages;
+            for (const pg of loaded.pages) {
+              const singlePageDoc: DocumentAnalysisResponse = {
+                ...loaded,
+                session_id: sid,
+                filename: fname,
+                page_count: total,
+                pages: [pg],
+              };
+              setBoundedMap(pageCacheRef.current, `${sid}:${pg.page_number}`, singlePageDoc, PAGE_CACHE_MAX);
+            }
+            setDoc((prev) =>
+              prev.session_id === "demo-leph202-wave-optics"
+                ? { ...prev, page_count: total }
+                : prev
+            );
+            setBookSession((prev) =>
+              prev ? prev : { sessionId: sid, filename: fname, totalPages: total, currentPage: pgNum }
+            );
+            setPageJumpInput(String(pgNum));
+          })
+          .catch(() => {
+            // Keep instant 4-page offline demo if backend is unavailable
+          });
+      }
+    });
+
+    void fetchTtsVoices().then((list) => {
+      if (cancelled) return;
+      setVoices(list);
+      voicesRef.current = list;
+      const defaultVoice = getDefaultVoice(langRef.current, list);
+      voiceRef.current = defaultVoice;
+      setSelectedVoice(defaultVoice);
+    });
+
+    void fetch("/api/v1/samples", { signal: samplesAbort.signal })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (cancelled) return;
+        const list = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.samples)
+            ? data.samples
+            : [];
+        setSamples(list as NcertSampleInfo[]);
+      })
+      .catch(() => {
+        // Offline / backend not running yet: keep empty list cleanly
+      });
+
+    return () => {
+      cancelled = true;
+      samplesAbort.abort();
+    };
+  }, []);
+
+  // Hydrate persisted Vision Profile & Study Tools settings once on mount
+  useEffect(() => {
+    const saved = loadVisionSettings();
+    visionHydratedRef.current = true;
+    setVisionSettings(saved);
+    setTheme(saved.theme);
+    applyVisionSettingsToDom(saved);
+
+    const savedFont = loadAccessibleFont();
+    setFontId(savedFont);
+    applyAccessibleFont(savedFont);
+
+    setBookmarks(loadBookmarks());
+    setPronunciationMap(loadPronunciationMap());
+    setBookShelf(loadBookShelf());
+  }, []);
+
+  // Auto-save reading position & update Book Shelf
+  useEffect(() => {
+    const pgNum = bookSession?.currentPage ?? currentPage?.page_number ?? pageIdx + 1;
+    const total = bookSession?.totalPages ?? doc.page_count ?? doc.pages.length;
+    if (!doc.filename || doc.session_id === SAMPLE_DOCUMENT.session_id) return;
+    const docKey = doc.filename.toLowerCase();
+    saveReadingPosition({
+      docKey,
+      filename: doc.filename,
+      pageNumber: pgNum,
+      blockId: activeBlockId || "",
+      updatedAt: Date.now(),
+    });
+    const nextShelf = upsertBookShelfEntry({
+      docKey,
+      sessionId: bookSession?.sessionId ?? doc.session_id,
+      filename: doc.filename,
+      totalPages: total,
+      lastPage: pgNum,
+      lastOpenedAt: Date.now(),
+      source: doc.session_id.startsWith("demo-") ? "demo" : bookSession ? "upload" : "sample",
+    });
+    setBookShelf(nextShelf);
+  }, [activeBlockId, bookSession, currentPage?.page_number, doc.filename, doc.page_count, doc.pages.length, doc.session_id, pageIdx]);
+
+  // Sync theme, text scale (percentage preserves browser zoom preference), and document lang
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.style.fontSize = SCALE_PERCENT[textScale];
+  }, [textScale]);
+
+  useEffect(() => {
+    if (!visionHydratedRef.current) return;
+    applyVisionSettingsToDom(visionSettings);
+    saveVisionSettings(visionSettings);
+  }, [visionSettings]);
+
+  const applyVisionProfile = useCallback((id: VisionProfileId) => {
+    const found = VISION_PROFILES.find((p) => p.id === id);
+    if (!found) return;
+    setVisionSettings((prev) => {
+      const next: VisionSettings = {
+        ...prev,
+        profile: id,
+        ...found.settings,
+      };
+      setTheme(next.theme);
+      applyVisionSettingsToDom(next);
+      saveVisionSettings(next);
+      return next;
+    });
+    if (found.settings.lensStyle === "off") {
+      setMagnifierOpen(false);
+      magnifierOpenRef.current = false;
+    } else if (found.settings.lensStyle === "band") {
+      setMagnifierOpen(true);
+      magnifierOpenRef.current = true;
+    }
+    const label = langRef.current === "hi" ? found.labelHi : found.labelEn;
+    setStatusMessage(
+      langRef.current === "hi"
+        ? `विज़न प्रोफ़ाइल लागू: ${label}।`
+        : `Vision profile applied: ${label}.`
+    );
+  }, []);
+
+  const updateVisionSetting = useCallback((patch: Partial<VisionSettings>) => {
+    setVisionSettings((prev) => {
+      const next: VisionSettings = { ...prev, ...patch };
+      if (patch.theme) setTheme(patch.theme);
+      applyVisionSettingsToDom(next);
+      saveVisionSettings(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang === "hi" ? "hi" : "en";
+  }, [lang]);
+
+  // Automatically prepare simplified teacher text for readable blocks when Teach: AI is ON
+  useEffect(() => {
+    if (narrationMode !== "teach" || blocks.length === 0) {
+      setIsPreparingTutorPage(false);
+      return;
+    }
+    const tutorKey = `${doc.session_id}:${currentPage?.page_number ?? 0}:${lang}`;
+    const prefetched = prefetchedTutorNotesRef.current.get(tutorKey);
+    if (prefetched && Object.keys(prefetched).length > 0) {
+      setTutorNotes(prefetched);
+      setIsPreparingTutorPage(false);
+      return;
+    }
+    let cancelled = false;
+    setIsPreparingTutorPage(true);
+    setTutorNotes({});
+    void fetchPageTutorNarrations(blocks, lang, "teach")
+      .then((items) => {
+        if (cancelled) return;
+        setTutorNotes(items);
+        if (Object.keys(items).length > 0) {
+          setBoundedMap(prefetchedTutorNotesRef.current, tutorKey, items, TUTOR_CACHE_MAX);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsPreparingTutorPage(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [doc.session_id, currentPage?.page_number, lang, narrationMode, blocks]);
+
+  // Background TTS pre-warming split across up to 4 concurrent workers
+  useEffect(() => {
+    if (isAnalyzing || blocks.length === 0) return;
+    if (narrationMode === "teach" && isPreparingTutorPage) return;
+
+    if (ttsWarmAbortRef.current) {
+      ttsWarmAbortRef.current.abort();
+      ttsWarmAbortRef.current = null;
+    }
+    const abort = new AbortController();
+    ttsWarmAbortRef.current = abort;
+
+    const timer = window.setTimeout(() => {
+      if (abort.signal.aborted) return;
+      const startIdx = Math.max(0, Math.min(blocks.length - 1, activeBlockIndexRef.current));
+      const queue: Array<{ text: string; skipTimestamps: boolean }> = [];
+      for (let i = startIdx; i < blocks.length; i += 1) {
+        const blk = blocks[i];
+        if (!blk || isDecorativeBlock(blk)) continue;
+        let textToWarm = "";
+        if (narrationMode === "teach") {
+          const note = tutorNotesRef.current[blk.block_id];
+          if (note && !note.skipped && note.narration) {
+            textToWarm = note.narration.trim();
+          } else if (!note) {
+            textToWarm = buildSpeechTextForBlock(blk, lang, 0).trim();
+          }
+        } else {
+          textToWarm = buildSpeechTextForBlock(blk, lang, 0).trim();
+        }
+        if (textToWarm) {
+          queue.push({ text: textToWarm, skipTimestamps: false });
+        }
+        if (blk.block_type === "diagram") {
+          const steps = getTourStepsForBlock(blk, tutorNotesRef.current[blk.block_id], lang);
+          if (steps[0]?.narration) {
+            queue.push({ text: steps[0].narration, skipTimestamps: true });
+          }
+        }
+      }
+
+      const workers = Math.min(4, queue.length);
+      let cursor = 0;
+      const runWorker = async () => {
+        while (!abort.signal.aborted) {
+          const idx = cursor;
+          cursor += 1;
+          if (idx >= queue.length) break;
+          const job = queue[idx];
+          try {
+            await synthesizeSpeech({
+              text: job.text,
+              lang,
+              voice: selectedVoice,
+              rate,
+              skipTimestamps: job.skipTimestamps,
+              signal: abort.signal,
+            });
+          } catch {
+            // Best-effort silent pre-warm
+          }
+        }
+      };
+      for (let w = 0; w < workers; w += 1) {
+        void runWorker();
+      }
+    }, 80);
+
+    return () => {
+      window.clearTimeout(timer);
+      abort.abort();
+      if (ttsWarmAbortRef.current === abort) {
+        ttsWarmAbortRef.current = null;
+      }
+    };
+  }, [
+    doc.session_id,
+    currentPage?.page_number,
+    lang,
+    selectedVoice,
+    rate,
+    narrationMode,
+    isPreparingTutorPage,
+    isAnalyzing,
+    blocks,
+  ]);
+
+  // Focus inside Upload / Samples popovers when opened, and dismiss on Escape or outside click
+  useEffect(() => {
+    if (uploadOpen) {
+      const t = scheduleTimer(() => uploadStartInputRef.current?.focus(), 20);
+      return () => window.clearTimeout(t);
+    }
+  }, [uploadOpen, scheduleTimer]);
+
+  useEffect(() => {
+    if (samplesOpen) {
+      const t = scheduleTimer(() => samplesCloseBtnRef.current?.focus(), 20);
+      return () => window.clearTimeout(t);
+    }
+  }, [samplesOpen, scheduleTimer]);
+
+  useEffect(() => {
+    if (!uploadOpen && !samplesOpen) return;
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (uploadOpen) {
+          setUploadOpen(false);
+          restoreFocus(uploadBtnRef.current ?? menuBtnRef.current);
+        }
+        if (samplesOpen) {
+          setSamplesOpen(false);
+          restoreFocus(samplesBtnRef.current ?? menuBtnRef.current);
+        }
+      }
+    };
+
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        uploadOpen &&
+        !uploadPopoverRef.current?.contains(target) &&
+        !uploadBtnRef.current?.contains(target)
+      ) {
+        setUploadOpen(false);
+      }
+      if (
+        samplesOpen &&
+        !samplesPopoverRef.current?.contains(target) &&
+        !samplesBtnRef.current?.contains(target)
+      ) {
+        setSamplesOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKey);
+    window.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      window.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [uploadOpen, samplesOpen, restoreFocus]);
+
+  const stopPlayback = useCallback((quiet = false, preserveCompletion = false) => {
+    playRequestIdRef.current += 1;
+    continuousRef.current = false;
+    controllerRef.current?.stop();
+    setIsPlaying(false);
+    setIsPaused(false);
+    setIsSynthesizing(false);
+    setIsGeneratingTutor(false);
+    setIsSpeakingNode(false);
+    setPausedAtDiagram(false);
+    if (!preserveCompletion) {
+      setActiveTourStepIndex(-1);
+      activeTourStepIndexRef.current = -1;
+      setActiveTourBlockId(null);
+      activeTourBlockIdRef.current = null;
+      setTourCompleteBlockId(null);
+      tourCompleteBlockIdRef.current = null;
+      setPageComplete(false);
+      pageCompleteRef.current = false;
+    }
+    setActiveWordIndex(-1);
+    setActiveSentenceIndex(-1);
+    if (!quiet) {
+      setStatusMessage(langRef.current === "hi" ? "वाचन रोक दिया गया।" : "Playback stopped.");
+    }
+  }, []);
+
+  const triggerPageComplete = useCallback((requestId: number) => {
+    const controller = controllerRef.current;
+    const curLang = langRef.current;
+    setActiveTourBlockId(null);
+    activeTourBlockIdRef.current = null;
+    setActiveTourStepIndex(-1);
+    activeTourStepIndexRef.current = -1;
+    setTourCompleteBlockId(null);
+    tourCompleteBlockIdRef.current = null;
+    setIsSpeakingNode(false);
+    setIsPlaying(false);
+    setIsPaused(false);
+    setActiveWordIndex(-1);
+    setActiveSentenceIndex(-1);
+    playEarcon("pageEnd");
+    const bs = bookSessionRef.current;
+    const curDoc = docRef.current;
+    const curPageNum = bs
+      ? bs.currentPage
+      : (curDoc.pages[pageIdxRef.current]?.page_number ?? pageIdxRef.current + 1);
+    const hasNext = bs
+      ? bs.currentPage < bs.totalPages
+      : pageIdxRef.current + 1 < curDoc.pages.length;
+    const endMsg = buildPageEndMessage(curPageNum, hasNext, curLang);
+    setPageComplete(true);
+    pageCompleteRef.current = true;
+    setStatusMessage(endMsg);
+    if (!controller) return;
+    void controller.play(
+      {
+        text: endMsg,
+        lang: curLang,
+        voice: voiceRef.current,
+        rate: rateRef.current,
+        skipTimestamps: true,
+      },
+      {
+        onStart: ({ mode }) => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(true);
+          setAudioMode(mode);
+        },
+        onFallback: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setAudioMode("browser");
+          setStatusMessage(buildFallbackStatusMessage(curLang));
+        },
+        onEnd: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(false);
+        },
+        onError: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(false);
+        },
+      }
+    );
+  }, []);
+
+  const playTourStepRef = useRef<
+    (block: PageBlock, stepIndex: number, autoAdvance: boolean) => void
+  >(() => {});
+
+  const playBlock = useCallback(
+    (block: PageBlock, startWordIndex = 0, continuous = true) => {
+      const controller = controllerRef.current;
+      if (!controller) return;
+
+      const requestId = ++playRequestIdRef.current;
+      const curLang = langRef.current;
+      const curMode = narrationModeRef.current;
+      const useTeach = curMode === "teach" && startWordIndex === 0;
+      const verbatimText = buildSpeechTextForBlock(block, curLang, startWordIndex);
+
+      if (!verbatimText.trim()) {
+        if (continuous) {
+          const curIdx = blocksRef.current.findIndex((b) => b.block_id === block.block_id);
+          const next = blocksRef.current[curIdx + 1];
+          if (next) playBlock(next, 0, true);
+        }
+        return;
+      }
+
+      controller.stop();
+      continuousRef.current = continuous;
+      setActiveTourBlockId(null);
+      activeTourBlockIdRef.current = null;
+      setActiveTourStepIndex(-1);
+      activeTourStepIndexRef.current = -1;
+      setTourCompleteBlockId(null);
+      tourCompleteBlockIdRef.current = null;
+      setPageComplete(false);
+      pageCompleteRef.current = false;
+      setActiveBlockId(block.block_id);
+      setIsSpeakingNode(false);
+      setIsPaused(false);
+      setActiveWordIndex(-1);
+      setActiveSentenceIndex(-1);
+
+      if (isInspectableBlock(block)) {
+        setInspectedBlockId(block.block_id);
+      }
+
+      const willAutoPauseHere = continuous && autoPauseRef.current && isAutoPauseBlock(block);
+      setPausedAtDiagram(willAutoPauseHere);
+
+      if (willAutoPauseHere) {
+        setInspectorFocusTrigger((n) => n + 1);
+      }
+
+      const headline = getBlockHeadline(block, curLang);
+
+      const startSpeaking = (speechText: string, highlightText: string, wordOffset: number) => {
+        if (requestId !== playRequestIdRef.current) return;
+        playEarcon(
+          block.block_type === "diagram"
+            ? "diagram"
+            : block.block_type === "equation"
+              ? "equation"
+              : block.block_type === "table"
+                ? "table"
+                : "start"
+        );
+        setIsGeneratingTutor(false);
+        setIsSynthesizing(true);
+        setActiveWordIndex(wordOffset);
+        setActiveSentenceIndex(0);
+
+        const displayTokens = tokenizeForHighlight(highlightText);
+        const wordsOnly = displayTokens.filter((t) => t.wordIndex >= 0);
+        let lastMatchedWord = wordOffset;
+        let totalTimingsCount = 0;
+
+        setStatusMessage(
+          willAutoPauseHere
+            ? curLang === "hi"
+              ? `${headline} — सरल आरेख परिचय सुनाया जा रहा है।`
+              : `${headline} — reading diagram intro, pausing for guided tour.`
+            : curLang === "hi"
+              ? `${headline} तैयार किया जा रहा है…`
+              : `Preparing audio for ${headline}…`
+        );
+
+        const tourStepsForIntro =
+          block.block_type === "diagram"
+            ? getTourStepsForBlock(block, tutorNotesRef.current[block.block_id], curLang)
+            : [];
+        const hasLeadingIntro =
+          /^(the upcoming|this diagram|this figure|upcoming diagram|diagram:|figure:|अगला आरेख|यह आरेख|आरेख:|चित्र:)/i.test(
+            speechText.trim()
+          );
+        const needSeparateIntro =
+          block.block_type === "diagram" &&
+          tourStepsForIntro.length > 0 &&
+          !hasLeadingIntro &&
+          continuous &&
+          !willAutoPauseHere;
+
+        if (block.block_type === "diagram" && tourStepsForIntro.length > 0 && continuous) {
+          void synthesizeSpeech({
+            text: speechText,
+            lang: curLang,
+            voice: voiceRef.current,
+            rate: rateRef.current,
+          }).catch(() => {});
+          void synthesizeSpeech({
+            text: tourStepsForIntro[0].narration,
+            lang: curLang,
+            voice: voiceRef.current,
+            rate: rateRef.current,
+            skipTimestamps: true,
+          }).catch(() => {});
+        }
+
+        const beginMainBlockSpeech = () => {
+          if (requestId !== playRequestIdRef.current) return;
+          void controller.play(
+            {
+              text: speechText,
+              lang: curLang,
+              voice: voiceRef.current,
+              rate: rateRef.current,
+              startWordIndex,
+            },
+            {
+              onStart: ({ mode, wordTimings }) => {
+                if (requestId !== playRequestIdRef.current) return;
+                totalTimingsCount = wordTimings.length;
+                setIsSynthesizing(false);
+                setIsPlaying(true);
+                setAudioMode(mode);
+                setStatusMessage(
+                  willAutoPauseHere
+                    ? curLang === "hi"
+                      ? `आरेख: ${headline}। 1/2/3 से चरण सुनें या आगे बढ़ें।`
+                      : `Diagram: ${headline}. Press 1/2/3 for steps or continue.`
+                    : mode === "browser"
+                      ? curLang === "hi"
+                        ? `डिवाइस आवाज़ से पढ़ा जा रहा है: ${headline}`
+                        : `Reading with device voice: ${headline}`
+                      : curLang === "hi"
+                        ? `पढ़ा जा रहा है: ${headline}`
+                        : `Reading: ${headline}`
+                );
+
+                // Silently prefetch next 2 sections (or end-of-page prompt)
+                if (continuous && !willAutoPauseHere) {
+                  const curIdx = blocksRef.current.findIndex((b) => b.block_id === block.block_id);
+                  if (curIdx >= 0 && curIdx === blocksRef.current.length - 1) {
+                    const bs = bookSessionRef.current;
+                    const curDoc = docRef.current;
+                    const curPageNum = bs
+                      ? bs.currentPage
+                      : (curDoc.pages[pageIdxRef.current]?.page_number ?? pageIdxRef.current + 1);
+                    const hasNext = bs
+                      ? bs.currentPage < bs.totalPages
+                      : pageIdxRef.current + 1 < curDoc.pages.length;
+                    const endMsg = buildPageEndMessage(curPageNum, hasNext, curLang);
+                    void synthesizeSpeech({
+                      text: endMsg,
+                      lang: curLang,
+                      voice: voiceRef.current,
+                      rate: rateRef.current,
+                      skipTimestamps: true,
+                    }).catch(() => {});
+                  }
+                  for (const offset of [1, 2]) {
+                    const upcoming = curIdx >= 0 ? blocksRef.current[curIdx + offset] : undefined;
+                    if (!upcoming) continue;
+                    const nextFallback = buildSpeechTextForBlock(upcoming, curLang, 0);
+                    if (!nextFallback.trim()) continue;
+                    const cachedNote = tutorNotesRef.current[upcoming.block_id];
+                    if (narrationModeRef.current === "teach" && cachedNote?.narration) {
+                      if (mode === "neural") {
+                        void synthesizeSpeech({
+                          text: cachedNote.narration,
+                          lang: curLang,
+                          voice: voiceRef.current,
+                          rate: rateRef.current,
+                        }).catch(() => {});
+                      }
+                    } else if (narrationModeRef.current === "teach") {
+                      void fetchTutorNarration({
+                        block: upcoming,
+                        pageContext: pageContextRef.current,
+                        lang: curLang,
+                        style: "teach",
+                        fallbackText: nextFallback,
+                      })
+                        .then((note) => {
+                          if (mode === "neural" && note.narration) {
+                            return synthesizeSpeech({
+                              text: note.narration,
+                              lang: curLang,
+                              voice: voiceRef.current,
+                              rate: rateRef.current,
+                            });
+                          }
+                          return undefined;
+                        })
+                        .catch(() => {});
+                    } else if (mode === "neural") {
+                      void synthesizeSpeech({
+                        text: nextFallback,
+                        lang: curLang,
+                        voice: voiceRef.current,
+                        rate: rateRef.current,
+                      }).catch(() => {});
+                    }
+                  }
+                }
+              },
+              onFallback: () => {
+                if (requestId !== playRequestIdRef.current) return;
+                setAudioMode("browser");
+                setStatusMessage(buildFallbackStatusMessage(curLang));
+              },
+              onHighlight: (hl) => {
+                if (requestId !== playRequestIdRef.current) return;
+                const mapped = mapTimingToDisplayWordIndex(
+                  displayTokens,
+                  {
+                    word: hl.word,
+                    start_ms: hl.currentTimeMs,
+                    end_ms: hl.currentTimeMs,
+                    sentence_index: hl.sentenceIndex,
+                    display_token_index: hl.displayTokenIndex,
+                  },
+                  hl.wordTimingIndex,
+                  totalTimingsCount,
+                  wordOffset,
+                  lastMatchedWord
+                );
+                lastMatchedWord = mapped;
+                const matchedTok = wordsOnly[mapped];
+                const sentIdx = matchedTok ? matchedTok.sentenceIndex : hl.sentenceIndex;
+                setActiveWordIndex(mapped);
+                setActiveSentenceIndex(sentIdx);
+              },
+              onEnd: () => {
+                if (requestId !== playRequestIdRef.current) return;
+                setIsSynthesizing(false);
+                if (willAutoPauseHere) {
+                  setIsPlaying(false);
+                  setIsPaused(false);
+                  setActiveWordIndex(-1);
+                  setActiveSentenceIndex(-1);
+                  continuousRef.current = false;
+                  setStatusMessage(
+                    curLang === "hi"
+                      ? `${headline} पर रुका हुआ है। चरण सुनने के लिए 1/2/3 दबाएँ।`
+                      : `Paused at ${headline}. Press 1/2/3 to explore tour steps.`
+                  );
+                  return;
+                }
+
+                if (continuousRef.current) {
+                  const list = blocksRef.current;
+                  const idx = list.findIndex((b) => b.block_id === block.block_id);
+                  const tourSteps = getTourStepsForBlock(
+                    block,
+                    tutorNotesRef.current[block.block_id],
+                    curLang
+                  );
+                  if (block.block_type === "diagram" && tourSteps.length > 0) {
+                    playTourStepRef.current(block, 0, true);
+                    return;
+                  }
+                  const nextBlock = idx >= 0 ? list[idx + 1] : undefined;
+                  if (nextBlock) {
+                    playBlock(nextBlock, 0, true);
+                    return;
+                  }
+                }
+
+                triggerPageComplete(requestId);
+              },
+              onError: (err) => {
+                if (requestId !== playRequestIdRef.current) return;
+                setIsSynthesizing(false);
+                setIsPlaying(false);
+                setStatusMessage(
+                  friendlyErrorText(
+                    err,
+                    "Audio playback failed. Press 2 to try again.",
+                    "ऑडियो चलाने में समस्या हुई। पुनः प्रयास के लिए 2 दबाएँ।",
+                    curLang
+                  )
+                );
+              },
+            }
+          );
+        };
+
+        if (needSeparateIntro) {
+          const introLine =
+            curLang === "hi"
+              ? `अगला आरेख: ${headline}।`
+              : `The upcoming diagram is ${headline}.`;
+          setActiveWordIndex(-1);
+          setActiveSentenceIndex(-1);
+          setStatusMessage(introLine);
+          void controller.play(
+            {
+              text: introLine,
+              lang: curLang,
+              voice: voiceRef.current,
+              rate: rateRef.current,
+              skipTimestamps: true,
+            },
+            {
+              onStart: ({ mode }) => {
+                if (requestId !== playRequestIdRef.current) return;
+                setIsSynthesizing(false);
+                setIsPlaying(true);
+                setAudioMode(mode);
+              },
+              onFallback: () => {
+                if (requestId !== playRequestIdRef.current) return;
+                setAudioMode("browser");
+                setStatusMessage(buildFallbackStatusMessage(curLang));
+              },
+              onEnd: () => {
+                if (requestId !== playRequestIdRef.current) return;
+                beginMainBlockSpeech();
+              },
+              onError: () => {
+                if (requestId !== playRequestIdRef.current) return;
+                beginMainBlockSpeech();
+              },
+            }
+          );
+        } else {
+          beginMainBlockSpeech();
+        }
+      };
+
+      if (useTeach) {
+        const cachedNote = tutorNotesRef.current[block.block_id];
+        if (cachedNote && !cachedNote.skipped && cachedNote.narration) {
+          startSpeaking(cachedNote.narration, cachedNote.narration, 0);
+        } else {
+          setIsGeneratingTutor(true);
+          setIsSynthesizing(false);
+          setStatusMessage(
+            curLang === "hi"
+              ? `${headline} को सरल भाषा में समझाया जा रहा है…`
+              : `Simplifying ${headline} into teachable sentences…`
+          );
+          void fetchTutorNarration({
+            block,
+            pageContext: pageContextRef.current,
+            lang: curLang,
+            style: "teach",
+            fallbackText: verbatimText,
+          }).then((note) => {
+            if (requestId !== playRequestIdRef.current) return;
+            if (!note.skipped && note.narration) {
+              setTutorNotes((prev) => {
+                const updated = { ...prev, [block.block_id]: note };
+                const curDoc = docRef.current;
+                const curPageNum =
+                  curDoc.pages[pageIdxRef.current]?.page_number ?? 0;
+                const tutorKey = `${curDoc.session_id}:${curPageNum}:${curLang}`;
+                setBoundedMap(prefetchedTutorNotesRef.current, tutorKey, updated, TUTOR_CACHE_MAX);
+                return updated;
+              });
+            }
+            const textToSpeak = note.narration || verbatimText;
+            startSpeaking(textToSpeak, textToSpeak, 0);
+          });
+        }
+      } else {
+        setIsGeneratingTutor(false);
+        const displayText = getDisplayText(block, curLang);
+        startSpeaking(verbatimText, displayText, block.block_type === "text" ? startWordIndex : 0);
+      }
+    },
+    [triggerPageComplete]
+  );
+
+  const playTourStep = useCallback(
+    (block: PageBlock, stepIndex: number, autoAdvance: boolean) => {
+      const controller = controllerRef.current;
+      if (!controller) return;
+      const curLang = langRef.current;
+      const steps = getTourStepsForBlock(
+        block,
+        tutorNotesRef.current[block.block_id],
+        curLang
+      );
+      if (steps.length === 0) {
+        playBlock(block, 0, autoAdvance);
+        return;
+      }
+      const clamped = Math.max(0, Math.min(steps.length - 1, stepIndex));
+      const step = steps[clamped];
+      const requestId = ++playRequestIdRef.current;
+
+      controller.stop();
+      continuousRef.current = autoAdvance;
+      setActiveTourBlockId(block.block_id);
+      activeTourBlockIdRef.current = block.block_id;
+      activeTourStepIndexRef.current = clamped;
+      setActiveTourStepIndex(clamped);
+      setTourCompleteBlockId(null);
+      tourCompleteBlockIdRef.current = null;
+      setPageComplete(false);
+      pageCompleteRef.current = false;
+      setActiveBlockId(block.block_id);
+      setInspectedBlockId(block.block_id);
+      setPausedAtDiagram(false);
+      setIsPaused(false);
+      setIsGeneratingTutor(false);
+      setIsSynthesizing(true);
+      setIsSpeakingNode(true);
+      setActiveWordIndex(magnifierOpenRef.current ? 0 : -1);
+      setActiveSentenceIndex(magnifierOpenRef.current ? 0 : -1);
+      setStatusMessage(
+        curLang === "hi"
+          ? `चरण ${clamped + 1} / ${steps.length}: ${step.title}`
+          : `Step ${clamped + 1} of ${steps.length}: ${step.title}`
+      );
+      playTourStepSpatialCue(step.title, step.narration, clamped, steps.length);
+
+      const displayTokens = tokenizeForHighlight(step.narration);
+      const wordsOnly = displayTokens.filter((t) => t.wordIndex >= 0);
+      let lastMatchedWord = 0;
+      let totalTimingsCount = 0;
+
+      const nextStep = steps[clamped + 1];
+      const endPromptText = buildTourEndMessage(curLang);
+      if (nextStep) {
+        void synthesizeSpeech({
+          text: nextStep.narration,
+          lang: curLang,
+          voice: voiceRef.current,
+          rate: rateRef.current,
+          skipTimestamps: true,
+        }).catch(() => {});
+      } else if (autoAdvance) {
+        void synthesizeSpeech({
+          text: endPromptText,
+          lang: curLang,
+          voice: voiceRef.current,
+          rate: rateRef.current,
+          skipTimestamps: true,
+        }).catch(() => {});
+      }
+
+      void controller.play(
+        {
+          text: step.narration,
+          lang: curLang,
+          voice: voiceRef.current,
+          rate: rateRef.current,
+          skipTimestamps: !magnifierOpenRef.current,
+        },
+        {
+          onStart: ({ mode, wordTimings }) => {
+            if (requestId !== playRequestIdRef.current) return;
+            totalTimingsCount = wordTimings.length;
+            setIsSynthesizing(false);
+            setIsPlaying(true);
+            setAudioMode(mode);
+            setActiveWordIndex(0);
+            setActiveSentenceIndex(0);
+          },
+          onFallback: () => {
+            if (requestId !== playRequestIdRef.current) return;
+            setAudioMode("browser");
+            setStatusMessage(buildFallbackStatusMessage(curLang));
+          },
+          onHighlight: (hl) => {
+            if (requestId !== playRequestIdRef.current) return;
+            const mapped = mapTimingToDisplayWordIndex(
+              displayTokens,
+              {
+                word: hl.word,
+                start_ms: hl.currentTimeMs,
+                end_ms: hl.currentTimeMs,
+                sentence_index: hl.sentenceIndex,
+                display_token_index: hl.displayTokenIndex,
+              },
+              hl.wordTimingIndex,
+              totalTimingsCount,
+              0,
+              lastMatchedWord
+            );
+            lastMatchedWord = mapped;
+            const matchedTok = wordsOnly[mapped];
+            setActiveWordIndex(mapped);
+            setActiveSentenceIndex(matchedTok ? matchedTok.sentenceIndex : hl.sentenceIndex);
+          },
+          onEnd: () => {
+            if (requestId !== playRequestIdRef.current) return;
+            if (continuousRef.current) {
+              if (clamped + 1 < steps.length) {
+                playTourStepRef.current(block, clamped + 1, true);
+                return;
+              }
+              continuousRef.current = false;
+              setTourCompleteBlockId(block.block_id);
+              tourCompleteBlockIdRef.current = block.block_id;
+              setIsSpeakingNode(false);
+              setActiveWordIndex(-1);
+              setActiveSentenceIndex(-1);
+              setStatusMessage(endPromptText);
+              void controller.play(
+                {
+                  text: endPromptText,
+                  lang: curLang,
+                  voice: voiceRef.current,
+                  rate: rateRef.current,
+                  skipTimestamps: true,
+                },
+                {
+                  onStart: ({ mode }) => {
+                    if (requestId !== playRequestIdRef.current) return;
+                    setIsSynthesizing(false);
+                    setIsPlaying(true);
+                    setAudioMode(mode);
+                  },
+                  onFallback: () => {
+                    if (requestId !== playRequestIdRef.current) return;
+                    setAudioMode("browser");
+                    setStatusMessage(buildFallbackStatusMessage(curLang));
+                  },
+                  onEnd: () => {
+                    if (requestId !== playRequestIdRef.current) return;
+                    setIsSynthesizing(false);
+                    setIsPlaying(false);
+                  },
+                  onError: () => {
+                    if (requestId !== playRequestIdRef.current) return;
+                    setIsSynthesizing(false);
+                    setIsPlaying(false);
+                  },
+                }
+              );
+              return;
+            }
+            setIsSynthesizing(false);
+            setIsPlaying(false);
+            setIsSpeakingNode(false);
+            setActiveWordIndex(-1);
+            setActiveSentenceIndex(-1);
+          },
+          onError: (err) => {
+            if (requestId !== playRequestIdRef.current) return;
+            setIsSynthesizing(false);
+            setIsPlaying(false);
+            setIsSpeakingNode(false);
+            setActiveWordIndex(-1);
+            setActiveSentenceIndex(-1);
+            setStatusMessage(
+              friendlyErrorText(
+                err,
+                "Could not play this step. Press 2 to try again.",
+                "यह चरण नहीं चल सका। पुनः प्रयास के लिए 2 दबाएँ।",
+                curLang
+              )
+            );
+          },
+        }
+      );
+    },
+    [playBlock]
+  );
+  playTourStepRef.current = playTourStep;
+
+  const handleTogglePlay = useCallback(() => {
+    const controller = controllerRef.current;
+    if (!controller || blocks.length === 0) return;
+
+    if (isPlaying && !isPaused) {
+      controller.pause();
+      setIsPaused(true);
+      setStatusMessage(langRef.current === "hi" ? "वाचन रोका गया।" : "Paused.");
+      return;
+    }
+
+    if (isPaused) {
+      controller.resume();
+      setIsPaused(false);
+      setStatusMessage(langRef.current === "hi" ? "वाचन जारी।" : "Resumed.");
+      return;
+    }
+
+    // Clear completion banners when restarting play via Space / 5
+    setTourCompleteBlockId(null);
+    tourCompleteBlockIdRef.current = null;
+    setPageComplete(false);
+    pageCompleteRef.current = false;
+
+    const startBlock = blocks[activeBlockIndex] ?? blocks[0];
+    if (startBlock) {
+      playBlock(startBlock, 0, true);
+    }
+  }, [blocks, activeBlockIndex, isPlaying, isPaused, playBlock]);
+
+  const handleContinueAfterDiagram = useCallback(() => {
+    const list = blocksRef.current;
+    const baseIdx = inspectedBlock
+      ? list.findIndex((b) => b.block_id === inspectedBlock.block_id)
+      : activeBlockIndexRef.current;
+    const nextBlock = list[baseIdx + 1];
+    setPausedAtDiagram(false);
+    setTourCompleteBlockId(null);
+    tourCompleteBlockIdRef.current = null;
+    if (nextBlock) {
+      playBlock(nextBlock, 0, true);
+    } else {
+      triggerPageComplete(++playRequestIdRef.current);
+    }
+  }, [inspectedBlock, playBlock, triggerPageComplete]);
+
+  const handleSpeakRawRow = useCallback((row: SemanticTreeRow, block: PageBlock) => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const requestId = ++playRequestIdRef.current;
+    const curLang = langRef.current;
+    controller.stop();
+    continuousRef.current = false;
+    setIsSpeakingNode(true);
+    setIsPaused(false);
+    setIsGeneratingTutor(false);
+    setIsSynthesizing(true);
+    setActiveBlockId(block.block_id);
+    setInspectedBlockId(block.block_id);
+    setStatusMessage(row.spokenText);
+    void controller.play(
+      {
+        text: row.spokenText,
+        lang: curLang,
+        voice: voiceRef.current,
+        rate: rateRef.current,
+        skipTimestamps: true,
+      },
+      {
+        onStart: ({ mode }) => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(true);
+          setAudioMode(mode);
+        },
+        onFallback: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setAudioMode("browser");
+          setStatusMessage(buildFallbackStatusMessage(curLang));
+        },
+        onEnd: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(false);
+          setIsSpeakingNode(false);
+        },
+        onError: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(false);
+          setIsSpeakingNode(false);
+        },
+      }
+    );
+  }, []);
+
+  const handlePrevBlock = useCallback(() => {
+    // Always clear completion banners when stepping back with 1
+    setTourCompleteBlockId(null);
+    tourCompleteBlockIdRef.current = null;
+    setPageComplete(false);
+    pageCompleteRef.current = false;
+
+    const tourBid = activeTourBlockIdRef.current;
+    const tourIdx = activeTourStepIndexRef.current;
+    if (tourBid && tourIdx >= 0) {
+      const blk = blocksRef.current.find((b) => b.block_id === tourBid);
+      if (blk) {
+        if (tourIdx > 0) {
+          playTourStep(blk, tourIdx - 1, false);
+          return;
+        }
+        setActiveTourBlockId(null);
+        activeTourBlockIdRef.current = null;
+        activeTourStepIndexRef.current = -1;
+        setActiveTourStepIndex(-1);
+        playBlock(blk, 0, false);
+        return;
+      }
+    }
+    if (blocks.length === 0) return;
+    const targetIdx = Math.max(0, activeBlockIndex - 1);
+    const target = blocks[targetIdx];
+    if (target) {
+      playBlock(target, 0, false);
+    }
+  }, [blocks, activeBlockIndex, playBlock, playTourStep]);
+
+  const handleNextBlock = useCallback(() => {
+    if (pageCompleteRef.current) {
+      setPageComplete(false);
+      pageCompleteRef.current = false;
+      const bs = bookSessionRef.current;
+      if (bs && bs.currentPage < bs.totalPages) {
+        void loadBookPageRef.current(bs.sessionId, bs.filename, bs.totalPages, bs.currentPage + 1);
+        return;
+      }
+      const curDoc = docRef.current;
+      if (!bs && pageIdxRef.current + 1 < curDoc.pages.length) {
+        const nextIdx = pageIdxRef.current + 1;
+        stopPlayback(true);
+        setPageIdx(nextIdx);
+        setActiveBlockId(curDoc.pages[nextIdx].blocks[0]?.block_id ?? null);
+        setInspectedBlockId(
+          curDoc.pages[nextIdx].blocks.find(isInspectableBlock)?.block_id ?? null
+        );
+        return;
+      }
+      triggerPageComplete(++playRequestIdRef.current);
+      return;
+    }
+
+    const completeBid = tourCompleteBlockIdRef.current;
+    if (completeBid) {
+      setTourCompleteBlockId(null);
+      tourCompleteBlockIdRef.current = null;
+      setActiveTourBlockId(null);
+      activeTourBlockIdRef.current = null;
+      activeTourStepIndexRef.current = -1;
+      setActiveTourStepIndex(-1);
+      const curIdx = blocksRef.current.findIndex((b) => b.block_id === completeBid);
+      const nextBlk = curIdx >= 0 ? blocksRef.current[curIdx + 1] : undefined;
+      if (nextBlk) {
+        playBlock(nextBlk, 0, true);
+        return;
+      }
+      triggerPageComplete(++playRequestIdRef.current);
+      return;
+    }
+
+    const tourBid = activeTourBlockIdRef.current;
+    const tourIdx = activeTourStepIndexRef.current;
+    if (tourBid && tourIdx >= 0) {
+      const blk = blocksRef.current.find((b) => b.block_id === tourBid);
+      if (blk) {
+        const steps = getTourStepsForBlock(
+          blk,
+          tutorNotesRef.current[blk.block_id],
+          langRef.current
+        );
+        if (tourIdx + 1 < steps.length) {
+          playTourStep(blk, tourIdx + 1, false);
+          return;
+        }
+        setActiveTourBlockId(null);
+        activeTourBlockIdRef.current = null;
+        activeTourStepIndexRef.current = -1;
+        setActiveTourStepIndex(-1);
+        const curIdx = blocksRef.current.findIndex((b) => b.block_id === blk.block_id);
+        const nextBlk = curIdx >= 0 ? blocksRef.current[curIdx + 1] : undefined;
+        if (nextBlk) {
+          playBlock(nextBlk, 0, false);
+          return;
+        }
+        triggerPageComplete(++playRequestIdRef.current);
+        return;
+      }
+    }
+
+    if (blocks.length === 0) return;
+    if (activeBlockIndex >= blocks.length - 1) {
+      triggerPageComplete(++playRequestIdRef.current);
+      return;
+    }
+    const target = blocks[activeBlockIndex + 1];
+    if (target) {
+      playBlock(target, 0, false);
+    }
+  }, [blocks, activeBlockIndex, playBlock, playTourStep, stopPlayback, triggerPageComplete]);
+
+  const handleRepeatBlock = useCallback(() => {
+    if (pageCompleteRef.current) {
+      setPageComplete(false);
+      pageCompleteRef.current = false;
+      const first = blocksRef.current[0];
+      if (first) {
+        playBlock(first, 0, true);
+        return;
+      }
+    }
+    const completeBid = tourCompleteBlockIdRef.current;
+    if (completeBid) {
+      const blk = blocksRef.current.find((b) => b.block_id === completeBid);
+      if (blk) {
+        setTourCompleteBlockId(null);
+        tourCompleteBlockIdRef.current = null;
+        setActiveTourBlockId(null);
+        activeTourBlockIdRef.current = null;
+        setActiveTourStepIndex(-1);
+        activeTourStepIndexRef.current = -1;
+        playBlock(blk, 0, true);
+        return;
+      }
+    }
+    const tourBid = activeTourBlockIdRef.current;
+    const tourIdx = activeTourStepIndexRef.current;
+    if (tourBid && tourIdx >= 0) {
+      const blk = blocksRef.current.find((b) => b.block_id === tourBid);
+      if (blk) {
+        playTourStep(blk, tourIdx, false);
+        return;
+      }
+    }
+    const current = blocks[activeBlockIndex] ?? blocks[0];
+    if (current) {
+      playBlock(current, 0, false);
+    }
+  }, [blocks, activeBlockIndex, playBlock, playTourStep]);
+
+  const handleSeekBlock = useCallback(
+    (idx: number) => {
+      const target = blocks[idx];
+      if (!target) return;
+      setActiveBlockId(target.block_id);
+      if (isInspectableBlock(target)) {
+        setInspectedBlockId(target.block_id);
+      }
+      if (isPlaying || isPaused) {
+        playBlock(target, 0, continuousRef.current);
+      }
+    },
+    [blocks, isPlaying, isPaused, playBlock]
+  );
+
+  const handleSelectBlockFromPage = useCallback(
+    (block: PageBlock, wordIndex = 0) => {
+      setActiveBlockId(block.block_id);
+      if (isInspectableBlock(block)) {
+        setInspectedBlockId(block.block_id);
+      }
+      playBlock(block, wordIndex, true);
+    },
+    [playBlock]
+  );
+
+  const handleInspectBlock = useCallback((block: PageBlock, focusTree = false) => {
+    setInspectedBlockId(block.block_id);
+    if (focusTree) {
+      setInspectorFocusTrigger((n) => n + 1);
+    }
+  }, []);
+
+  const handleLanguageChange = useCallback(
+    (nextLang: LanguageCode) => {
+      if (nextLang === langRef.current) return;
+      stopPlayback(true);
+      langRef.current = nextLang;
+      setLang(nextLang);
+      const nextVoice = getDefaultVoice(nextLang, voicesRef.current);
+      voiceRef.current = nextVoice;
+      setSelectedVoice(nextVoice);
+      setStatusMessage(
+        nextLang === "hi"
+          ? "भाषा हिंदी में बदली गई। पढ़ने के लिए Space या 5 दबाएँ।"
+          : "Language switched to English. Press Space or 5 to read."
+      );
+    },
+    [stopPlayback]
+  );
+
+  const applyNewDocument = useCallback(
+    (nextDoc: DocumentAnalysisResponse, targetLang?: LanguageCode) => {
+      const activeLang = targetLang ?? langRef.current;
+      stopPlayback(true);
+      setDoc(nextDoc);
+      setPageIdx(0);
+      setErrorMessage(null);
+      const firstBlocks = (nextDoc.pages[0]?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
+      setActiveBlockId(firstBlocks[0]?.block_id ?? null);
+      setInspectedBlockId(pickDefaultInspected(firstBlocks));
+      setStatusMessage(
+        activeLang === "hi"
+          ? `${nextDoc.filename} लोड हुआ (${firstBlocks.length} अनुभाग)।`
+          : `Loaded ${nextDoc.filename} (${firstBlocks.length} sections).`
+      );
+    },
+    [stopPlayback]
+  );
+
+  const parseErrorResponse = useCallback(
+    async (res: Response, curLang: LanguageCode): Promise<string> => {
+      const rawText = await res.text().catch(() => "");
+      let detail = "";
+      if (rawText) {
+        try {
+          const errJson = JSON.parse(rawText) as { detail?: string; message?: string };
+          detail = errJson.detail || errJson.message || "";
+        } catch {
+          detail = rawText;
+        }
+      }
+      return friendlyErrorText(
+        detail,
+        res.status === 404
+          ? "That page or sample could not be found."
+          : "The document service could not complete this request. Please try again.",
+        res.status === 404
+          ? "यह पृष्ठ या नमूना नहीं मिला।"
+          : "यह अनुरोध पूरा नहीं हो सका। कृपया पुनः प्रयास करें।",
+        curLang
+      );
+    },
+    []
+  );
+
+  const cancelPrefetch = useCallback(() => {
+    if (prefetchTimerRef.current !== null) {
+      window.clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+    if (prefetchPollTimerRef.current !== null) {
+      window.clearTimeout(prefetchPollTimerRef.current);
+      prefetchPollTimerRef.current = null;
+    }
+    if (prefetchAbortRef.current) {
+      prefetchAbortRef.current.abort();
+      prefetchAbortRef.current = null;
+    }
+    setIsPrefetchingPage(false);
+  }, []);
+
+  const scheduleNextPagePrefetch = useCallback(
+    (sessionId: string, totalPages: number, currentPageNum: number, targetLang?: LanguageCode) => {
+      cancelPrefetch();
+      const nextPage = currentPageNum + 1;
+      if (nextPage > totalPages) return;
+      const cacheKey = `${sessionId}:${nextPage}`;
+      const activeLang = targetLang ?? langRef.current;
+
+      const warmPageAndTutor = async (abort: AbortController): Promise<void> => {
+        if (abort.signal.aborted || pageCacheRef.current.has(cacheKey)) return;
+        const res = await fetch(
+          `/api/v1/sessions/${encodeURIComponent(sessionId)}/pages/${nextPage}`,
+          { signal: abort.signal }
+        );
+        if (!res.ok || abort.signal.aborted) return;
+        const parsed = (await res.json()) as DocumentAnalysisResponse;
+        setBoundedMap(pageCacheRef.current, cacheKey, parsed, PAGE_CACHE_MAX);
+
+        const nextBlocks = (parsed.pages[0]?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
+        const tutorKey = `${parsed.session_id}:${parsed.pages[0]?.page_number ?? nextPage}:${activeLang}`;
+        if (
+          narrationModeRef.current === "teach" &&
+          nextBlocks.length > 0 &&
+          !prefetchedTutorNotesRef.current.has(tutorKey) &&
+          !abort.signal.aborted
+        ) {
+          const notes = await fetchPageTutorNarrations(nextBlocks, activeLang, "teach");
+          if (Object.keys(notes).length > 0 && !abort.signal.aborted) {
+            setBoundedMap(prefetchedTutorNotesRef.current, tutorKey, notes, TUTOR_CACHE_MAX);
+          }
+        }
+      };
+
+      prefetchTimerRef.current = window.setTimeout(() => {
+        prefetchTimerRef.current = null;
+        if (pageCacheRef.current.has(cacheKey)) return;
+        const abort = new AbortController();
+        prefetchAbortRef.current = abort;
+        setIsPrefetchingPage(true);
+
+        void (async () => {
+          try {
+            const prefetchRes = await fetch(
+              `/api/v1/sessions/${encodeURIComponent(sessionId)}/prefetch/${nextPage}?lang=${encodeURIComponent(activeLang)}`,
+              { method: "POST", signal: abort.signal }
+            );
+            if (abort.signal.aborted) return;
+
+            if (prefetchRes.status === 202 || prefetchRes.ok) {
+              const payload = (await prefetchRes.json().catch(() => ({}))) as {
+                status?: string;
+              };
+              if (abort.signal.aborted) return;
+              if (payload.status === "cached") {
+                await warmPageAndTutor(abort);
+              } else {
+                await new Promise<void>((resolve) => {
+                  prefetchPollTimerRef.current = window.setTimeout(() => {
+                    prefetchPollTimerRef.current = null;
+                    resolve();
+                  }, 5000);
+                });
+                if (!abort.signal.aborted) {
+                  await warmPageAndTutor(abort);
+                }
+              }
+            } else {
+              await warmPageAndTutor(abort);
+            }
+          } catch {
+            if (!abort.signal.aborted) {
+              try {
+                await warmPageAndTutor(abort);
+              } catch {
+                // Best-effort prefetch
+              }
+            }
+          } finally {
+            if (prefetchAbortRef.current === abort) {
+              prefetchAbortRef.current = null;
+              setIsPrefetchingPage(false);
+            }
+          }
+        })();
+      }, 1000);
+    },
+    [cancelPrefetch]
+  );
+
+  useEffect(() => {
+    return () => {
+      cancelPrefetch();
+      if (pageLoadAbortRef.current) {
+        pageLoadAbortRef.current.abort();
+        pageLoadAbortRef.current = null;
+      }
+      if (ttsWarmAbortRef.current) {
+        ttsWarmAbortRef.current.abort();
+        ttsWarmAbortRef.current = null;
+      }
+    };
+  }, [cancelPrefetch]);
+
+  // Sequential whole-book background audio warmer (Kokoro INT8 is local & unlimited).
+  // Walks page 2 -> 3 -> ... -> N (and current page's remaining blocks) strictly 1 request
+  // at a time so it NEVER piles up behind live playback or triggers Browser Fallback.
+  const warmedAudioPagesRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const activeVoice = selectedVoice;
+    if (!activeVoice.startsWith("kokoro:")) return;
+    if (!bookSession || bookSession.totalPages < 1) return;
+
+    let cancelled = false;
+    const abort = new AbortController();
+    const sid = bookSession.sessionId;
+    const total = bookSession.totalPages;
+    const activeLang = lang;
+    const activeRate = rate;
+
+    const waitWhileBusy = async () => {
+      while (!cancelled && isSynthesizingRef.current) {
+        await new Promise((r) => window.setTimeout(r, 400));
+      }
+    };
+
+    void (async () => {
+      const warmClip = async (clipText: string, skipTs: boolean) => {
+        const clean = (clipText || "").trim();
+        if (clean.length < 2 || cancelled) return;
+        await waitWhileBusy();
+        if (cancelled) return;
+        try {
+          await synthesizeSpeech({
+            text: clean,
+            lang: activeLang,
+            voice: activeVoice,
+            rate: activeRate,
+            skipTimestamps: skipTs,
+            signal: abort.signal,
+          });
+        } catch {
+          // Non-fatal background warm failure
+        }
+      };
+
+      // Warm reusable end-of-tour prompt once for all pages
+      const promptKey = `prompts:${activeLang}:${activeVoice}:${activeRate}`;
+      if (!warmedAudioPagesRef.current.has(promptKey)) {
+        await warmClip(buildTourEndMessage(activeLang), true);
+        warmedAudioPagesRef.current.add(promptKey);
+      }
+
+      // Order: current page first, then page 1..total sequentially
+      const curPg = bookSession.currentPage;
+      const order: number[] = [curPg];
+      for (let p = 1; p <= total; p += 1) {
+        if (p !== curPg) order.push(p);
+      }
+
+      for (const pgNum of order) {
+        if (cancelled) return;
+        const warmKey = `${sid}:${pgNum}:${activeLang}:${activeVoice}:${activeRate}`;
+        if (warmedAudioPagesRef.current.has(warmKey)) continue;
+
+        const cacheKey = `${sid}:${pgNum}`;
+        let pageDoc = pageCacheRef.current.get(cacheKey);
+        if (!pageDoc) {
+          await waitWhileBusy();
+          if (cancelled) return;
+          try {
+            const res = await fetch(
+              `/api/v1/sessions/${encodeURIComponent(sid)}/pages/${pgNum}`,
+              { signal: abort.signal }
+            );
+            if (!res.ok || cancelled) continue;
+            pageDoc = (await res.json()) as DocumentAnalysisResponse;
+            setBoundedMap(pageCacheRef.current, cacheKey, pageDoc, PAGE_CACHE_MAX);
+          } catch {
+            if (cancelled) return;
+            continue;
+          }
+        }
+
+        const pageBlocks = (pageDoc.pages[0]?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
+        if (pageBlocks.length === 0) {
+          warmedAudioPagesRef.current.add(warmKey);
+          continue;
+        }
+
+        const tutorKey = `${pageDoc.session_id}:${pageDoc.pages[0]?.page_number ?? pgNum}:${activeLang}`;
+        let notes = prefetchedTutorNotesRef.current.get(tutorKey) || {};
+        if (narrationModeRef.current === "teach" && Object.keys(notes).length === 0) {
+          await waitWhileBusy();
+          if (cancelled) return;
+          try {
+            notes = await fetchPageTutorNarrations(pageBlocks, activeLang, "teach");
+            if (Object.keys(notes).length > 0 && !cancelled) {
+              setBoundedMap(prefetchedTutorNotesRef.current, tutorKey, notes, TUTOR_CACHE_MAX);
+            }
+          } catch {
+            // Fall back to raw block text cleanly
+          }
+        }
+
+        // Warm every clip in exact playback order:
+        // diagram intro -> block narration -> every Guided Tour / Equation Drill-Down step
+        for (const blk of pageBlocks) {
+          if (cancelled) return;
+          const note = notes[blk.block_id];
+          if (blk.block_type === "diagram") {
+            const headline = getBlockHeadline(blk, activeLang);
+            const introClip =
+              activeLang === "hi"
+                ? `आगे का आरेख है: ${headline}।`
+                : `The upcoming diagram is ${headline}.`;
+            await warmClip(introClip, true);
+          }
+          const text = note?.narration || getDisplayText(blk, activeLang);
+          await warmClip(text, false);
+
+          const tourSteps = getTourStepsForBlock(blk, note, activeLang);
+          for (const st of tourSteps) {
+            if (cancelled) return;
+            await warmClip(st.narration, false);
+          }
+        }
+
+        // Warm this page's end-of-page spoken prompt before the reader reaches the bottom
+        await warmClip(buildPageEndMessage(pgNum, pgNum < total, activeLang), true);
+
+        warmedAudioPagesRef.current.add(warmKey);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      abort.abort();
+    };
+  }, [bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
+
+  const speakAnnouncement = useCallback((text: string, preserveStatus = false) => {
+    const controller = controllerRef.current;
+    const clean = text.trim();
+    if (!controller || !clean) return;
+    const requestId = ++playRequestIdRef.current;
+    const curLang = langRef.current;
+    continuousRef.current = false;
+    setIsSpeakingNode(false);
+    setIsGeneratingTutor(false);
+    setIsPaused(false);
+    setIsSynthesizing(true);
+    if (!preserveStatus) {
+      setStatusMessage(clean);
+    }
+    void controller.play(
+      {
+        text: clean,
+        lang: curLang,
+        voice: voiceRef.current,
+        rate: rateRef.current,
+        skipTimestamps: true,
+      },
+      {
+        onStart: ({ mode }) => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(true);
+          setAudioMode(mode);
+        },
+        onFallback: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setAudioMode("browser");
+          setStatusMessage(buildFallbackStatusMessage(curLang));
+        },
+        onEnd: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(false);
+        },
+        onError: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(false);
+        },
+      }
+    );
+  }, []);
+
+  const whereAmIToggleRef = useRef(false);
+
+  const announceWhereAmI = useCallback(() => {
+    const curLang = langRef.current;
+    const pgNum = bookSessionRef.current?.currentPage ?? currentPage?.page_number ?? pageIdx + 1;
+    const totalPg = bookSessionRef.current?.totalPages ?? doc.page_count ?? doc.pages.length;
+    const activeBlk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
+    const headline = activeBlk ? getBlockHeadline(activeBlk, curLang) : "";
+    const stateLabel = isPlaying
+      ? curLang === "hi"
+        ? "पढ़ा जा रहा है"
+        : "reading aloud"
+      : isPaused
+        ? curLang === "hi"
+          ? "रोका गया"
+          : "paused"
+        : curLang === "hi"
+          ? "तैयार"
+          : "ready";
+    const tourInfo =
+      activeTourBlockIdRef.current && activeTourStepIndexRef.current >= 0
+        ? curLang === "hi"
+          ? `, गाइडेड टूर चरण ${activeTourStepIndexRef.current + 1}`
+          : `, Guided Tour step ${activeTourStepIndexRef.current + 1}`
+        : "";
+    const msg =
+      curLang === "hi"
+        ? `आप पृष्ठ ${pgNum} / ${totalPg} पर हैं। ${headline ? `वर्तमान भाग: ${headline}` : ""}${tourInfo}। स्थिति: ${stateLabel}।`
+        : `You are on page ${pgNum} of ${totalPg}. ${headline ? `Active section: ${headline}` : ""}${tourInfo}. Status: ${stateLabel}.`;
+    whereAmIToggleRef.current = !whereAmIToggleRef.current;
+    const liveMsg = whereAmIToggleRef.current ? msg : `${msg}\u00A0`;
+    setStatusMessage(liveMsg);
+    speakAnnouncement(msg, true);
+  }, [activeBlockIndex, blocks, currentPage?.page_number, doc.page_count, doc.pages.length, isPaused, isPlaying, pageIdx, speakAnnouncement]);
+
+  // Fallback focus guarantee for QuizDialog and Help Menu when opened
+  useEffect(() => {
+    if (!quizOpen && paletteMode === "closed") return;
+    const t = window.setTimeout(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      if (!dialog) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && dialog.contains(active)) return;
+      const firstFocusable = dialog.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (firstFocusable) firstFocusable.focus();
+      else dialog.focus();
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [quizOpen, paletteMode]);
+
+  const handlePreferencesPulled = useCallback((prefs: Record<string, unknown>) => {
+    const allowedFonts: AccessibleFontId[] = ["default", "hyperlegible", "dyslexic"];
+    if (typeof prefs.fontId === "string" && allowedFonts.includes(prefs.fontId as AccessibleFontId)) {
+      const nextFont = prefs.fontId as AccessibleFontId;
+      setFontId(nextFont);
+      applyAccessibleFont(nextFont);
+    }
+    if (prefs.lang === "en" || prefs.lang === "hi") {
+      setLang(prefs.lang);
+      langRef.current = prefs.lang;
+    }
+    if (typeof prefs.rate === "number" && Number.isFinite(prefs.rate)) {
+      const allowedRates: SpeechRate[] = [0.8, 1.0, 1.15, 1.3];
+      const closestRate = allowedRates.reduce((best, cur) =>
+        Math.abs(cur - (prefs.rate as number)) < Math.abs(best - (prefs.rate as number)) ? cur : best
+      );
+      setRate(closestRate);
+      rateRef.current = closestRate;
+    }
+    if (typeof prefs.readingRuler === "boolean") {
+      setReadingRuler(prefs.readingRuler);
+    }
+  }, []);
+
+  const handleOpenStudyTools = useCallback((tab: StudyToolsTab = "bookmarks") => {
+    captureFocus();
+    setStudyToolsTab(tab);
+    setStudyToolsOpen(true);
+  }, [captureFocus]);
+
+  const dispatchVoiceActionRef = useRef<(cmd: VoiceCommandAction) => void>(() => {});
+  dispatchVoiceActionRef.current = (cmd: VoiceCommandAction) => {
+    switch (cmd.type) {
+      case "play_pause":
+        if (pausedAtDiagramRef.current) handleContinueAfterDiagram();
+        else handleTogglePlay();
+        break;
+      case "stop":
+        stopPlayback(false);
+        break;
+      case "next":
+        handleNextBlock();
+        break;
+      case "prev":
+        handlePrevBlock();
+        break;
+      case "repeat":
+        handleRepeatBlock();
+        break;
+      case "next_diagram":
+        jumpToBlockType("diagram");
+        break;
+      case "next_page":
+        handleTurnPage(1);
+        break;
+      case "prev_page":
+        handleTurnPage(-1);
+        break;
+      case "jump_page":
+        if (bookSessionRef.current) {
+          void loadBookPage(
+            bookSessionRef.current.sessionId,
+            bookSessionRef.current.filename,
+            bookSessionRef.current.totalPages,
+            cmd.page
+          );
+        }
+        break;
+      case "lang_hi":
+        handleLanguageChange("hi");
+        break;
+      case "lang_en":
+        handleLanguageChange("en");
+        break;
+      case "ask":
+        openAskDialog();
+        break;
+      case "quiz":
+        openQuizDialog();
+        break;
+      case "where_am_i":
+        announceWhereAmI();
+        break;
+      case "bookmark":
+        handleQuickBookmark("");
+        break;
+      case "help":
+        openHelpMenu();
+        break;
+    }
+  };
+
+  useEffect(() => {
+    if (!voiceCmdsOn) {
+      voiceListenerRef.current?.stop();
+      voiceListenerRef.current = null;
+      return;
+    }
+    if (!isVoiceCommandsSupported()) {
+      const msg =
+        langRef.current === "hi"
+          ? "इस ब्राउज़र में वॉइस कमांड उपलब्ध नहीं है।"
+          : "Hands-free voice commands are unsupported in this browser (try Chrome or Edge).";
+      setStatusMessage(msg);
+      speakAnnouncement(msg);
+      setVoiceCmdsOn(false);
+      return;
+    }
+    const onMsg =
+      langRef.current === "hi"
+        ? "हैंड्स-फ़्री वॉइस कमांड चालू। बोलें: अगला, दोहराओ, आरेख, पूछो, या पृष्ठ 5।"
+        : "Hands-free voice commands ON. Say next, repeat, diagram, ask, quiz, or page 5.";
+    setStatusMessage(onMsg);
+    speakAnnouncement(onMsg);
+    const listener = createVoiceCommandListener(
+      langRef.current,
+      (action, raw) => {
+        setStatusMessage(
+          langRef.current === "hi" ? `कमांड सुना: ${raw}` : `Voice command: "${raw}"`
+        );
+        dispatchVoiceActionRef.current(action);
+      },
+      (errMsg) => setStatusMessage(errMsg)
+    );
+    voiceListenerRef.current = listener;
+    listener.start();
+    return () => {
+      listener.stop();
+      if (voiceListenerRef.current === listener) voiceListenerRef.current = null;
+    };
+  }, [voiceCmdsOn, lang, speakAnnouncement]);
+
+  const handleQuickBookmark = useCallback(
+    (note = "") => {
+      const pgNum = bookSessionRef.current?.currentPage ?? currentPage?.page_number ?? pageIdx + 1;
+      const activeBlk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
+      const label = activeBlk ? getBlockHeadline(activeBlk, langRef.current) : `Page ${pgNum}`;
+      const entry: BookmarkEntry = {
+        id: `bm-${Date.now()}`,
+        docKey: doc.filename.toLowerCase(),
+        filename: doc.filename,
+        pageNumber: pgNum,
+        blockId: activeBlk?.block_id ?? "",
+        label,
+        note,
+        createdAt: Date.now(),
+      };
+      setBookmarks((prev) => {
+        const next = [entry, ...prev];
+        saveBookmarks(next);
+        return next;
+      });
+      setStatusMessage(
+        langRef.current === "hi"
+          ? `बुकमार्क सहेजा गया: पृष्ठ ${pgNum} · ${label}।`
+          : `Bookmark saved: Page ${pgNum} · ${label}.`
+      );
+    },
+    [activeBlockIndex, blocks, currentPage?.page_number, doc.filename, pageIdx]
+  );
+
+  const handleDictionaryLookup = useCallback(async () => {
+    const curLang = langRef.current;
+    const activeBlk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
+    const note = activeBlk ? tutorNotesRef.current[activeBlk.block_id] : undefined;
+    const sel =
+      typeof window !== "undefined" ? (window.getSelection()?.toString() || "").trim() : "";
+    const activeWordEl =
+      typeof document !== "undefined"
+        ? (document.querySelector('[data-active-word="true"]') as HTMLElement | null)
+        : null;
+    const activeWord = (activeWordEl?.textContent || "").replace(/[^\p{L}\p{N}'-]+/gu, "").trim();
+    const targetTerm = sel || activeWord;
+
+    if (!targetTerm) {
+      const promptMsg =
+        curLang === "hi"
+          ? "कोई शब्द चुना नहीं गया है। किसी वाक्य को पढ़ें या शब्द चुनें, फिर D दबाएँ।"
+          : "No word is highlighted right now. Press 5 to read a sentence or select a word, then press D.";
+      setStatusMessage(promptMsg);
+      speakAnnouncement(promptMsg);
+      return;
+    }
+
+    // Match the exact targeted word against the tutor glossary for instant zero-latency definition
+    const lowerTarget = targetTerm.toLowerCase();
+    const glossaryHit = note?.glossary?.find(
+      (g) => g.term.toLowerCase() === lowerTarget || g.term.toLowerCase().includes(lowerTarget)
+    );
+    if (glossaryHit) {
+      const msg = `${glossaryHit.term}: ${glossaryHit.simple_meaning}`;
+      setStatusMessage(msg);
+      speakAnnouncement(msg);
+      return;
+    }
+
+    setStatusMessage(
+      curLang === "hi" ? `${targetTerm} का अर्थ खोजा जा रहा है…` : `Looking up "${targetTerm}"…`
+    );
+    try {
+      const res = await fetch("/api/v1/tutor/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question:
+            curLang === "hi"
+              ? `${targetTerm} को एक छोटे सरल वाक्य में परिभाषित करें।`
+              : `Define "${targetTerm}" in one short plain sentence for a student.`,
+          page_context: pageContext,
+          active_block_text: activeBlk ? getDisplayText(activeBlk, curLang) : "",
+          lang: curLang,
+        }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { answer?: string };
+      const ans = (data.answer || "").trim();
+      if (ans) {
+        setStatusMessage(ans);
+        speakAnnouncement(ans);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activeBlockIndex, blocks, pageContext, speakAnnouncement]);
+
+  const handleExportPageMp3 = useCallback(async () => {
+    const curLang = langRef.current;
+    const pgNum = bookSessionRef.current?.currentPage ?? currentPage?.page_number ?? pageIdx + 1;
+    const text = blocks
+      .map((blk) => tutorNotesRef.current[blk.block_id]?.narration || getDisplayText(blk, curLang))
+      .filter(Boolean)
+      .join("\n\n");
+    if (!text) return;
+    setIsExportingAudio(true);
+    setStatusMessage(
+      curLang === "hi" ? "पृष्ठ ऑडियो MP3 तैयार हो रहा है…" : "Generating downloadable page MP3…"
+    );
+    try {
+      const res = await fetch("/api/v1/tts/export-page", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text,
+          lang: curLang,
+          voice: voiceRef.current,
+          rate: rateRef.current,
+          filename: `${doc.filename.replace(/\.[^.]+$/, "")}-page-${pgNum}.mp3`,
+          pronunciation_map: loadPronunciationMap(),
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `stemsense-page-${pgNum}.mp3`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatusMessage(
+        curLang === "hi" ? "MP3 डाउनलोड शुरू हुआ।" : "Page MP3 downloaded."
+      );
+    } catch {
+      setStatusMessage(
+        curLang === "hi" ? "MP3 निर्यात विफल रहा।" : "Could not export page MP3 right now."
+      );
+    } finally {
+      setIsExportingAudio(false);
+    }
+  }, [blocks, currentPage?.page_number, doc.filename, pageIdx]);
+
+  const loadBookPage = useCallback(
+    async (sessionId: string, filename: string, totalPages: number, targetPage: number) => {
+      const clamped = Math.max(1, Math.min(totalPages, targetPage));
+      const seq = ++pageLoadSeqRef.current;
+      const cacheKey = `${sessionId}:${clamped}`;
+      const curLang = langRef.current;
+
+      if (pageLoadAbortRef.current) {
+        pageLoadAbortRef.current.abort();
+        pageLoadAbortRef.current = null;
+      }
+      cancelPrefetch();
+
+      setErrorMessage(null);
+      setFailedPageRequest(null);
+      stopPlayback(true);
+      setPageJumpInput(String(clamped));
+
+      const cachedDoc = pageCacheRef.current.get(cacheKey);
+      if (cachedDoc) {
+        setBoundedMap(pageCacheRef.current, cacheKey, cachedDoc, PAGE_CACHE_MAX);
+        setBookSession({ sessionId, filename, totalPages, currentPage: clamped });
+        applyNewDocument(cachedDoc, curLang);
+        const pageMsg =
+          curLang === "hi"
+            ? `अब आप पृष्ठ ${clamped} / ${totalPages} पर हैं। पढ़ने के लिए 5 दबाएँ।`
+            : `Now on page ${clamped} of ${totalPages}. Press 5 to read.`;
+        setStatusMessage(pageMsg);
+        speakAnnouncement(pageMsg);
+        scheduleNextPagePrefetch(sessionId, totalPages, clamped, curLang);
+        return;
+      }
+
+      const abort = new AbortController();
+      pageLoadAbortRef.current = abort;
+      let timedOut = false;
+      const timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        abort.abort();
+      }, 90000);
+
+      setIsAnalyzing(true);
+      setStatusMessage(
+        curLang === "hi"
+          ? `${filename} का पृष्ठ ${clamped}/${totalPages} तैयार किया जा रहा है…`
+          : `Preparing page ${clamped} of ${totalPages} from ${filename}…`
+      );
+      try {
+        const res = await fetch(
+          `/api/v1/sessions/${encodeURIComponent(sessionId)}/pages/${clamped}`,
+          { signal: abort.signal }
+        );
+        if (!res.ok) {
+          throw new Error(await parseErrorResponse(res, curLang));
+        }
+        const parsed = (await res.json()) as DocumentAnalysisResponse;
+        setBoundedMap(pageCacheRef.current, cacheKey, parsed, PAGE_CACHE_MAX);
+        if (seq !== pageLoadSeqRef.current) return;
+        setFailedPageRequest(null);
+        setBookSession({ sessionId, filename, totalPages, currentPage: clamped });
+        applyNewDocument(parsed, curLang);
+        playEarcon("pageLoaded");
+        const loadedBlocks = (parsed.pages[0]?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
+        const diagCnt = loadedBlocks.filter((b) => b.block_type === "diagram").length;
+        const eqCnt = loadedBlocks.filter((b) => b.block_type === "equation").length;
+        const loadedMsg =
+          curLang === "hi"
+            ? `अब आप पृष्ठ ${clamped} / ${totalPages} पर हैं। ${loadedBlocks.length} अनुभाग, ${diagCnt} आरेख। पढ़ने के लिए 5 दबाएँ।`
+            : `Now on page ${clamped} of ${totalPages}. ${loadedBlocks.length} sections, ${diagCnt} diagram${diagCnt === 1 ? "" : "s"}, ${eqCnt} equation${eqCnt === 1 ? "" : "s"}. Press 5 to read.`;
+        setStatusMessage(loadedMsg);
+        speakAnnouncement(loadedMsg);
+        scheduleNextPagePrefetch(sessionId, totalPages, clamped, curLang);
+      } catch (err) {
+        if (seq !== pageLoadSeqRef.current) return;
+        if (err instanceof DOMException && err.name === "AbortError" && !timedOut) {
+          if (bookSessionRef.current) {
+            setPageJumpInput(String(bookSessionRef.current.currentPage));
+          }
+          return;
+        }
+        if (bookSessionRef.current) {
+          setPageJumpInput(String(bookSessionRef.current.currentPage));
+        }
+        setFailedPageRequest({ sessionId, filename, totalPages, targetPage: clamped });
+        const msg = timedOut
+          ? curLang === "hi"
+            ? `पृष्ठ ${clamped} लोड होने में बहुत समय लगा। पिछला पृष्ठ दिखाया जा रहा है — पुनः प्रयास करें।`
+            : `Page ${clamped} took too long to load. Keeping your previous page visible — please try again.`
+          : friendlyErrorText(
+              err instanceof Error ? err.message : null,
+              `Could not load page ${clamped} of ${filename}. Please try again.`,
+              `पृष्ठ ${clamped} लोड नहीं हो सका। कृपया पुनः प्रयास करें।`,
+              curLang
+            );
+        setErrorMessage(msg);
+        speakAnnouncement(msg);
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (pageLoadAbortRef.current === abort) {
+          pageLoadAbortRef.current = null;
+        }
+        if (seq === pageLoadSeqRef.current) {
+          setIsAnalyzing(false);
+        }
+      }
+    },
+    [applyNewDocument, cancelPrefetch, parseErrorResponse, scheduleNextPagePrefetch, speakAnnouncement, stopPlayback]
+  );
+
+  loadBookPageRef.current = loadBookPage;
+
+  const handleFileUpload = async (file: File) => {
+    const seq = ++pageLoadSeqRef.current;
+    const curLang = langRef.current;
+    setUploadOpen(false);
+    setErrorMessage(null);
+    setFailedPageRequest(null);
+    setIsAnalyzing(true);
+    stopPlayback(true);
+    cancelPrefetch();
+    if (pageLoadAbortRef.current) {
+      pageLoadAbortRef.current.abort();
+      pageLoadAbortRef.current = null;
+    }
+    if (ttsWarmAbortRef.current) {
+      ttsWarmAbortRef.current.abort();
+      ttsWarmAbortRef.current = null;
+    }
+
+    const abort = new AbortController();
+    pageLoadAbortRef.current = abort;
+
+    const isPdf = file.name.toLowerCase().endsWith(".pdf");
+    const parsedPageNum = Number.parseInt(uploadPageNumber, 10);
+    const startPage =
+      isPdf && Number.isFinite(parsedPageNum) && parsedPageNum >= 1 ? parsedPageNum : 1;
+
+    setStatusMessage(
+      curLang === "hi"
+        ? `${file.name} अपलोड किया जा रहा है…`
+        : `Uploading ${file.name}…`
+    );
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const uploadRes = await fetch("/api/v1/sessions/upload", {
+        method: "POST",
+        body: formData,
+        signal: abort.signal,
+      });
+      if (!uploadRes.ok) {
+        throw new Error(await parseErrorResponse(uploadRes, curLang));
+      }
+      const meta = (await uploadRes.json()) as {
+        session_id: string;
+        filename: string;
+        total_pages: number;
+      };
+      if (seq !== pageLoadSeqRef.current) return;
+      pageCacheRef.current.clear();
+      prefetchedTutorNotesRef.current.clear();
+      if (pageLoadAbortRef.current === abort) {
+        pageLoadAbortRef.current = null;
+      }
+      const clampedStart = Math.max(1, Math.min(meta.total_pages, startPage));
+      await loadBookPage(meta.session_id, meta.filename, meta.total_pages, clampedStart);
+    } catch (err) {
+      if (seq !== pageLoadSeqRef.current) return;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      const msg = friendlyErrorText(
+        err instanceof Error ? err.message : null,
+        "Could not open this file right now. Check that the reading service is running, or continue with the preloaded lesson.",
+        "यह फ़ाइल अभी नहीं खुल सकी। सेवा चालू होने की जाँच करें, या पहले से लोड पाठ पढ़ना जारी रखें।",
+        curLang
+      );
+      setErrorMessage(msg);
+      speakAnnouncement(msg);
+    } finally {
+      if (pageLoadAbortRef.current === abort) {
+        pageLoadAbortRef.current = null;
+      }
+      if (seq === pageLoadSeqRef.current) {
+        setIsAnalyzing(false);
+      }
+    }
+  };
+
+  const handleSampleSelect = async (sample: NcertSampleInfo) => {
+    const seq = ++pageLoadSeqRef.current;
+    const curLang = langRef.current;
+    setSamplesOpen(false);
+    setFailedPageRequest(null);
+    cancelPrefetch();
+    if (pageLoadAbortRef.current) {
+      pageLoadAbortRef.current.abort();
+      pageLoadAbortRef.current = null;
+    }
+    if (ttsWarmAbortRef.current) {
+      ttsWarmAbortRef.current.abort();
+      ttsWarmAbortRef.current = null;
+    }
+    const abort = new AbortController();
+    pageLoadAbortRef.current = abort;
+
+    setErrorMessage(null);
+    setIsAnalyzing(true);
+    stopPlayback(true);
+    setStatusMessage(
+      curLang === "hi"
+        ? `नमूना लोड किया जा रहा है: ${sample.title}…`
+        : `Loading sample: ${sample.title}…`
+    );
+
+    try {
+      const res = await fetch(`/api/v1/samples/${encodeURIComponent(sample.sample_id)}/analyze`, {
+        method: "POST",
+        signal: abort.signal,
+      });
+      if (!res.ok) {
+        throw new Error(await parseErrorResponse(res, curLang));
+      }
+      const parsed = (await res.json()) as DocumentAnalysisResponse;
+      if (seq !== pageLoadSeqRef.current) return;
+
+      pageCacheRef.current.clear();
+      prefetchedTutorNotesRef.current.clear();
+      setBookSession(null);
+
+      // Update language and voice BEFORE applyNewDocument so the status announcement uses the sample language
+      const nextLang: LanguageCode = sample.language.toLowerCase().startsWith("hi") ? "hi" : "en";
+      langRef.current = nextLang;
+      setLang(nextLang);
+      const nextVoice = getDefaultVoice(nextLang, voicesRef.current);
+      voiceRef.current = nextVoice;
+      setSelectedVoice(nextVoice);
+
+      applyNewDocument(parsed, nextLang);
+    } catch (err) {
+      if (seq !== pageLoadSeqRef.current) return;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      const msg = friendlyErrorText(
+        err instanceof Error ? err.message : null,
+        `Could not load sample "${sample.title}". Please try again.`,
+        `नमूना "${sample.title}" लोड नहीं हो सका। कृपया पुनः प्रयास करें।`,
+        curLang
+      );
+      setErrorMessage(msg);
+      speakAnnouncement(msg);
+    } finally {
+      if (pageLoadAbortRef.current === abort) {
+        pageLoadAbortRef.current = null;
+      }
+      if (seq === pageLoadSeqRef.current) {
+        setIsAnalyzing(false);
+      }
+    }
+  };
+
+  const prefetchAnnouncement = useCallback((text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    void synthesizeSpeech({
+      text: clean,
+      lang: langRef.current,
+      voice: voiceRef.current,
+      rate: rateRef.current,
+      skipTimestamps: true,
+    }).catch(() => {});
+  }, []);
+
+  const jumpToBlockType = useCallback(
+    (kind: "diagram" | "equation" | "table") => {
+      const list = blocksRef.current;
+      const matches = list.filter((b) => b.block_type === kind);
+      if (matches.length === 0) {
+        const msg =
+          langRef.current === "hi"
+            ? `इस पृष्ठ पर कोई ${kind === "diagram" ? "आरेख" : kind === "equation" ? "समीकरण" : "तालिका"} नहीं है।`
+            : `No ${kind}s on this page.`;
+        setStatusMessage(msg);
+        speakAnnouncement(msg);
+        return;
+      }
+      const currentIdx = activeBlockIndexRef.current;
+      const nextAfter =
+        matches.find((m) => list.findIndex((b) => b.block_id === m.block_id) > currentIdx) ??
+        matches[0];
+      setActiveBlockId(nextAfter.block_id);
+      setInspectedBlockId(nextAfter.block_id);
+      if (kind === "diagram" || kind === "table") {
+        setInspectorFocusTrigger((n) => n + 1);
+      }
+      const curLang = langRef.current;
+      const headline = getBlockHeadline(nextAfter, curLang);
+      const jumpMsg =
+        curLang === "hi"
+          ? `अब आप ${headline} पर हैं। सुनने के लिए 5 दबाएँ।`
+          : `Now at ${headline}. Press 5 to listen.`;
+      setStatusMessage(jumpMsg);
+      speakAnnouncement(jumpMsg);
+    },
+    [speakAnnouncement]
+  );
+
+  const handleToggleEarcons = useCallback(() => {
+    setEarconsOn((prev) => {
+      const next = !prev;
+      setEarconsEnabled(next);
+      setStatusMessage(
+        langRef.current === "hi"
+          ? next
+            ? "ध्वनि संकेत चालू।"
+            : "ध्वनि संकेत बंद।"
+          : next
+            ? "Sound cues ON."
+            : "Sound cues OFF."
+      );
+      return next;
+    });
+  }, []);
+
+  const handleToggleNumberShortcuts = useCallback(() => {
+    setNumberShortcutsOn((prev) => {
+      const next = !prev;
+      numberShortcutsOnRef.current = next;
+      const msg =
+        langRef.current === "hi"
+          ? next
+            ? "नंबर शॉर्टकट (1–9) चालू किए गए।"
+            : "नंबर शॉर्टकट (1–9) बंद किए गए। मेनू के लिए 0 दबाएँ।"
+          : next
+            ? "Number shortcuts (1–9) ON."
+            : "Number shortcuts (1–9) OFF. Press 0 anytime for the menu.";
+      setStatusMessage(msg);
+      speakAnnouncement(msg);
+      return next;
+    });
+  }, [speakAnnouncement]);
+
+  const handleSonifyActive = useCallback(() => {
+    const target = inspectedBlock ?? blocksRef.current[activeBlockIndexRef.current];
+    if (!target) return;
+    const desc = sonifyBlock(target, langRef.current);
+    setStatusMessage(desc);
+  }, [inspectedBlock]);
+
+  const handleCycleVoice = useCallback(() => {
+    const pool = voicesRef.current.filter((v) => v.lang === langRef.current);
+    if (pool.length === 0) return;
+    const idx = pool.findIndex((v) => v.id === voiceRef.current);
+    const next = pool[(idx + 1) % pool.length];
+    voiceRef.current = next.id;
+    setSelectedVoice(next.id);
+    speakAnnouncement(
+      langRef.current === "hi"
+        ? `आवाज़ बदली गई: ${next.label}।`
+        : `Voice set to ${next.label.split("(")[0].trim()}.`
+    );
+  }, [speakAnnouncement]);
+
+  const handleCycleRate = useCallback(() => {
+    const rates: SpeechRate[] = [0.8, 1.0, 1.15, 1.3];
+    const idx = rates.indexOf(rateRef.current);
+    const next = rates[(idx + 1) % rates.length];
+    rateRef.current = next;
+    setRate(next);
+    setStatusMessage(
+      langRef.current === "hi" ? `वाचन गति: ${next} गुना।` : `Speech speed: ${next}x.`
+    );
+  }, []);
+
+  const handleToggleNarrationMode = useCallback(() => {
+    const next: NarrationMode = narrationModeRef.current === "teach" ? "verbatim" : "teach";
+    narrationModeRef.current = next;
+    setNarrationMode(next);
+    const current = blocksRef.current[activeBlockIndexRef.current] ?? blocksRef.current[0];
+    if ((isPlayingRef.current || isSynthesizingRef.current) && current) {
+      playBlock(current, 0, continuousRef.current);
+    } else {
+      setStatusMessage(
+        langRef.current === "hi"
+          ? next === "teach"
+            ? "सरल शिक्षक मोड चालू।"
+            : "मूल पाठ मोड चालू: पाठ्यपुस्तक शब्दशः पढ़ी जाएगी।"
+          : next === "teach"
+            ? "Teacher mode ON: simplified explanations."
+            : "Exact text mode ON: reading textbook word for word."
+      );
+    }
+  }, [playBlock]);
+
+  const speakNumberHelp = useCallback(() => {
+    speakAnnouncement(
+      langRef.current === "hi"
+        ? "नंबर की गाइड। स्पेस या 5 से पढ़ें या रोकें। 1 पिछला, 2 दोहराएँ, 3 अगला। 4 प्रश्न पूछें। 6 क्विज़। 7 अगला आरेख। 8 भाषा बदलें। 9 अगला पृष्ठ, शिफ्ट 9 पिछला पृष्ठ। 0 यह सहायता मेनू। एस्केप से बंद करें।"
+        : "Number key guide. Space or 5 to play or pause. 1 previous, 2 repeat, 3 next. 4 ask this page. 6 quick check quiz. 7 next diagram. 8 switch English or Hindi. 9 next page, Shift 9 previous page. 0 help menu. Escape to stop or close."
+    );
+  }, [speakAnnouncement]);
+
+  const handleToggleMagnifier = useCallback(() => {
+    setMagnifierOpen((prev) => {
+      const next = !prev;
+      magnifierOpenRef.current = next;
+      setStatusMessage(
+        langRef.current === "hi"
+          ? next
+            ? "HD मैग्निफायर चालू।"
+            : "HD मैग्निफायर बंद।"
+          : next
+            ? "HD Reading Magnifier ON."
+            : "HD Reading Magnifier OFF."
+      );
+      return next;
+    });
+  }, []);
+
+  const cycleTextScale = useCallback(() => {
+    setTextScale((prev) => {
+      const idx = TEXT_SCALES.indexOf(prev);
+      const next = TEXT_SCALES[(idx + 1) % TEXT_SCALES.length];
+      setStatusMessage(
+        langRef.current === "hi"
+          ? `टेक्स्ट आकार: ${next}%।`
+          : `Text size set to ${next}%.`
+      );
+      return next;
+    });
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === "paper" ? "contrast" : "paper";
+      setStatusMessage(
+        langRef.current === "hi"
+          ? next === "contrast"
+            ? "उच्च कंट्रास्ट थीम चालू।"
+            : "पेपर थीम चालू।"
+          : next === "contrast"
+            ? "High Contrast theme ON."
+            : "Paper theme ON."
+      );
+      return next;
+    });
+  }, []);
+
+  const handleTurnPage = useCallback(
+    (direction: 1 | -1) => {
+      const bs = bookSessionRef.current;
+      const curDoc = docRef.current;
+      const curLang = langRef.current;
+      if (bs && bs.totalPages > 1) {
+        const target = bs.currentPage + direction;
+        if (target < 1) {
+          const msg =
+            curLang === "hi"
+              ? "आप पहले पृष्ठ पर हैं।"
+              : "You are already on the first page.";
+          setStatusMessage(msg);
+          speakAnnouncement(msg);
+          return;
+        }
+        if (target > bs.totalPages) {
+          const msg =
+            curLang === "hi"
+              ? "आप अंतिम पृष्ठ पर हैं।"
+              : "You are already on the last page.";
+          setStatusMessage(msg);
+          speakAnnouncement(msg);
+          return;
+        }
+        setPageComplete(false);
+        pageCompleteRef.current = false;
+        void loadBookPageRef.current(bs.sessionId, bs.filename, bs.totalPages, target);
+        return;
+      }
+      if (!bs && curDoc.pages.length > 1) {
+        const targetIdx = pageIdxRef.current + direction;
+        if (targetIdx < 0) {
+          const msg =
+            curLang === "hi"
+              ? "आप पहले पृष्ठ पर हैं।"
+              : "You are already on the first page.";
+          setStatusMessage(msg);
+          speakAnnouncement(msg);
+          return;
+        }
+        if (targetIdx >= curDoc.pages.length) {
+          const msg =
+            curLang === "hi"
+              ? "आप अंतिम पृष्ठ पर हैं।"
+              : "You are already on the last page.";
+          setStatusMessage(msg);
+          speakAnnouncement(msg);
+          return;
+        }
+        stopPlayback(true);
+        setPageIdx(targetIdx);
+        const targetBlocks = curDoc.pages[targetIdx].blocks.filter((b) => !isDecorativeBlock(b));
+        setActiveBlockId(targetBlocks[0]?.block_id ?? null);
+        setInspectedBlockId(pickDefaultInspected(targetBlocks));
+        const pgNum = curDoc.pages[targetIdx].page_number;
+        const msg =
+          curLang === "hi"
+            ? `पृष्ठ ${pgNum} खोला गया।`
+            : `Opened page ${pgNum}.`;
+        setStatusMessage(msg);
+        speakAnnouncement(msg);
+        return;
+      }
+      const msg =
+        curLang === "hi"
+          ? "इस पाठ में केवल एक पृष्ठ है।"
+          : "This document has only one page.";
+      setStatusMessage(msg);
+      speakAnnouncement(msg);
+    },
+    [speakAnnouncement, stopPlayback]
+  );
+
+  const openAskDialog = useCallback(() => {
+    captureFocus();
+    stopPlayback(true, true);
+    setAskOpen(true);
+  }, [captureFocus, stopPlayback]);
+
+  const openQuizDialog = useCallback(() => {
+    captureFocus();
+    stopPlayback(true, true);
+    setQuizOpen(true);
+  }, [captureFocus, stopPlayback]);
+
+  const openHelpMenu = useCallback(() => {
+    captureFocus();
+    setPaletteMode("help");
+    speakNumberHelp();
+  }, [captureFocus, speakNumberHelp]);
+
+  const commands: PaletteCommand[] = useMemo(
+    () => [
+      {
+        id: "play",
+        label: lang === "hi" ? "पढ़ें / रोकें" : "Read / Pause Page",
+        shortcut: "Space / 5",
+        description:
+          lang === "hi"
+            ? "वाचन शुरू करें, रोकें या फिर जारी रखें"
+            : "Start, pause, or resume narrated reading",
+        run: () => (pausedAtDiagramRef.current ? handleContinueAfterDiagram() : handleTogglePlay()),
+      },
+      {
+        id: "prev-block",
+        label: lang === "hi" ? "पिछला अनुभाग / चरण" : "Previous Section or Step",
+        shortcut: "1",
+        description:
+          lang === "hi"
+            ? "एक अनुभाग या आरेख चरण पीछे जाएँ"
+            : "Step back one section or diagram tour step",
+        run: handlePrevBlock,
+      },
+      {
+        id: "repeat",
+        label: lang === "hi" ? "दोहराएँ" : "Repeat Current Section or Step",
+        shortcut: "2",
+        description:
+          lang === "hi"
+            ? "वर्तमान अनुभाग या आरेख चरण फिर से सुनें"
+            : "Replay the active section or diagram tour step",
+        run: handleRepeatBlock,
+      },
+      {
+        id: "next-block",
+        label: lang === "hi" ? "अगला अनुभाग / चरण" : "Next Section or Step",
+        shortcut: "3",
+        description:
+          lang === "hi"
+            ? "एक अनुभाग या आरेख चरण आगे जाएँ"
+            : "Step forward one section or diagram tour step",
+        run: handleNextBlock,
+      },
+      {
+        id: "ask",
+        label: lang === "hi" ? "इस पृष्ठ से प्रश्न पूछें" : "Ask This Page",
+        shortcut: "4",
+        description:
+          lang === "hi"
+            ? "बोलकर या लिखकर प्रश्न पूछें"
+            : "Ask a question aloud with microphone or type it",
+        run: openAskDialog,
+      },
+      {
+        id: "quiz",
+        label: lang === "hi" ? "त्वरित जाँच प्रश्नोत्तरी" : "Quick Check Quiz",
+        shortcut: "6",
+        description:
+          lang === "hi"
+            ? "2 छोटे प्रश्नों से समझ जाँचें (उत्तर के लिए 1–4)"
+            : "Check understanding with 2 spoken questions (press 1–4 to answer)",
+        run: openQuizDialog,
+      },
+      {
+        id: "jump-diagram",
+        label: lang === "hi" ? "अगला आरेख" : "Jump to Next Diagram",
+        shortcut: "7",
+        description:
+          lang === "hi"
+            ? "सीधे अगले चित्र या आरेख पर जाएँ"
+            : "Move straight to the next diagram or figure",
+        run: () => jumpToBlockType("diagram"),
+      },
+      {
+        id: "lang",
+        label: lang === "hi" ? "अंग्रेज़ी / हिंदी बदलें" : "Switch English / Hindi",
+        shortcut: "8",
+        description:
+          lang === "hi"
+            ? "वाचन और आवाज़ को अंग्रेज़ी और हिंदी में बदलें"
+            : "Switch reading, explanations, and voice between English and Hindi",
+        run: () => handleLanguageChange(langRef.current === "en" ? "hi" : "en"),
+      },
+      {
+        id: "next-page",
+        label: lang === "hi" ? "अगला पृष्ठ" : "Next Book Page",
+        shortcut: "9",
+        description:
+          lang === "hi"
+            ? "दस्तावेज़ का अगला पृष्ठ खोलें"
+            : "Load the next page of this book",
+        run: () => handleTurnPage(1),
+      },
+      {
+        id: "prev-page",
+        label: lang === "hi" ? "पिछला पृष्ठ" : "Previous Book Page",
+        shortcut: "Shift+9",
+        description:
+          lang === "hi"
+            ? "दस्तावेज़ का पिछला पृष्ठ खोलें"
+            : "Load the previous page of this book",
+        run: () => handleTurnPage(-1),
+      },
+      {
+        id: "stop",
+        label: lang === "hi" ? "वाचन रोकें या लेंस बंद करें" : "Stop Reading / Close Lens",
+        shortcut: "Esc",
+        description:
+          lang === "hi"
+            ? "ऑडियो बंद करें या खुली हुई विंडो/लेंस बंद करें"
+            : "Stop audio playback or close the open lens or dialog",
+        run: () => {
+          if (magnifierOpenRef.current) {
+            handleToggleMagnifier();
+          } else {
+            stopPlayback(false);
+          }
+        },
+      },
+      {
+        id: "help",
+        label: lang === "hi" ? "सहायता व सभी कुंजियाँ सुनें" : "Help & Spoken Key Guide",
+        shortcut: "0",
+        description:
+          lang === "hi"
+            ? "यह मेनू खोलें और सभी नंबर कुंजियाँ सुनें"
+            : "Open this guide and hear every number key aloud",
+        run: openHelpMenu,
+      },
+      {
+        id: "upload",
+        label: lang === "hi" ? "PDF / फ़ोटो अपलोड करें" : "Upload PDF / Photo",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "अपने डिवाइस से पाठ्यपुस्तक PDF या फ़ोटो खोलें"
+            : "Open a textbook PDF or image from your device",
+        run: () => {
+          captureFocus();
+          setSamplesOpen(false);
+          setUploadOpen(true);
+        },
+      },
+      {
+        id: "where-am-i",
+        label: lang === "hi" ? "मैं कहाँ हूँ? (स्थिति सुनें)" : "Where Am I? (Spoken Status)",
+        shortcut: "I",
+        description:
+          lang === "hi"
+            ? "पृष्ठ, वर्तमान आरेख/समीकरण, टूर चरण और वाचन स्थिति सुनें"
+            : "Hear your current page, active section, tour step, and playback state",
+        run: announceWhereAmI,
+      },
+      {
+        id: "toggle-voice-commands",
+        label:
+          lang === "hi"
+            ? `हैंड्स-फ़्री वॉइस कमांड: ${voiceCmdsOn ? "चालू" : "बंद"}`
+            : `Hands-Free Voice Commands: ${voiceCmdsOn ? "ON" : "OFF"}`,
+        shortcut: "V",
+        description:
+          lang === "hi"
+            ? "बोलकर चलाएँ: 'अगला', 'दोहराओ', 'आरेख', 'पृष्ठ 5', 'हिंदी', 'पूछो'"
+            : "Control with voice: 'next', 'repeat', 'diagram', 'page 5', 'Hindi', 'ask', 'quiz'",
+        run: () => setVoiceCmdsOn((v) => !v),
+      },
+      {
+        id: "study-tools-bookmarks",
+        label: lang === "hi" ? "अध्ययन उपकरण (बुकमार्क, उच्चारण, गणित, निर्यात)" : "Study Tools Hub (Bookmarks, Pronunciation, Shelf, Math, Export)",
+        shortcut: "T",
+        description:
+          lang === "hi"
+            ? "बुकमार्क, उच्चारण शब्दकोश, पुस्तकें, गणित श्रुतलेख, MP3 व ब्रेल निर्यात"
+            : "Open Bookmarks, Pronunciation Editor, Book Shelf, Dictate Math, MP3/BRF/HTML/SVG Export",
+        run: () => handleOpenStudyTools("bookmarks"),
+      },
+      {
+        id: "quick-bookmark",
+        label: lang === "hi" ? "इस भाग को बुकमार्क करें" : "Quick Bookmark Current Section",
+        shortcut: "B",
+        description:
+          lang === "hi"
+            ? "वर्तमान पृष्ठ और आरेख को बुकमार्क में सहेजें"
+            : "Save the active page and section to your bookmarks",
+        run: () => handleQuickBookmark(""),
+      },
+      {
+        id: "dictionary-lookup",
+        label: lang === "hi" ? "शब्दार्थ / शब्दकोश सुनें" : "Instant Glossary / Word Definition",
+        shortcut: "D",
+        description:
+          lang === "hi"
+            ? "वर्तमान शब्द या विषय की सरल परिभाषा तुरंत सुनें"
+            : "Hear a 1-sentence plain definition of the selected term or active section",
+        run: () => void handleDictionaryLookup(),
+      },
+      {
+        id: "toggle-reading-ruler",
+        label:
+          lang === "hi"
+            ? `रीडिंग रूलर (स्क्रीन मास्क): ${readingRuler ? "चालू" : "बंद"}`
+            : `Reading Ruler (Screen Mask): ${readingRuler ? "ON" : "OFF"}`,
+        shortcut: "R",
+        description:
+          lang === "hi"
+            ? "सक्रिय पंक्ति के ऊपर व नीचे का भाग हल्का धुंधला करें"
+            : "Dim lines above and below the active word to reduce crowding",
+        run: () => setReadingRuler((v) => !v),
+      },
+      {
+        id: "open-pronunciation",
+        label: lang === "hi" ? "उच्चारण शब्दकोश संपादित करें" : "Pronunciation Dictionary Editor",
+        shortcut: lang === "hi" ? "उपकरण" : "Tools",
+        description:
+          lang === "hi"
+            ? "किसी भी वैज्ञानिक शब्द का बोलने का तरीका बदलें"
+            : "Override how tricky STEM words or names are pronounced aloud",
+        run: () => handleOpenStudyTools("pronunciation"),
+      },
+      {
+        id: "open-dictate-math",
+        label: lang === "hi" ? "बोलकर गणित समीकरण लिखें" : "Dictate Math (Speech to LaTeX)",
+        shortcut: lang === "hi" ? "उपकरण" : "Tools",
+        description:
+          lang === "hi"
+            ? "बोलचाल के वाक्य को तुरंत LaTeX समीकरण में बदलें"
+            : "Turn spoken math descriptions into clean rendered LaTeX",
+        run: () => handleOpenStudyTools("math"),
+      },
+      {
+        id: "export-mp3",
+        label: lang === "hi" ? "पृष्ठ ऑडियो MP3 डाउनलोड करें" : "Export Page Audio (MP3)",
+        shortcut: lang === "hi" ? "निर्यात" : "Export",
+        description:
+          lang === "hi"
+            ? "ऑफ़लाइन सुनने के लिए इस पृष्ठ की MP3 डाउनलोड करें"
+            : "Download this page as an offline playable MP3 audio file",
+        run: () => void handleExportPageMp3(),
+      },
+      {
+        id: "export-brf",
+        label: lang === "hi" ? "ब्रेल फ़ाइल डाउनलोड करें (.BRF)" : "Export Braille Ready File (.BRF)",
+        shortcut: lang === "hi" ? "निर्यात" : "Export",
+        description:
+          lang === "hi"
+            ? "रिफ़्रेशेबल ब्रेल डिस्प्ले व एम्बॉसर के लिए .BRF फ़ाइल"
+            : "Export Grade-1/Nemeth-style text for refreshable Braille displays",
+        run: () => {
+          if (!currentPage) return;
+          downloadBrailleBrf(doc, currentPage, langRef.current, tutorNotesRef.current);
+          setStatusMessage(
+            langRef.current === "hi" ? "ब्रेल .BRF फ़ाइल डाउनलोड हो रही है।" : "Downloading Braille .BRF file."
+          );
+        },
+      },
+      {
+        id: "flag-teacher-review",
+        label: lang === "hi" ? "शिक्षक समीक्षा टिकट सहेजें" : "Flag Block for Teacher Review (JSON)",
+        shortcut: lang === "hi" ? "निर्यात" : "Export",
+        description:
+          lang === "hi"
+            ? "कम-विश्वास वाले आरेख/समीकरण का समीक्षा टिकट निर्यात करें"
+            : "Export the active block with crop and confidence details for human review",
+        run: () => {
+          const blk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
+          if (!currentPage || !blk) return;
+          downloadTeacherReviewTicket(doc, currentPage, blk, langRef.current);
+          setStatusMessage(
+            langRef.current === "hi" ? "शिक्षक समीक्षा टिकट सहेजा गया।" : "Teacher review JSON exported."
+          );
+        },
+      },
+      ...VISION_PROFILES.map((prof) => ({
+        id: `vision-${prof.id}`,
+        label:
+          lang === "hi"
+            ? `दृष्टि प्रोफ़ाइल: ${prof.labelHi}${visionSettings.profile === prof.id ? " ✓" : ""}`
+            : `Vision Profile: ${prof.labelEn}${visionSettings.profile === prof.id ? " ✓" : ""}`,
+        shortcut: lang === "hi" ? "प्रोफ़ाइल" : "Profile",
+        description: lang === "hi" ? prof.conditionHi : prof.conditionEn,
+        run: () => applyVisionProfile(prof.id),
+      })),
+      {
+        id: "toggle-invert-diagrams",
+        label:
+          lang === "hi"
+            ? `आरेख उलटें: ${visionSettings.invertDiagrams ? "चालू" : "बंद"}`
+            : `Invert Diagrams (Anti-Glare): ${visionSettings.invertDiagrams ? "ON" : "OFF"}`,
+        shortcut: lang === "hi" ? "टॉगल" : "Toggle",
+        description:
+          lang === "hi"
+            ? "सफ़ेद पृष्ठभूमि की चमक कम करने के लिए सभी आरेख उलटें"
+            : "Auto-invert white textbook figures and scans for photophobia or cataracts",
+        run: () => updateVisionSetting({ invertDiagrams: !visionSettings.invertDiagrams }),
+      },
+      {
+        id: "toggle-single-column",
+        label:
+          lang === "hi"
+            ? `एकल कॉलम (टनल विज़न): ${visionSettings.singleColumn ? "चालू" : "बंद"}`
+            : `Single Focus Column (Tunnel Vision): ${visionSettings.singleColumn ? "ON" : "OFF"}`,
+        shortcut: lang === "hi" ? "टॉगल" : "Toggle",
+        description:
+          lang === "hi"
+            ? "दाईं पट्टी हटाकर संकीर्ण केंद्रीय कॉलम में पढ़ें"
+            : "Keep reading in one narrow centered column without sideways eye scanning",
+        run: () => updateVisionSetting({ singleColumn: !visionSettings.singleColumn }),
+      },
+      {
+        id: "cycle-lens-style",
+        label:
+          lang === "hi"
+            ? `लेंस प्रकार: ${visionSettings.lensStyle === "glass" ? "तैरता ग्लास" : visionSettings.lensStyle === "band" ? "स्थिर पट्टी" : "बंद"}`
+            : `Lens Style: ${visionSettings.lensStyle === "glass" ? "Floating Glass" : visionSettings.lensStyle === "band" ? "Stationary Band" : "Off"}`,
+        shortcut: lang === "hi" ? "टॉगल" : "Toggle",
+        description:
+          lang === "hi"
+            ? "निस्टैग्मस / मैक्युलर डिजनरेशन के लिए स्थिर पट्टी चुनें"
+            : "Switch between Floating Glass, Stationary Band (zero jumping), or Off",
+        run: () => {
+          const order: LensStyle[] = ["glass", "band", "off"];
+          const next = order[(order.indexOf(visionSettings.lensStyle) + 1) % order.length];
+          updateVisionSetting({ lensStyle: next });
+          setMagnifierOpen(next !== "off");
+          magnifierOpenRef.current = next !== "off";
+        },
+      },
+      {
+        id: "toggle-reduced-motion",
+        label:
+          lang === "hi"
+            ? `कम एनीमेशन: ${visionSettings.reducedMotion ? "चालू" : "बंद"}`
+            : `Reduced Motion: ${visionSettings.reducedMotion ? "ON" : "OFF"}`,
+        shortcut: lang === "hi" ? "टॉगल" : "Toggle",
+        description:
+          lang === "hi"
+            ? "चक्कर/आँखों की थकान से बचने के लिए सभी एनीमेशन रोकें"
+            : "Disable smooth scroll and transitions immediately for nystagmus/motion sensitivity",
+        run: () => updateVisionSetting({ reducedMotion: !visionSettings.reducedMotion }),
+      },
+      {
+        id: "toggle-screen-reader-mode",
+        label:
+          lang === "hi"
+            ? `स्क्रीन-रीडर प्रथम मोड: ${visionSettings.screenReaderMode ? "चालू" : "बंद"}`
+            : `Screen-Reader First Mode: ${visionSettings.screenReaderMode ? "ON" : "OFF"}`,
+        shortcut: lang === "hi" ? "टॉगल" : "Toggle",
+        description:
+          lang === "hi"
+            ? "पूर्ण दृष्टिहीन उपयोगकर्ताओं के लिए बिना दृश्य लेंस व न्यूनतम शोर"
+            : "Disables visual lens overlays and reduces duplicate live-region chatter for NVDA/JAWS",
+        run: () => {
+          const next = !visionSettings.screenReaderMode;
+          updateVisionSetting({ screenReaderMode: next, lensStyle: next ? "off" : visionSettings.lensStyle, reducedMotion: next ? true : visionSettings.reducedMotion });
+          if (next) {
+            setMagnifierOpen(false);
+            magnifierOpenRef.current = false;
+          }
+        },
+      },
+      {
+        id: "export-study-pack",
+        label:
+          lang === "hi"
+            ? "ऑफ़लाइन स्टडी पैक डाउनलोड करें"
+            : "Export Offline Study Pack (HTML)",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "इस पृष्ठ को स्क्रीन-रीडर HTML और प्रिंट योग्य स्पर्श आरेख सहित सहेजें"
+            : "Save this page as a single offline screen-reader HTML bundle with tactile SVG outlines",
+        run: () => {
+          if (!currentPage) return;
+          downloadOfflineStudyPackHtml(doc, currentPage, langRef.current, tutorNotesRef.current);
+          setStatusMessage(
+            langRef.current === "hi"
+              ? "ऑफ़लाइन स्टडी पैक डाउनलोड हो रहा है।"
+              : "Downloading offline accessible Study Pack HTML."
+          );
+        },
+      },
+      {
+        id: "export-tactile-svg",
+        label:
+          lang === "hi"
+            ? "स्पर्श आरेख SVG डाउनलोड करें"
+            : "Export Tactile Diagram Outline (SVG)",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "स्वेल-पेपर / प्रिंट के लिए उच्च-कंट्रास्ट काला-सफ़ेद आरेख डाउनलोड करें"
+            : "Download a high-contrast black-and-white SVG outline for swell-paper tactile printing",
+        run: () => {
+          const target =
+            inspectedBlock && inspectedBlock.block_type === "diagram"
+              ? inspectedBlock
+              : blocks.find((b) => b.block_type === "diagram") ?? null;
+          if (!target || !downloadTactileDiagramSvg(target, langRef.current)) {
+            setStatusMessage(
+              langRef.current === "hi"
+                ? "इस पृष्ठ पर कोई आरेख नहीं है।"
+                : "No diagram on this page to export."
+            );
+            return;
+          }
+          setStatusMessage(
+            langRef.current === "hi"
+              ? "स्पर्श आरेख SVG डाउनलोड हो रहा है।"
+              : "Downloading printable tactile SVG outline."
+          );
+        },
+      },
+      {
+        id: "samples",
+        label: lang === "hi" ? "NCERT नमूने देखें" : "Browse NCERT Samples",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "साथ दिए गए NCERT नमूना पृष्ठ चुनें"
+            : "Pick from bundled NCERT sample pages",
+        run: () => {
+          captureFocus();
+          setUploadOpen(false);
+          setSamplesOpen(true);
+        },
+      },
+      {
+        id: "theme",
+        label: lang === "hi" ? "पेपर / उच्च कंट्रास्ट थीम" : "Switch Paper / High Contrast Theme",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "पेपर और उच्च कंट्रास्ट रंग मोड बदलें"
+            : "Switch between warm paper and high contrast dark display",
+        run: handleToggleTheme,
+      },
+      {
+        id: "scale",
+        label:
+          lang === "hi"
+            ? `टेक्स्ट आकार बदलें (${textScale}%)`
+            : `Cycle Text Size (${textScale}%)`,
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "100%, 115%, और 130% के बीच टेक्स्ट ज़ूम बदलें"
+            : "Cycle text zoom between 100%, 115%, and 130%",
+        run: cycleTextScale,
+      },
+      {
+        id: "magnifier",
+        label:
+          lang === "hi"
+            ? `HD मैग्निफायर (${magnifierOpen ? "चालू" : "बंद"})`
+            : `HD Reading Magnifier (${magnifierOpen ? "ON" : "OFF"})`,
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "बड़ा टेक्स्ट लेंस और आरेख ज़ूम लूप दिखाएँ"
+            : "Show enlarged live text lens and optical diagram loupe",
+        run: handleToggleMagnifier,
+      },
+      {
+        id: "number-shortcuts",
+        label:
+          lang === "hi"
+            ? `नंबर शॉर्टकट (1–9): ${numberShortcutsOn ? "चालू" : "बंद"}`
+            : `Number shortcuts: ${numberShortcutsOn ? "ON" : "OFF"}`,
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "एक-कुंजी 1–9 शॉर्टकट चालू या बंद करें (0 हमेशा काम करेगा)"
+            : "Enable or disable single-key 1–9 shortcuts (0 always works)",
+        run: handleToggleNumberShortcuts,
+      },
+      {
+        id: "sonify",
+        label: lang === "hi" ? "आरेख / ग्राफ़ की ध्वनि सुनें" : "Sonify Active Diagram or Graph",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "ग्राफ़ के उतार-चढ़ाव या सर्किट भागों को ध्वनि से सुनें"
+            : "Hear a graph curve or sweep across diagram parts in stereo",
+        run: handleSonifyActive,
+      },
+      {
+        id: "jump-equation",
+        label: lang === "hi" ? "अगला समीकरण" : "Jump to Next Equation",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "सीधे अगले गणितीय समीकरण पर जाएँ"
+            : "Move straight to the next equation on this page",
+        run: () => jumpToBlockType("equation"),
+      },
+      {
+        id: "jump-table",
+        label: lang === "hi" ? "अगली तालिका" : "Jump to Next Table",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "सीधे अगली डेटा तालिका पर जाएँ"
+            : "Move straight to the next table on this page",
+        run: () => jumpToBlockType("table"),
+      },
+      {
+        id: "jump-page",
+        label: lang === "hi" ? "पृष्ठ संख्या पर जाएँ" : "Jump to Page Number",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "सीधे किसी भी पृष्ठ संख्या पर जाएँ"
+            : "Open the page number jump box",
+        run: () => {
+          if (bookSession && bookSession.totalPages > 1) {
+            captureFocus();
+            setJumpPageOpen(true);
+          }
+        },
+      },
+      {
+        id: "voice",
+        label: lang === "hi" ? "आवाज़ बदलें" : "Cycle Voice",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "अगली उपलब्ध वाचन आवाज़ चुनें"
+            : "Switch to the next narrator voice",
+        run: handleCycleVoice,
+      },
+      {
+        id: "rate",
+        label: lang === "hi" ? "वाचन गति बदलें" : "Cycle Speech Speed",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "0.8x, 1.0x, 1.15x और 1.3x के बीच गति बदलें"
+            : "Cycle between 0.8x, 1.0x, 1.15x, and 1.3x",
+        run: handleCycleRate,
+      },
+      {
+        id: "mode",
+        label: lang === "hi" ? "शिक्षक / मूल पाठ मोड बदलें" : "Switch Teacher / Exact Text Mode",
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "सरल व्याख्या और शब्दशः पाठ्यपुस्तक पाठ के बीच बदलें"
+            : "Switch between simplified explanations and exact textbook text",
+        run: handleToggleNarrationMode,
+      },
+      {
+        id: "earcons",
+        label:
+          lang === "hi"
+            ? `ध्वनि संकेत (${earconsOn ? "चालू" : "बंद"})`
+            : `Sound Cues (${earconsOn ? "ON" : "OFF"})`,
+        shortcut: lang === "hi" ? "मेनू" : "Menu",
+        description:
+          lang === "hi"
+            ? "मृदु ध्वनि संकेत चालू या बंद करें"
+            : "Mute or enable chimes for diagrams, equations, and page ends",
+        run: handleToggleEarcons,
+      },
+    ],
+    [
+      lang,
+      textScale,
+      bookSession,
+      earconsOn,
+      magnifierOpen,
+      numberShortcutsOn,
+      captureFocus,
+      cycleTextScale,
+      handleContinueAfterDiagram,
+      handleCycleRate,
+      handleCycleVoice,
+      handleLanguageChange,
+      handleNextBlock,
+      handlePrevBlock,
+      handleRepeatBlock,
+      handleSonifyActive,
+      handleToggleEarcons,
+      handleToggleMagnifier,
+      handleToggleNarrationMode,
+      handleToggleNumberShortcuts,
+      handleTogglePlay,
+      handleToggleTheme,
+      handleTurnPage,
+      jumpToBlockType,
+      openAskDialog,
+      openHelpMenu,
+      openQuizDialog,
+      stopPlayback,
+    ]
+  );
+
+  // Unified Numpad / Top-Row 0–9 + Space + Esc controls
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (appScreen === "library" || parityOpen || studyToolsOpen) return;
+      if (paletteMode !== "closed" || askOpen || quizOpen || jumpPageOpen) return;
+      if (uploadOpen || samplesOpen) return;
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase() ?? "";
+      const inputType =
+        tag === "input" ? (target as HTMLInputElement).type.toLowerCase() : "";
+      const isTextTypingInput =
+        tag === "textarea" ||
+        Boolean(target?.isContentEditable) ||
+        (tag === "input" &&
+          !["range", "button", "checkbox", "radio", "submit"].includes(inputType));
+      if (isTextTypingInput) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const insideTree = Boolean(target?.closest('[role="tree"]'));
+
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (magnifierOpenRef.current) {
+          setMagnifierOpen(false);
+          magnifierOpenRef.current = false;
+          setStatusMessage(
+            langRef.current === "hi"
+              ? "HD मैग्निफायर बंद किया गया।"
+              : "HD Reading Magnifier closed."
+          );
+          restoreFocus(lensBtnRef.current);
+          return;
+        }
+        stopPlayback(false);
+        return;
+      }
+
+      const isNativeSpaceControl =
+        insideTree ||
+        tag === "button" ||
+        tag === "a" ||
+        tag === "select" ||
+        tag === "summary" ||
+        (tag === "input" && ["range", "checkbox", "radio", "submit"].includes(inputType));
+
+      if (e.key === " " && !isNativeSpaceControl) {
+        e.preventDefault();
+        if (pausedAtDiagramRef.current) {
+          handleContinueAfterDiagram();
+        } else {
+          handleTogglePlay();
+        }
+        return;
+      }
+
+      const digit = getNumberKeyDigit(e.code, e.key);
+      if (digit === null) {
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          const lower = e.key.toLowerCase();
+          if (lower === "h") {
+            e.preventDefault();
+            stopPlayback();
+            setAppScreen("library");
+            void speakAnnouncement(
+              langRef.current === "hi" ? "पुस्तकालय खुल गया।" : "Returned to Library.",
+            );
+            return;
+          }
+          if (lower === "i") {
+            e.preventDefault();
+            announceWhereAmI();
+          } else if (lower === "b") {
+            e.preventDefault();
+            handleQuickBookmark("");
+          } else if (lower === "d") {
+            e.preventDefault();
+            void handleDictionaryLookup();
+          } else if (lower === "r") {
+            e.preventDefault();
+            setReadingRuler((v) => !v);
+          } else if (lower === "t") {
+            e.preventDefault();
+            handleOpenStudyTools("bookmarks");
+          } else if (lower === "v") {
+            e.preventDefault();
+            setVoiceCmdsOn((v) => !v);
+          }
+        }
+        return;
+      }
+
+      // Always allow 0 (Help menu) so learners can re-enable shortcuts if turned off
+      if (digit === 0) {
+        e.preventDefault();
+        openHelpMenu();
+        return;
+      }
+
+      if (!numberShortcutsOnRef.current) return;
+
+      switch (digit) {
+        case 1:
+          e.preventDefault();
+          handlePrevBlock();
+          break;
+        case 2:
+          e.preventDefault();
+          handleRepeatBlock();
+          break;
+        case 3:
+          e.preventDefault();
+          handleNextBlock();
+          break;
+        case 4:
+          e.preventDefault();
+          openAskDialog();
+          break;
+        case 5:
+          e.preventDefault();
+          if (pausedAtDiagramRef.current) {
+            handleContinueAfterDiagram();
+          } else {
+            handleTogglePlay();
+          }
+          break;
+        case 6:
+          e.preventDefault();
+          openQuizDialog();
+          break;
+        case 7:
+          e.preventDefault();
+          jumpToBlockType("diagram");
+          break;
+        case 8:
+          e.preventDefault();
+          handleLanguageChange(langRef.current === "en" ? "hi" : "en");
+          break;
+        case 9:
+          e.preventDefault();
+          handleTurnPage(e.shiftKey ? -1 : 1);
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [
+    appScreen,
+    parityOpen,
+    studyToolsOpen,
+    paletteMode,
+    askOpen,
+    quizOpen,
+    jumpPageOpen,
+    uploadOpen,
+    samplesOpen,
+    handleTogglePlay,
+    handleContinueAfterDiagram,
+    handleNextBlock,
+    handlePrevBlock,
+    handleRepeatBlock,
+    handleLanguageChange,
+    handleTurnPage,
+    jumpToBlockType,
+    openAskDialog,
+    openHelpMenu,
+    openQuizDialog,
+    restoreFocus,
+    stopPlayback,
+    announceWhereAmI,
+    handleQuickBookmark,
+    handleDictionaryLookup,
+    handleOpenStudyTools,
+  ]);
+
+  // Short-circuit ReadingMagnifier props when closed
+  const magnifierData = useMemo(() => {
+    if (!magnifierOpen) {
+      return {
+        headline: "",
+        text: "",
+        activeWordIndex: -1,
+        activeSentenceIndex: -1,
+        equationLatex: null as string | null,
+      };
+    }
+    const activeBlk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
+    const activeNote = activeBlk ? tutorNotes[activeBlk.block_id] : undefined;
+    const activeTourSteps =
+      activeBlk && activeTourBlockId === activeBlk.block_id
+        ? getTourStepsForBlock(activeBlk, activeNote, lang)
+        : [];
+    const activeTourStep =
+      activeTourStepIndex >= 0 && activeTourStepIndex < activeTourSteps.length
+        ? activeTourSteps[activeTourStepIndex]
+        : null;
+    const baseHeadline = activeBlk ? getBlockHeadline(activeBlk, lang) : "";
+    if (activeTourStep) {
+      const stepLabel =
+        lang === "hi"
+          ? `चरण ${activeTourStepIndex + 1} / ${activeTourSteps.length}: ${activeTourStep.title}`
+          : `Step ${activeTourStepIndex + 1} of ${activeTourSteps.length}: ${activeTourStep.title}`;
+      return {
+        headline: `${baseHeadline} · ${stepLabel}`,
+        text: activeTourStep.narration,
+        activeWordIndex,
+        activeSentenceIndex,
+        equationLatex: null as string | null,
+      };
+    }
+    const magText = activeBlk
+      ? narrationMode === "teach" && activeNote?.narration
+        ? activeNote.narration
+        : getDisplayText(activeBlk, lang)
+      : "";
+    const magLatex =
+      activeBlk?.block_type === "equation" && activeBlk.equation?.latex
+        ? activeBlk.equation.latex
+        : null;
+    return {
+      headline: baseHeadline,
+      text: magText,
+      activeWordIndex,
+      activeSentenceIndex,
+      equationLatex: magLatex,
+    };
+  }, [
+    magnifierOpen,
+    blocks,
+    activeBlockIndex,
+    tutorNotes,
+    activeTourBlockId,
+    activeTourStepIndex,
+    lang,
+    narrationMode,
+    activeWordIndex,
+    activeSentenceIndex,
+  ]);
+
+  const hasNextPage = Boolean(
+    (bookSession && bookSession.currentPage < bookSession.totalPages) ||
+      (!bookSession && pageIdx + 1 < doc.pages.length)
+  );
+  const canPrevDock =
+    activeBlockIndex > 0 ||
+    activeTourStepIndex >= 0 ||
+    Boolean(tourCompleteBlockId) ||
+    pageComplete;
+  const canNextDock =
+    activeBlockIndex < Math.max(0, blocks.length - 1) ||
+    activeTourStepIndex >= 0 ||
+    Boolean(tourCompleteBlockId) ||
+    hasNextPage;
+
+  const reannouncePostDialogState = useCallback(
+    (wasPageComplete: boolean, wasTourCompleteBid: string | null) => {
+      if (wasPageComplete) {
+        const bs = bookSessionRef.current;
+        const curDoc = docRef.current;
+        const curPageNum = bs
+          ? bs.currentPage
+          : (curDoc.pages[pageIdxRef.current]?.page_number ?? pageIdxRef.current + 1);
+        const hasNext = bs
+          ? bs.currentPage < bs.totalPages
+          : pageIdxRef.current + 1 < curDoc.pages.length;
+        speakAnnouncement(buildPageEndMessage(curPageNum, hasNext, langRef.current));
+      } else if (wasTourCompleteBid) {
+        speakAnnouncement(buildTourEndMessage(langRef.current));
+      }
+    },
+    [speakAnnouncement]
+  );
+
+  const returnToLibrary = useCallback(() => {
+    stopPlayback();
+    setAppScreen("library");
+    void speakAnnouncement(
+      langRef.current === "hi" ? "पुस्तकालय खुल गया।" : "Returned to Library.",
+    );
+  }, [speakAnnouncement, stopPlayback]);
+
+  return appScreen === "library" ? (
+    <>
+      <LibraryHub
+        lang={lang}
+        samples={samples}
+        bookShelf={bookShelf}
+        lastDocTitle={bookSession?.filename || doc.filename || "Wave Optics"}
+        lastPageNumber={bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}
+        lastTotalPages={bookSession?.totalPages || doc.page_count || doc.pages.length || 1}
+        activeVisionProfile={visionSettings.profile}
+        shortcutsDisabled={!numberShortcutsOn}
+        onChangeLang={(next) => {
+          setLang(next);
+          langRef.current = next;
+        }}
+        onSelectVisionProfile={(id) => applyVisionProfile(id)}
+        onResumeLast={() => {
+          setAppScreen("reader");
+          void speakAnnouncement(
+            langRef.current === "hi"
+              ? `${bookSession?.filename || doc.filename} खोला गया। पढ़ने के लिए 5 या स्पेस दबाएँ।`
+              : `Resumed ${bookSession?.filename || doc.filename}, page ${bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}. Press 5 or Space to read.`,
+          );
+        }}
+        onOpenSample={(s) => {
+          setAppScreen("reader");
+          void handleSampleSelect(s);
+        }}
+        onOpenShelfEntry={(entry) => {
+          setAppScreen("reader");
+          if (entry.sessionId && entry.totalPages > 1) {
+            void loadBookPage(entry.sessionId, entry.filename, entry.totalPages, entry.lastPage);
+          }
+        }}
+        onUploadPdf={(file) => {
+          setAppScreen("reader");
+          void handleFileUpload(file);
+        }}
+        onOpenImportedDoc={(rawDoc) => {
+          const cast = rawDoc as unknown as DocumentAnalysisResponse;
+          if (cast?.pages?.length) {
+            setBookSession(null);
+            setDoc(cast);
+            setPageIdx(0);
+            setActiveBlockId(cast.pages[0]?.blocks?.[0]?.block_id ?? null);
+            setAppScreen("reader");
+            setStatusMessage(`Opened imported document: ${cast.filename}`);
+          }
+        }}
+        onOpenParitySuite={() => {
+          captureFocus();
+          setParityTab("math");
+          setParityOpen(true);
+        }}
+        onOpenSearchPage={(pgNum) => {
+          setAppScreen("reader");
+          if (bookSession) {
+            void loadBookPage(bookSession.sessionId, bookSession.filename, bookSession.totalPages, pgNum);
+          } else {
+            const idx = doc.pages.findIndex((p) => p.page_number === pgNum);
+            if (idx >= 0) setPageIdx(idx);
+          }
+        }}
+        onOpenLibraryPdf={(docId, pgNum) => {
+          setAppScreen("reader");
+          setStatusMessage(`Opening ${docId}, page ${pgNum}...`);
+          void openLibraryPdfSession(docId, pgNum)
+            .then((info) => loadBookPage(info.session_id, info.filename, info.page_count, info.requested_page))
+            .catch((err) => {
+              const msg = err instanceof Error ? err.message : `Could not open ${docId}.`;
+              setStatusMessage(msg);
+              void speakAnnouncement(msg);
+            });
+        }}
+        onSpeak={(txt) => {
+          void speakAnnouncement(txt);
+        }}
+      />
+      <ParitySuiteModal
+        open={parityOpen}
+        initialTab={parityTab}
+        docId={bookSession?.filename || doc.filename || "document"}
+        docTitle={bookSession?.filename || doc.filename || "STEMSense Document"}
+        pageNumber={bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}
+        activeBlockId={activeBlockId || ""}
+        activeText={
+          (lang === "hi"
+            ? blocks[activeBlockIndex]?.text_hi || blocks[activeBlockIndex]?.text_en
+            : blocks[activeBlockIndex]?.text_en || blocks[activeBlockIndex]?.text_hi) || ""
+        }
+        activeLatex={blocks.find((b) => b.block_type === "equation")?.equation?.latex || ""}
+        activeDiagramTitle={blocks.find((b) => b.block_type === "diagram")?.diagram?.title || undefined}
+        activeDiagramLabels={
+          blocks
+            .find((b) => b.block_type === "diagram")
+            ?.diagram?.nodes?.map((n) => n.label)
+            .filter((x): x is string => Boolean(x)) || []
+        }
+        activeDiagramCropUrl={
+          blocks.find((b) => b.block_type === "diagram")?.source_crop?.crop_url || undefined
+        }
+        onLoadImportedDoc={(rawDoc) => {
+          const cast = rawDoc as unknown as DocumentAnalysisResponse;
+          if (cast?.pages?.length) {
+            setBookSession(null);
+            setDoc(cast);
+            setPageIdx(0);
+            setActiveBlockId(cast.pages[0]?.blocks?.[0]?.block_id ?? null);
+            setAppScreen("reader");
+          }
+        }}
+        pageParagraphs={blocks
+          .map((b) => (lang === "hi" ? b.text_hi || b.text_en : b.text_en || b.text_hi) || "")
+          .filter(Boolean)}
+        currentPreferences={{ fontId, lang, rate, readingRuler }}
+        onPreferencesPulled={handlePreferencesPulled}
+        onOpenLibraryPdf={(docId, pgNum) => {
+          setParityOpen(false);
+          setAppScreen("reader");
+          setStatusMessage(`Opening ${docId}, page ${pgNum}...`);
+          void openLibraryPdfSession(docId, pgNum)
+            .then((info) => loadBookPage(info.session_id, info.filename, info.page_count, info.requested_page))
+            .catch((err) => {
+              const msg = err instanceof Error ? err.message : `Could not open ${docId}.`;
+              setStatusMessage(msg);
+              void speakAnnouncement(msg, true);
+            });
+        }}
+        onClose={() => {
+          setParityOpen(false);
+          restoreFocus();
+        }}
+        onSpeakText={(txt) => {
+          void speakAnnouncement(txt);
+        }}
+        onJumpToPage={(pgNum) => {
+          setAppScreen("reader");
+          if (bookSession) {
+            void loadBookPage(bookSession.sessionId, bookSession.filename, bookSession.totalPages, pgNum);
+          } else {
+            const idx = doc.pages.findIndex((p) => p.page_number === pgNum);
+            if (idx >= 0) setPageIdx(idx);
+          }
+        }}
+      />
+    </>
+  ) : (
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      {/* Top Utility Header */}
+      <header className="relative z-40 shrink-0 min-h-14 lg:min-h-16 border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-3 sm:px-5 py-2">
+        <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+          {/* Brand Wordmark + Back to Library Escape Hatch + File Context (xl+ only) */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={returnToLibrary}
+              aria-label={lang === "hi" ? "पुस्तकालय पर वापस जाएँ" : "Back to Library"}
+              className="h-9 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
+            >
+              <span aria-hidden="true">←</span>
+              <span className="hidden sm:inline">{lang === "hi" ? "पुस्तकालय" : "Library"}</span>
+            </button>
+            <h1 className="text-lg lg:text-xl font-bold tracking-tight text-[var(--ink-primary)] flex items-center gap-2 shrink-0">
+              <BookOpen className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
+              <span>STEMSense</span>
+            </h1>
+            <span
+              className="hidden xl:inline-block h-5 w-px bg-[var(--border-muted)]"
+              aria-hidden="true"
+            />
+            <span
+              lang="en"
+              className="hidden xl:inline-block mono-data text-xs font-bold px-2 py-1 border border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] truncate max-w-[220px] 2xl:max-w-[280px]"
+            >
+              {doc.filename}
+            </span>
+          </div>
+
+          {/* Primary Top-Bar Controls (<=5) + Secondary Utilities at 2xl+ */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={openAskDialog}
+              aria-label={
+                lang === "hi"
+                  ? "इस पृष्ठ से प्रश्न पूछें (4)"
+                  : "Ask this page by voice or text (4)"
+              }
+              title={
+                lang === "hi"
+                  ? "बोलकर या लिखकर प्रश्न पूछें (4)"
+                  : "Ask this page by voice or text (4)"
+              }
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 whitespace-nowrap"
+            >
+              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{lang === "hi" ? "पूछें (4)" : "Ask (4)"}</span>
+              <span className="sm:hidden" aria-hidden="true">4</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openQuizDialog}
+              aria-label={
+                lang === "hi"
+                  ? "त्वरित जाँच प्रश्नोत्तरी (6)"
+                  : "Quick Check quiz (6)"
+              }
+              title={lang === "hi" ? "त्वरित प्रश्नोत्तरी (6)" : "Quick Check quiz (6)"}
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+            >
+              <span>{lang === "hi" ? "क्विज़ (6)" : "Quiz (6)"}</span>
+            </button>
+
+            <button
+              ref={lensBtnRef}
+              type="button"
+              onClick={handleToggleMagnifier}
+              aria-pressed={magnifierOpen}
+              aria-label={
+                lang === "hi"
+                  ? "HD मैग्निफायर चालू या बंद करें"
+                  : "Toggle HD reading magnifier"
+              }
+              title={
+                lang === "hi"
+                  ? "वर्तमान वाक्य और आरेख पर HD ज़ूम लेंस"
+                  : "HD reading magnifier lens"
+              }
+              className={`h-9 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors whitespace-nowrap ${
+                magnifierOpen
+                  ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{lang === "hi" ? "लेंस" : "Lens"}</span>
+            </button>
+
+            {/* Segmented Language Toggle */}
+            <div
+              role="group"
+              aria-label={lang === "hi" ? "भाषा" : "Language"}
+              className="inline-flex border-[1.5px] border-[var(--border-strong)]"
+            >
+              <button
+                type="button"
+                lang="en"
+                aria-pressed={lang === "en"}
+                onClick={() => handleLanguageChange("en")}
+                className={`h-9 px-2.5 mono-data text-xs font-bold transition-colors ${
+                  lang === "en"
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                lang="hi"
+                aria-pressed={lang === "hi"}
+                onClick={() => handleLanguageChange("hi")}
+                className={`h-9 px-2.5 text-xs font-bold border-l-[1.5px] border-[var(--border-strong)] transition-colors ${
+                  lang === "hi"
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                हिंदी
+              </button>
+            </div>
+
+            {/* Extra utilities shown directly only on very wide screens (2xl+); always available inside Menu (0) */}
+            <div className="hidden 2xl:inline-flex items-center gap-1.5">
+              <button
+                ref={uploadBtnRef}
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={uploadOpen}
+                aria-controls="upload-popover"
+                onClick={() => {
+                  captureFocus();
+                  setSamplesOpen(false);
+                  setUploadOpen((v) => !v);
+                }}
+                className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === "hi" ? "अपलोड" : "Upload"}</span>
+              </button>
+
+              <button
+                ref={samplesBtnRef}
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={samplesOpen}
+                aria-controls="samples-popover"
+                onClick={() => {
+                  captureFocus();
+                  setUploadOpen(false);
+                  setSamplesOpen((v) => !v);
+                }}
+                className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+              >
+                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === "hi" ? "नमूने" : "Samples"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                aria-pressed={theme === "contrast"}
+                aria-label={
+                  lang === "hi"
+                    ? theme === "contrast"
+                      ? "पेपर थीम पर जाएँ"
+                      : "उच्च कंट्रास्ट थीम चालू करें"
+                    : theme === "contrast"
+                      ? "Switch to Paper theme"
+                      : "Switch to High Contrast theme"
+                }
+                title={
+                  lang === "hi"
+                    ? "पेपर / उच्च कंट्रास्ट थीम बदलें"
+                    : "Switch Paper / High Contrast theme"
+                }
+                className={`h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors whitespace-nowrap ${
+                  theme === "contrast"
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                {theme === "contrast" ? (
+                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Contrast className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {lang === "hi"
+                    ? theme === "contrast"
+                      ? "कंट्रास्ट"
+                      : "पेपर"
+                    : theme === "contrast"
+                      ? "Contrast"
+                      : "Paper"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleTextScale}
+                aria-label={
+                  lang === "hi"
+                    ? `टेक्स्ट आकार ${textScale}%। बड़ा करने के लिए दबाएँ।`
+                    : `Text size ${textScale}%. Press to enlarge.`
+                }
+                title={
+                  lang === "hi"
+                    ? "टेक्स्ट आकार बदलें (100% / 115% / 130%)"
+                    : "Cycle text size (100% / 115% / 130%)"
+                }
+                className="h-9 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+              >
+                <Type className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{textScale}%</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setParityTab("math");
+                setParityOpen(true);
+              }}
+              aria-label="Open STEMSense Parity Suite (Math Tree, Braille Display, BANA Tactile SVG, Import, Search, Account)"
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 whitespace-nowrap"
+            >
+              <span className="hidden sm:inline">{lang === "hi" ? "सुइट" : "Suite"}</span>
+              <span className="sm:hidden" aria-hidden="true">★</span>
+            </button>
+            <button
+              ref={menuBtnRef}
+              type="button"
+              onClick={openHelpMenu}
+              aria-label={
+                lang === "hi"
+                  ? "मेनू और सभी शॉर्टकट खोलें (0)"
+                  : "Open menu and spoken key guide (0)"
+              }
+              title={
+                lang === "hi"
+                  ? "मेनू, अपलोड, थीम व सहायता (0)"
+                  : "Menu, Upload, Samples, Theme & Help (0)"
+              }
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+            >
+              <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{lang === "hi" ? "मेनू (0)" : "Menu (0)"}</span>
+              <span className="sm:hidden" aria-hidden="true">0</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Hidden file input always mounted so Menu -> Upload works on all screen sizes */}
+      <label htmlFor="stemsense-file-upload" className="sr-only">
+        {lang === "hi" ? "पाठ्यपुस्तक PDF या छवि चुनें" : "Choose textbook PDF or image file"}
+      </label>
+      <input
+        id="stemsense-file-upload"
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.png,.jpg,.jpeg,.webp"
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleFileUpload(f);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Upload Popover (fixed top-right so it always renders whether opened from header or Menu 0) */}
+      {uploadOpen && (
+        <div
+          id="upload-popover"
+          ref={uploadPopoverRef}
+          role="dialog"
+          aria-labelledby="upload-popover-title"
+          className="fixed right-3 sm:right-5 top-16 z-[70] w-[min(92vw,380px)] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] p-4"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h2 id="upload-popover-title" className="text-sm font-bold text-[var(--ink-primary)]">
+              {lang === "hi" ? "पाठ्यपुस्तक पृष्ठ अपलोड करें" : "Upload Textbook Page"}
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setUploadOpen(false);
+                restoreFocus(uploadBtnRef.current ?? menuBtnRef.current);
+              }}
+              aria-label={lang === "hi" ? "अपलोड विंडो बंद करें" : "Close upload dialog"}
+              className="w-8 h-8 inline-flex items-center justify-center border border-[var(--border-muted)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+          <p className="text-xs text-[var(--ink-secondary)] leading-relaxed mb-3">
+            {lang === "hi"
+              ? "पूरी किताब या अध्याय एक बार अपलोड करें — चुना हुआ पृष्ठ तुरंत खुलेगा और बाकी पृष्ठ बदलते ही लोड होंगे।"
+              : "Upload a whole chapter or book PDF once. It opens at the chosen page and loads other pages on demand as you flip."}
+          </p>
+          <label className="flex items-center justify-between gap-3 mb-3 text-xs font-bold text-[var(--ink-primary)]">
+            <span>{lang === "hi" ? "प्रारंभिक पृष्ठ #" : "Start at Page #"}</span>
+            <input
+              ref={uploadStartInputRef}
+              type="number"
+              min={1}
+              step={1}
+              value={uploadPageNumber}
+              onChange={(e) => setUploadPageNumber(e.target.value)}
+              className="w-20 h-8 px-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-plate)] text-[var(--ink-primary)] mono-data text-xs font-bold"
+              aria-label={lang === "hi" ? "विश्लेषण हेतु PDF पृष्ठ संख्या" : "PDF page number to open first"}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full py-2.5 px-3 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90"
+          >
+            {lang === "hi" ? "फ़ाइल चुनें…" : "Choose File from Device…"}
+          </button>
+        </div>
+      )}
+
+      {/* Samples Popover (fixed top-right so it always renders whether opened from header or Menu 0) */}
+      {samplesOpen && (
+        <div
+          id="samples-popover"
+          ref={samplesPopoverRef}
+          role="dialog"
+          aria-labelledby="samples-popover-title"
+          className="fixed right-3 sm:right-5 top-16 z-[70] w-[min(92vw,420px)] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 max-h-[70vh] overflow-y-auto"
+        >
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 id="samples-popover-title" className="text-sm font-bold text-[var(--ink-primary)]">
+              {lang === "hi" ? "NCERT पाठ्यपुस्तक नमूने" : "Bundled NCERT Samples"}
+            </h2>
+            <button
+              ref={samplesCloseBtnRef}
+              type="button"
+              onClick={() => {
+                setSamplesOpen(false);
+                restoreFocus(samplesBtnRef.current ?? menuBtnRef.current);
+              }}
+              aria-label={lang === "hi" ? "नमूने विंडो बंद करें" : "Close samples dialog"}
+              className="w-8 h-8 inline-flex items-center justify-center border border-[var(--border-muted)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {samples.length === 0 ? (
+            <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+              {lang === "hi"
+                ? "अतिरिक्त नमूना पृष्ठ अभी उपलब्ध नहीं हैं। पहले से लोड पाठ पढ़ने के लिए Space या 5 दबाएँ।"
+                : "More sample pages are unavailable right now. Check that the reading service is running, or keep reading the preloaded lesson."}
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {samples.map((s) => (
+                <li key={s.sample_id}>
+                  <button
+                    type="button"
+                    onClick={() => void handleSampleSelect(s)}
+                    className="w-full text-left border border-[var(--border-muted)] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)] hover:border-[var(--accent)] p-2.5 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        lang={s.language.toLowerCase().startsWith("hi") ? "hi" : "en"}
+                        className="text-sm font-bold text-[var(--ink-primary)]"
+                      >
+                        {s.title}
+                      </span>
+                      <span className="mono-data text-xs font-bold px-1.5 py-0.5 border border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] shrink-0">
+                        {s.language.toUpperCase()} · P{s.page_number}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--ink-secondary)] mt-1">
+                      {s.subject} · {s.grade} — {s.highlight}
+                    </p>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* Secondary Sub-Navigation Strip */}
+      <nav
+        aria-label={lang === "hi" ? "दृश्य व आरेख नेविगेशन" : "Page view and figure navigation"}
+        className="relative shrink-0 z-40 min-h-11 border-b border-[var(--border-muted)] bg-[var(--bg-canvas)] px-3 sm:px-5 py-1.5"
+      >
+        <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* View Mode Toggle: Reading View vs Original Page */}
+            <div
+              role="group"
+              aria-label={lang === "hi" ? "पृष्ठ दृश्य चुनें" : "Page view mode"}
+              className="inline-flex border-[1.5px] border-[var(--border-strong)]"
+            >
+              <button
+                type="button"
+                aria-pressed={viewMode === "reading"}
+                onClick={() => setViewMode("reading")}
+                className={`h-8 px-2.5 inline-flex items-center gap-1.5 mono-data text-xs font-bold transition-colors ${
+                  viewMode === "reading"
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === "hi" ? "पठन दृश्य" : "Reading View"}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === "original"}
+                onClick={() => setViewMode("original")}
+                className={`h-8 px-2.5 inline-flex items-center gap-1.5 border-l-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors ${
+                  viewMode === "original"
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                <FileImage className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === "hi" ? "मूल पृष्ठ" : "Original Page"}</span>
+              </button>
+            </div>
+
+            {/* Lazy book pagination controls (uploaded multi-page PDFs) */}
+            {bookSession && bookSession.totalPages > 1 && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const num = Number.parseInt(pageJumpInput, 10);
+                  if (Number.isFinite(num)) {
+                    void loadBookPage(
+                      bookSession.sessionId,
+                      bookSession.filename,
+                      bookSession.totalPages,
+                      num
+                    );
+                  }
+                  (document.activeElement as HTMLElement | null)?.blur?.();
+                }}
+                aria-label={lang === "hi" ? "पुस्तक पृष्ठ नेविगेशन" : "Book page navigation"}
+                className="inline-flex items-center border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)]"
+              >
+                <button
+                  type="button"
+                  disabled={bookSession.currentPage <= 1 || isAnalyzing}
+                  onClick={() =>
+                    void loadBookPage(
+                      bookSession.sessionId,
+                      bookSession.filename,
+                      bookSession.totalPages,
+                      bookSession.currentPage - 1
+                    )
+                  }
+                  aria-label={lang === "hi" ? "पिछला पृष्ठ" : "Previous book page"}
+                  title={lang === "hi" ? "पिछला पृष्ठ (Shift+9)" : "Previous page (Shift+9)"}
+                  className="h-8 w-8 inline-flex items-center justify-center hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <label className="inline-flex items-center gap-1 px-1.5 border-x border-[var(--border-muted)] mono-data text-xs font-bold text-[var(--ink-primary)]">
+                  <span className="sr-only">
+                    {lang === "hi" ? "पृष्ठ संख्या पर जाएँ" : "Jump to page number"}
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={bookSession.totalPages}
+                    value={pageJumpInput}
+                    onChange={(e) => setPageJumpInput(e.target.value)}
+                    disabled={isAnalyzing}
+                    className="w-11 h-7 px-1 text-center bg-transparent mono-data text-xs font-bold focus-visible:outline-[var(--accent)]"
+                  />
+                  <span className="text-[var(--ink-secondary)] pr-0.5">
+                    /{bookSession.totalPages}
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  disabled={bookSession.currentPage >= bookSession.totalPages || isAnalyzing}
+                  onClick={() =>
+                    void loadBookPage(
+                      bookSession.sessionId,
+                      bookSession.filename,
+                      bookSession.totalPages,
+                      bookSession.currentPage + 1
+                    )
+                  }
+                  aria-label={lang === "hi" ? "अगला पृष्ठ" : "Next book page"}
+                  title={lang === "hi" ? "अगला पृष्ठ (9)" : "Next page (9)"}
+                  className="h-8 w-8 inline-flex items-center justify-center hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                >
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+                {isPrefetchingPage && (
+                  <span
+                    className="px-1.5 border-l border-[var(--border-muted)] mono-data text-xs text-[var(--ink-secondary)] hidden xl:inline"
+                    title={
+                      lang === "hi"
+                        ? "अगला पृष्ठ पहले से तैयार किया जा रहा है"
+                        : "Preparing next page in the background"
+                    }
+                  >
+                    {lang === "hi" ? "अगला…" : "+1…"}
+                  </span>
+                )}
+              </form>
+            )}
+
+            {/* Multi-page selector when doc has > 1 page */}
+            {!bookSession && doc.pages.length > 1 && (
+              <div className="inline-flex items-center gap-1">
+                {doc.pages.map((p, i) => (
+                  <button
+                    key={p.page_number}
+                    type="button"
+                    aria-current={i === pageIdx ? "page" : undefined}
+                    aria-label={lang === "hi" ? `पृष्ठ ${p.page_number}` : `Page ${p.page_number}`}
+                    onClick={() => {
+                      stopPlayback(true);
+                      setPageIdx(i);
+                      const nextBlks = p.blocks.filter((b) => !isDecorativeBlock(b));
+                      setActiveBlockId(nextBlks[0]?.block_id ?? null);
+                      setInspectedBlockId(pickDefaultInspected(nextBlks));
+                    }}
+                    className={`h-8 px-2 mono-data text-xs font-bold border-[1.5px] ${
+                      i === pageIdx
+                        ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
+                        : "bg-[var(--bg-surface)] text-[var(--ink-primary)] border-[var(--border-muted)] hover:bg-[var(--bg-subtle)]"
+                    }`}
+                  >
+                    P{p.page_number}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Quick Figure / Table / Equation Jumps */}
+            {inspectableBlocks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="hidden sm:inline mono-data text-xs text-[var(--ink-secondary)] pl-1">
+                  <Layers className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />
+                  {lang === "hi" ? "आरेख:" : "Jump:"}
+                </span>
+                {inspectableBlocks.map((item) => {
+                  const selected = inspectedBlock?.block_id === item.block_id;
+                  const label = chipLabelMap.get(item.block_id) ?? getShortChipLabel(item, lang);
+                  return (
+                    <button
+                      key={item.block_id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setActiveBlockId(item.block_id);
+                        handleInspectBlock(item, true);
+                      }}
+                      className={`h-8 px-2 mono-data text-xs font-bold border transition-colors ${
+                        selected
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]"
+                          : "bg-[var(--bg-surface)] text-[var(--ink-primary)] border-[var(--border-muted)] hover:bg-[var(--bg-subtle)]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Ultra-compact hint only at 2xl+ to prevent sub-nav wrapping */}
+          <p className="hidden 2xl:block mono-data text-xs text-[var(--ink-secondary)] whitespace-nowrap">
+            {lang === "hi"
+              ? "Space/5 पढ़ें · 1/2/3 आगे-पीछे · 0 मदद"
+              : "Space/5 Play · 1/2/3 Nav · 0 Help"}
+          </p>
+        </div>
+      </nav>
+
+      {/* Error Alert Banner (clamped height with scroll) */}
+      {errorMessage && (
+        <div
+          role="alert"
+          className="max-w-[1600px] w-full mx-auto px-3 sm:px-5 pt-2 shrink-0"
+        >
+          <div className="border-2 border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] px-4 py-2.5 flex flex-wrap items-start justify-between gap-3 max-h-[120px] overflow-y-auto">
+            <div className="flex items-start gap-2 text-sm min-w-0 flex-1">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{errorMessage}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {failedPageRequest && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void loadBookPage(
+                        failedPageRequest.sessionId,
+                        failedPageRequest.filename,
+                        failedPageRequest.totalPages,
+                        failedPageRequest.targetPage
+                      )
+                    }
+                    className="h-8 px-2.5 border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)]"
+                  >
+                    {lang === "hi"
+                      ? `पृष्ठ ${failedPageRequest.targetPage} पुनः प्रयास`
+                      : `Retry Page ${failedPageRequest.targetPage}`}
+                  </button>
+                  {failedPageRequest.targetPage > 1 &&
+                    bookSession?.currentPage !== failedPageRequest.targetPage - 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void loadBookPage(
+                            failedPageRequest.sessionId,
+                            failedPageRequest.filename,
+                            failedPageRequest.totalPages,
+                            failedPageRequest.targetPage - 1
+                          )
+                        }
+                        className="h-8 px-2.5 border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)]"
+                      >
+                        {lang === "hi" ? "पिछला पृष्ठ" : "Prev Page"}
+                      </button>
+                    )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMessage(null);
+                  setFailedPageRequest(null);
+                }}
+                aria-label={lang === "hi" ? "त्रुटि संदेश हटाएँ" : "Dismiss error"}
+                className="w-8 h-8 inline-flex items-center justify-center border border-[var(--danger-border)] shrink-0 hover:opacity-80"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Split Workspace */}
+      <main
+        id="reader-main"
+        tabIndex={-1}
+        className="flex-1 lg:min-h-0 w-full max-w-[1600px] mx-auto px-3 sm:px-5 py-3 lg:py-4 lg:overflow-hidden"
+      >
+        {isAnalyzing ? (
+          <div
+            aria-busy="true"
+            aria-label={lang === "hi" ? "पाठ्यपुस्तक पृष्ठ तैयार हो रहा है" : "Analyzing textbook page"}
+            className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,38%)] gap-5 h-full"
+          >
+            <div className="border-2 border-[var(--border-strong)] bg-[var(--bg-plate)] p-6 flex flex-col gap-4 lg:min-h-0">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 text-sm font-bold text-[var(--ink-primary)]">
+                <div className="flex items-center gap-2.5">
+                  <Loader2
+                    className="w-5 h-5 motion-safe:animate-spin text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {lang === "hi"
+                      ? "पृष्ठ पढ़ा और सरल व्याख्या तैयार की जा रही है…"
+                      : "Reading textbook page and preparing clear explanations…"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    pageLoadSeqRef.current += 1;
+                    if (pageLoadAbortRef.current) {
+                      pageLoadAbortRef.current.abort();
+                      pageLoadAbortRef.current = null;
+                    }
+                    setIsAnalyzing(false);
+                    if (bookSession) {
+                      setPageJumpInput(String(bookSession.currentPage));
+                      setStatusMessage(
+                        lang === "hi"
+                          ? `पृष्ठ लोड रद्द किया गया। पृष्ठ ${bookSession.currentPage} दिखाया जा रहा है।`
+                          : `Cancelled page load. Showing page ${bookSession.currentPage}.`
+                      );
+                    } else {
+                      setStatusMessage(
+                        lang === "hi"
+                          ? "अपलोड रद्द किया गया।"
+                          : "Cancelled upload."
+                      );
+                    }
+                  }}
+                  className="h-8 px-2.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)]"
+                >
+                  {lang === "hi" ? "रद्द करें" : "Cancel"}
+                </button>
+              </div>
+              <div className="h-8 w-2/3 bg-[var(--border-muted)]/50 motion-safe:animate-pulse" />
+              <div className="h-24 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
+              <div className="h-44 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
+              <div className="h-16 w-5/6 bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
+            </div>
+            <div className="border-2 border-[var(--border-strong)] bg-[var(--bg-plate)] p-5 flex flex-col gap-3 lg:min-h-0">
+              <div className="h-6 w-1/2 bg-[var(--border-muted)]/50 motion-safe:animate-pulse" />
+              <div className="h-36 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
+              <div className="h-9 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
+              <div className="h-9 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
+            </div>
+          </div>
+        ) : (
+          <div
+            className={`grid gap-4 lg:gap-5 lg:h-full lg:min-h-0 ${
+              visionSettings.singleColumn
+                ? "grid-cols-1 max-w-[54ch] mx-auto w-full"
+                : "grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,38%)]"
+            }`}
+          >
+            {/* Left / Primary: Flowing Textbook Page OR Original Scan */}
+            <div
+              className={`lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-1 ${
+                magnifierOpen && visionSettings.lensStyle === "glass" && !askOpen && !quizOpen
+                  ? "pt-12 pb-44"
+                  : ""
+              }`}
+            >
+              <TextbookPageView
+                doc={doc}
+                page={currentPage}
+                viewMode={viewMode}
+                lang={lang}
+                narrationMode={narrationMode}
+                tutorNotes={tutorNotes}
+                isPreparingTutorPage={isPreparingTutorPage}
+                activeBlockId={activeBlockId}
+                activeWordIndex={activeTourBlockId ? -1 : activeWordIndex}
+                activeSentenceIndex={activeTourBlockId ? -1 : activeSentenceIndex}
+                inspectedBlockId={inspectedBlock?.block_id ?? null}
+                isPlaying={isPlaying}
+                onSelectBlock={handleSelectBlockFromPage}
+                onInspectBlock={handleInspectBlock}
+              />
+            </div>
+
+            {/* Right: Continuous Guided Tour Card */}
+            <div
+              className={`lg:h-full lg:min-h-0 ${
+                visionSettings.singleColumn && !activeTourBlockId ? "hidden" : ""
+              }`}
+            >
+              <DiagramInspectorPanel
+                block={inspectedBlock}
+                inspectableBlocks={inspectableBlocks}
+                lang={lang}
+                tourSteps={getTourStepsForBlock(
+                  inspectedBlock,
+                  inspectedBlock ? tutorNotes[inspectedBlock.block_id] : undefined,
+                  lang
+                )}
+                activeTourStepIndex={
+                  inspectedBlock && activeTourBlockId === inspectedBlock.block_id
+                    ? activeTourStepIndex
+                    : -1
+                }
+                isTourActive={
+                  Boolean(inspectedBlock) &&
+                  activeTourBlockId === inspectedBlock?.block_id &&
+                  activeTourStepIndex >= 0
+                }
+                tourComplete={
+                  Boolean(inspectedBlock) && tourCompleteBlockId === inspectedBlock?.block_id
+                }
+                pausedAtDiagram={pausedAtDiagram}
+                isActiveSpeechNode={isSpeakingNode && isPlaying}
+                focusTrigger={inspectorFocusTrigger}
+                onSelectInspectable={(blk) => handleInspectBlock(blk, false)}
+                onPlayTourStep={(stepIdx, blk) => playTourStep(blk, stepIdx, false)}
+                onReplayDiagramTour={(blk) => {
+                  setTourCompleteBlockId(null);
+                  tourCompleteBlockIdRef.current = null;
+                  setActiveTourBlockId(null);
+                  activeTourBlockIdRef.current = null;
+                  setActiveTourStepIndex(-1);
+                  activeTourStepIndexRef.current = -1;
+                  playBlock(blk, 0, true);
+                }}
+                onPrevTourStep={handlePrevBlock}
+                onRepeatTourStep={handleRepeatBlock}
+                onNextTourStep={handleNextBlock}
+                onSpeakRawRow={handleSpeakRawRow}
+                onContinueReading={handleContinueAfterDiagram}
+                onReturnToPage={() => {
+                  (document.getElementById("reader-main") as HTMLElement | null)?.focus();
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Screen Masking / Reading Ruler (R) */}
+      <ScreenMaskRuler
+        enabled={readingRuler && !askOpen && !quizOpen && !studyToolsOpen}
+        activeBlockId={activeBlockId}
+        activeWordIndex={activeTourBlockId ? -1 : activeWordIndex}
+      />
+
+      {/* HD Reading Magnifier Lens (Floating Glass OR Stationary Reading Band) */}
+      <ReadingMagnifier
+        open={magnifierOpen && !visionSettings.screenReaderMode && !askOpen && !quizOpen}
+        lang={lang}
+        headline={magnifierData.headline}
+        text={magnifierData.text}
+        activeWordIndex={magnifierData.activeWordIndex}
+        activeSentenceIndex={magnifierData.activeSentenceIndex}
+        equationLatex={magnifierData.equationLatex}
+        lensStyle={visionSettings.lensStyle}
+        onChangeLensStyle={(nextStyle) => {
+          updateVisionSetting({ lensStyle: nextStyle });
+          if (nextStyle === "off") {
+            setMagnifierOpen(false);
+            magnifierOpenRef.current = false;
+          }
+        }}
+        onClose={() => {
+          setMagnifierOpen(false);
+          magnifierOpenRef.current = false;
+          setStatusMessage(
+            langRef.current === "hi"
+              ? "HD मैग्निफायर बंद किया गया।"
+              : "HD Reading Magnifier closed."
+          );
+          restoreFocus(lensBtnRef.current);
+        }}
+      />
+
+      {/* Slim single-row End-of-page voice choice strip */}
+      {pageComplete && (
+        <div
+          aria-live="polite"
+          className="shrink-0 w-full border-t-2 border-[var(--accent)] bg-[var(--accent-soft)] px-3 sm:px-5 py-1.5"
+        >
+          <div className="max-w-[1600px] mx-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+            <p className="text-xs font-bold text-[var(--ink-primary)] truncate">
+              {lang === "hi" ? "पृष्ठ पूरा हुआ:" : "Page finished:"}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {hasNextPage && (
+                <button
+                  type="button"
+                  onClick={handleNextBlock}
+                  className="h-7 px-2.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 whitespace-nowrap"
+                >
+                  {lang === "hi" ? "अगला (3/9)" : "Next Page (3/9)"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleRepeatBlock}
+                className="h-7 px-2.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+              >
+                {lang === "hi" ? "दोहराएँ (2)" : "Re-explain (2)"}
+              </button>
+              <button
+                type="button"
+                onClick={openAskDialog}
+                className="h-7 px-2.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
+              >
+                {lang === "hi" ? "पूछें (4)" : "Ask (4)"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sticky Synchronized Playback Dock */}
+      <ReaderDock
+        lang={lang}
+        isPlaying={isPlaying}
+        isPaused={isPaused}
+        isSynthesizing={isSynthesizing}
+        isGeneratingTutor={isGeneratingTutor}
+        audioMode={audioMode}
+        narrationMode={narrationMode}
+        statusMessage={errorMessage && statusMessage === errorMessage ? "" : statusMessage}
+        currentBlockIndex={activeBlockIndex}
+        totalBlocks={blocks.length}
+        canPrev={canPrevDock}
+        canNext={canNextDock}
+        voices={voices}
+        selectedVoice={selectedVoice}
+        rate={rate}
+        autoPauseDiagrams={autoPauseDiagrams}
+        pausedAtDiagram={pausedAtDiagram}
+        onTogglePlay={handleTogglePlay}
+        onStop={() => stopPlayback(false)}
+        onPrevBlock={handlePrevBlock}
+        onNextBlock={handleNextBlock}
+        onRepeatBlock={handleRepeatBlock}
+        onSeekBlock={handleSeekBlock}
+        onVoiceChange={(voiceId) => {
+          voiceRef.current = voiceId;
+          setSelectedVoice(voiceId);
+          const tourBid = activeTourBlockIdRef.current;
+          const tourIdx = activeTourStepIndexRef.current;
+          if (tourBid && tourIdx >= 0) {
+            const tourBlk = blocksRef.current.find((b) => b.block_id === tourBid);
+            if (tourBlk) {
+              playTourStep(tourBlk, tourIdx, continuousRef.current);
+              return;
+            }
+          }
+          const current = blocksRef.current[activeBlockIndexRef.current] ?? blocksRef.current[0];
+          if ((isPlayingRef.current || isPausedRef.current || isSynthesizingRef.current) && current) {
+            playBlock(current, 0, continuousRef.current);
+            return;
+          }
+          const matched = voicesRef.current.find((v) => v.id === voiceId);
+          const shortName = matched ? matched.label.split("(")[0].trim() : voiceId;
+          speakAnnouncement(
+            langRef.current === "hi"
+              ? `आवाज़ बदली गई: ${shortName}।`
+              : `Voice set to ${shortName}.`
+          );
+        }}
+        onRateChange={(nextRate) => setRate(nextRate)}
+        onToggleNarrationMode={handleToggleNarrationMode}
+        onToggleAutoPause={() => setAutoPauseDiagrams((v) => !v)}
+        onContinueAfterDiagram={handleContinueAfterDiagram}
+      />
+
+      {/* Menu & Number-Key Guide (0) */}
+      <CommandPalette
+        open={paletteMode !== "closed"}
+        mode={paletteMode === "help" ? "help" : "commands"}
+        lang={lang}
+        commands={commands}
+        onClose={() => {
+          setPaletteMode("closed");
+          restoreFocus(menuBtnRef.current);
+        }}
+        onAnnounce={setStatusMessage}
+      />
+
+      {/* Ask This Page (4) — Voice or Text */}
+      <AskPageDialog
+        open={askOpen}
+        lang={lang}
+        pageKey={`${doc.session_id}:${currentPage?.page_number ?? 0}`}
+        pageContext={pageContext}
+        activeBlockText={
+          [
+            blocks[activeBlockIndex]
+              ? tutorNotes[blocks[activeBlockIndex].block_id]?.narration ||
+                getDisplayText(blocks[activeBlockIndex], lang)
+              : "",
+            buildDiagramGraphFacts(
+              inspectedBlock?.block_type === "diagram"
+                ? inspectedBlock
+                : blocks[activeBlockIndex]?.block_type === "diagram"
+                  ? blocks[activeBlockIndex]
+                  : null
+            ),
+          ]
+            .filter(Boolean)
+            .join("\n\n")
+        }
+        onClose={() => {
+          const wasPageComplete = pageCompleteRef.current;
+          const wasTourCompleteBid = tourCompleteBlockIdRef.current;
+          stopPlayback(true, wasPageComplete || Boolean(wasTourCompleteBid));
+          setAskOpen(false);
+          restoreFocus();
+          reannouncePostDialogState(wasPageComplete, wasTourCompleteBid);
+        }}
+        onSpeakText={speakAnnouncement}
+        onAnswerReceived={(q, ans) => {
+          // Match Q&A back to the closest diagram/equation Guided Tour step so the UI highlights it live
+          const words = `${q} ${ans}`
+            .toLowerCase()
+            .split(/[^\p{L}\p{N}]+/u)
+            .filter((w) => w.length >= 4);
+          if (words.length === 0) return;
+          const wordSet = new Set(words);
+          let bestBlock: PageBlock | null = null;
+          let bestStepIdx = -1;
+          let bestScore = 0;
+
+          for (const blk of inspectableBlocks) {
+            const steps = getTourStepsForBlock(blk, tutorNotesRef.current[blk.block_id], langRef.current);
+            for (let i = 0; i < steps.length; i += 1) {
+              const tokens = `${steps[i].title} ${steps[i].narration}`
+                .toLowerCase()
+                .split(/[^\p{L}\p{N}]+/u)
+                .filter((w) => w.length >= 4);
+              let score = 0;
+              for (const tok of tokens) {
+                if (wordSet.has(tok)) score += 1;
+              }
+              if (score > bestScore) {
+                bestScore = score;
+                bestBlock = blk;
+                bestStepIdx = i;
+              }
+            }
+          }
+          if (bestBlock && bestStepIdx >= 0 && bestScore >= 2) {
+            setInspectedBlockId(bestBlock.block_id);
+            setActiveTourBlockId(bestBlock.block_id);
+            activeTourBlockIdRef.current = bestBlock.block_id;
+            setActiveTourStepIndex(bestStepIdx);
+            activeTourStepIndexRef.current = bestStepIdx;
+          }
+        }}
+      />
+
+      {/* Quick Check Quiz (6) — 2 Grounded Spoken MCQs */}
+      <QuizDialog
+        open={quizOpen}
+        lang={lang}
+        pageContext={pageContext}
+        onClose={() => {
+          const wasPageComplete = pageCompleteRef.current;
+          const wasTourCompleteBid = tourCompleteBlockIdRef.current;
+          stopPlayback(true, wasPageComplete || Boolean(wasTourCompleteBid));
+          setQuizOpen(false);
+          restoreFocus();
+          reannouncePostDialogState(wasPageComplete, wasTourCompleteBid);
+        }}
+        onSpeakText={speakAnnouncement}
+        onPrefetchSpeech={prefetchAnnouncement}
+      />
+
+      {/* Jump to Page (Menu) */}
+      {bookSession && bookSession.totalPages > 1 && (
+        <JumpPageDialog
+          open={jumpPageOpen}
+          totalPages={bookSession.totalPages}
+          currentPage={bookSession.currentPage}
+          lang={lang}
+          onJump={(pg) =>
+            void loadBookPage(
+              bookSession.sessionId,
+              bookSession.filename,
+              bookSession.totalPages,
+              pg
+            )
+          }
+          onClose={() => {
+            setJumpPageOpen(false);
+            restoreFocus();
+          }}
+        />
+      )}
+
+      <ParitySuiteModal
+        open={parityOpen}
+        initialTab={parityTab}
+        docId={bookSession?.filename || doc.filename || "document"}
+        docTitle={bookSession?.filename || doc.filename || "STEMSense Document"}
+        pageNumber={bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}
+        activeBlockId={activeBlockId || ""}
+        activeText={
+          (lang === "hi"
+            ? blocks[activeBlockIndex]?.text_hi || blocks[activeBlockIndex]?.text_en
+            : blocks[activeBlockIndex]?.text_en || blocks[activeBlockIndex]?.text_hi) ||
+          blocks[activeBlockIndex]?.diagram?.summary_en ||
+          ""
+        }
+        activeLatex={blocks.find((b) => b.block_type === "equation")?.equation?.latex || ""}
+        activeDiagramTitle={blocks.find((b) => b.block_type === "diagram")?.diagram?.title || undefined}
+        activeDiagramLabels={
+          blocks
+            .find((b) => b.block_type === "diagram")
+            ?.diagram?.nodes?.map((n) => n.label)
+            .filter((x): x is string => Boolean(x)) || []
+        }
+        activeDiagramCropUrl={
+          blocks.find((b) => b.block_type === "diagram")?.source_crop?.crop_url || undefined
+        }
+        onLoadImportedDoc={(rawDoc) => {
+          const cast = rawDoc as unknown as DocumentAnalysisResponse;
+          if (cast?.pages?.length) {
+            setBookSession(null);
+            setDoc(cast);
+            setPageIdx(0);
+            setActiveBlockId(cast.pages[0]?.blocks?.[0]?.block_id ?? null);
+            setStatusMessage(`Opened imported document: ${cast.filename}`);
+          }
+        }}
+        pageParagraphs={blocks
+          .map((b) => (lang === "hi" ? b.text_hi || b.text_en : b.text_en || b.text_hi) || "")
+          .filter(Boolean)}
+        currentPreferences={{ fontId, lang, rate, readingRuler }}
+        onPreferencesPulled={handlePreferencesPulled}
+        onOpenLibraryPdf={(docId, pgNum) => {
+          setParityOpen(false);
+          setStatusMessage(`Opening ${docId}, page ${pgNum}...`);
+          void openLibraryPdfSession(docId, pgNum)
+            .then((info) => loadBookPage(info.session_id, info.filename, info.page_count, info.requested_page))
+            .catch((err) => {
+              const msg = err instanceof Error ? err.message : `Could not open ${docId}.`;
+              setStatusMessage(msg);
+              void speakAnnouncement(msg, true);
+            });
+        }}
+        onClose={() => {
+          setParityOpen(false);
+          restoreFocus();
+        }}
+        onSpeakText={(txt) => {
+          void speakAnnouncement(txt);
+        }}
+        onJumpToPage={(pgNum) => {
+          if (bookSession) {
+            void loadBookPage(bookSession.sessionId, bookSession.filename, bookSession.totalPages, pgNum);
+          } else {
+            const idx = doc.pages.findIndex((p) => p.page_number === pgNum);
+            if (idx >= 0) setPageIdx(idx);
+          }
+        }}
+      />
+
+      {/* Study Tools Modal (Bookmarks, Pronunciation, Book Shelf, Dictate Math, Export & Font) */}
+      <StudyToolsModal
+        open={studyToolsOpen}
+        initialTab={studyToolsTab}
+        lang={lang}
+        fontId={fontId}
+        readingRuler={readingRuler}
+        bookmarks={bookmarks}
+        pronunciationMap={pronunciationMap}
+        bookShelf={bookShelf}
+        canExportDiagram={blocks.some((b) => b.block_type === "diagram")}
+        isExportingAudio={isExportingAudio}
+        onClose={() => {
+          setStudyToolsOpen(false);
+          restoreFocus();
+        }}
+        onChangeFont={(nextFont) => {
+          setFontId(nextFont);
+          applyAccessibleFont(nextFont);
+        }}
+        onToggleRuler={() => setReadingRuler((v) => !v)}
+        onAddBookmark={handleQuickBookmark}
+        onDeleteBookmark={(id) => {
+          setBookmarks((prev) => {
+            const next = prev.filter((x) => x.id !== id);
+            saveBookmarks(next);
+            return next;
+          });
+        }}
+        onJumpBookmark={(bm) => {
+          if (bookSession && bm.pageNumber !== bookSession.currentPage) {
+            void loadBookPage(
+              bookSession.sessionId,
+              bookSession.filename,
+              bookSession.totalPages,
+              bm.pageNumber
+            );
+          } else {
+            const idx = doc.pages.findIndex((p) => p.page_number === bm.pageNumber);
+            if (idx >= 0) setPageIdx(idx);
+          }
+          if (bm.blockId) setActiveBlockId(bm.blockId);
+        }}
+        onSavePronunciationMap={(next) => {
+          setPronunciationMap(next);
+          savePronunciationMap(next);
+          setStatusMessage(
+            langRef.current === "hi"
+              ? "उच्चारण शब्दकोश सहेजा गया।"
+              : "Pronunciation dictionary updated."
+          );
+        }}
+        onOpenShelfEntry={(entry) => {
+          if (entry.sessionId && entry.totalPages > 1) {
+            void loadBookPage(entry.sessionId, entry.filename, entry.totalPages, entry.lastPage);
+          }
+        }}
+        onSpeakText={speakAnnouncement}
+        onExportMp3={() => void handleExportPageMp3()}
+        onExportBrf={() => {
+          if (!currentPage) return;
+          downloadBrailleBrf(doc, currentPage, langRef.current, tutorNotesRef.current);
+        }}
+        onExportHtmlPack={() => {
+          if (!currentPage) return;
+          downloadOfflineStudyPackHtml(doc, currentPage, langRef.current, tutorNotesRef.current);
+        }}
+        onExportTactileSvg={() => {
+          const target =
+            inspectedBlock && inspectedBlock.block_type === "diagram"
+              ? inspectedBlock
+              : blocks.find((b) => b.block_type === "diagram") ?? null;
+          if (target) downloadTactileDiagramSvg(target, langRef.current);
+        }}
+        onFlagTeacherReview={() => {
+          const blk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
+          if (currentPage && blk) {
+            downloadTeacherReviewTicket(doc, currentPage, blk, langRef.current);
+          }
+        }}
+      />
+    </div>
+  );
+}

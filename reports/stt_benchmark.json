@@ -1,0 +1,1052 @@
+{
+  "local": [
+    {
+      "engine": "faster-whisper:tiny",
+      "model_size": "tiny",
+      "compute_type": "int8",
+      "cpu_threads": 8,
+      "load_s": 1.34,
+      "ram_delta_mb": 98.1,
+      "avg_latency_s": 1.612,
+      "avg_rtf": 0.393,
+      "en_avg_wer": 0.1867,
+      "hi_avg_wer": 1.0416,
+      "hi_avg_cer": 0.9083,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 0.361,
+          "rtf": 0.141,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 1.312,
+          "rtf": 0.212,
+          "wer": 0.2778,
+          "cer": 0.0693,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygien's principle say that every point on a wave front acts as a source of secondary wavelengths?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 1.393,
+          "rtf": 0.216,
+          "wer": 0.2727,
+          "cer": 0.11,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's Law, doesn't one sign theta, one equal and two sign theta 2. When light enters glass from air."
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 0.602,
+          "rtf": 0.115,
+          "wer": 0.0714,
+          "cer": 0.0333,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two racisters are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 2.546,
+          "rtf": 0.801,
+          "wer": 1.0,
+          "cer": 0.9487,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "Agley Pristper Jau and his Chitra Kusam Jau."
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 3.461,
+          "rtf": 0.872,
+          "wer": 1.0833,
+          "cer": 0.8679,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "um ka neem ka hai, or prati road ka matr kya huta hai."
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:tiny",
+      "model_size": "tiny",
+      "compute_type": "int8_float32",
+      "cpu_threads": 8,
+      "load_s": 1.477,
+      "ram_delta_mb": 75.0,
+      "avg_latency_s": 1.765,
+      "avg_rtf": 0.423,
+      "en_avg_wer": 0.1867,
+      "hi_avg_wer": 1.0416,
+      "hi_avg_cer": 0.9083,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 1.446,
+          "rtf": 0.565,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 1.332,
+          "rtf": 0.215,
+          "wer": 0.2778,
+          "cer": 0.0693,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygien's principle say that every point on a wave front acts as a source of secondary wavelengths?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 1.567,
+          "rtf": 0.242,
+          "wer": 0.2727,
+          "cer": 0.11,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's Law, doesn't one sign theta, one equal and two sign theta 2. When light enters glass from air."
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 2.683,
+          "rtf": 0.513,
+          "wer": 0.0714,
+          "cer": 0.0333,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two racisters are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 1.682,
+          "rtf": 0.529,
+          "wer": 1.0,
+          "cer": 0.9487,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "Agley Pristper Jau and his Chitra Kusam Jau."
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 1.882,
+          "rtf": 0.474,
+          "wer": 1.0833,
+          "cer": 0.8679,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "um ka neem ka hai, or prati road ka matr kya huta hai."
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:tiny",
+      "model_size": "tiny",
+      "compute_type": "int16",
+      "cpu_threads": 8,
+      "load_s": 1.177,
+      "ram_delta_mb": 129.2,
+      "avg_latency_s": 1.799,
+      "avg_rtf": 0.458,
+      "en_avg_wer": 0.1981,
+      "hi_avg_wer": 1.0416,
+      "hi_avg_cer": 0.9083,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 2.36,
+          "rtf": 0.922,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 1.661,
+          "rtf": 0.268,
+          "wer": 0.2778,
+          "cer": 0.0693,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygien's principle say that every point on a wave front acts as a source of secondary wavelengths?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 2.101,
+          "rtf": 0.325,
+          "wer": 0.3182,
+          "cer": 0.11,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snals law, doesn't one sign theta, one equal and two sign theta, two. When light enters glass from air."
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 1.252,
+          "rtf": 0.239,
+          "wer": 0.0714,
+          "cer": 0.0333,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two racisters are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 2.059,
+          "rtf": 0.648,
+          "wer": 1.0,
+          "cer": 0.9487,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "Agley Pristper Jau and his Chitra Kusam Jau."
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 1.362,
+          "rtf": 0.343,
+          "wer": 1.0833,
+          "cer": 0.8679,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "um ka neem ka hai, or priti road ka matra ka huta hai."
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:tiny",
+      "model_size": "tiny",
+      "compute_type": "float32",
+      "cpu_threads": 8,
+      "load_s": 0.931,
+      "ram_delta_mb": 267.9,
+      "avg_latency_s": 0.707,
+      "avg_rtf": 0.172,
+      "en_avg_wer": 0.1754,
+      "hi_avg_wer": 1.0416,
+      "hi_avg_cer": 0.9083,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 0.568,
+          "rtf": 0.222,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 0.618,
+          "rtf": 0.1,
+          "wer": 0.2778,
+          "cer": 0.0693,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygien's principle say that every point on a wave front acts as a source of secondary wavelengths?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 0.579,
+          "rtf": 0.09,
+          "wer": 0.2273,
+          "cer": 0.08,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's Law, doesn't one sign theta, one equal and two sign theta, two. When light enters glass from air."
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 0.637,
+          "rtf": 0.122,
+          "wer": 0.0714,
+          "cer": 0.0333,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two racisters are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 0.534,
+          "rtf": 0.168,
+          "wer": 1.0,
+          "cer": 0.9487,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "Agley Pristper Jau and his Chitra Kusam Jau."
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 1.305,
+          "rtf": 0.329,
+          "wer": 1.0833,
+          "cer": 0.8679,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "um ka neem kya hai, or priti road ka matrik kya huta hai."
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:base",
+      "model_size": "base",
+      "compute_type": "int8",
+      "cpu_threads": 8,
+      "load_s": 1.034,
+      "ram_delta_mb": 121.5,
+      "avg_latency_s": 2.229,
+      "avg_rtf": 0.536,
+      "en_avg_wer": 0.1638,
+      "hi_avg_wer": 1.0416,
+      "hi_avg_cer": 0.8543,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 0.806,
+          "rtf": 0.315,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 1.494,
+          "rtf": 0.241,
+          "wer": 0.1667,
+          "cer": 0.1287,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygiene's principle say that every point on a wavefront acts as a source of secondary"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 0.961,
+          "rtf": 0.149,
+          "wer": 0.3636,
+          "cer": 0.17,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's law, doesn't one sign theta 1 equal and 2 sign theta 2 when light enters glass from air?"
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 2.8,
+          "rtf": 0.536,
+          "wer": 0.0,
+          "cer": 0.0,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 2.109,
+          "rtf": 0.663,
+          "wer": 1.0,
+          "cer": 0.8974,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "Agli Pristpur Jau, & this Chitrako Samjhao"
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 5.204,
+          "rtf": 1.312,
+          "wer": 1.0833,
+          "cer": 0.8113,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "ام کا نیم کیا ہے اور پرتی روض کا ماترک کیا ہوتا ہے"
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:base",
+      "model_size": "base",
+      "compute_type": "int8_float32",
+      "cpu_threads": 8,
+      "load_s": 1.671,
+      "ram_delta_mb": 120.8,
+      "avg_latency_s": 4.157,
+      "avg_rtf": 0.967,
+      "en_avg_wer": 0.1638,
+      "hi_avg_wer": 1.0416,
+      "hi_avg_cer": 0.8543,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 3.485,
+          "rtf": 1.361,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 6.155,
+          "rtf": 0.995,
+          "wer": 0.1667,
+          "cer": 0.1287,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygiene's principle say that every point on a wavefront acts as a source of secondary"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 3.336,
+          "rtf": 0.516,
+          "wer": 0.3636,
+          "cer": 0.17,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's law, doesn't one sign theta 1 equal and 2 sign theta 2 when light enters glass from air?"
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 4.236,
+          "rtf": 0.81,
+          "wer": 0.0,
+          "cer": 0.0,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 2.732,
+          "rtf": 0.859,
+          "wer": 1.0,
+          "cer": 0.8974,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "Agli Pristpur Jau, & this Chitrako Samjhao"
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 4.998,
+          "rtf": 1.259,
+          "wer": 1.0833,
+          "cer": 0.8113,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "ام کا نیم کیا ہے اور پرتی روض کا ماترک کیا ہوتا ہے"
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:base",
+      "model_size": "base",
+      "compute_type": "int16",
+      "cpu_threads": 8,
+      "load_s": 1.799,
+      "ram_delta_mb": 211.0,
+      "avg_latency_s": 5.777,
+      "avg_rtf": 1.236,
+      "en_avg_wer": 0.1499,
+      "hi_avg_wer": 1.0416,
+      "hi_avg_cer": 0.8638,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 3.543,
+          "rtf": 1.384,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 16.3,
+          "rtf": 2.635,
+          "wer": 0.1111,
+          "cer": 0.0396,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygiene's principle say that every point on a wavefront acts as a source of secondary wavelets?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 2.685,
+          "rtf": 0.415,
+          "wer": 0.3636,
+          "cer": 0.17,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's law, doesn't one sign theta 1 equal and 2 sign theta 2 when light enters glass from air?"
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 4.793,
+          "rtf": 0.917,
+          "wer": 0.0,
+          "cer": 0.0,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 3.495,
+          "rtf": 1.099,
+          "wer": 1.0,
+          "cer": 0.8974,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "Agli Pristpur Jau aur Is Chitra Kosam Jau"
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 3.845,
+          "rtf": 0.969,
+          "wer": 1.0833,
+          "cer": 0.8302,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "اوم کا نیم کیا ہے اور پرتی روض کا ماترک کیا ہوتا ہے"
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:base",
+      "model_size": "base",
+      "compute_type": "float32",
+      "cpu_threads": 8,
+      "load_s": 1.89,
+      "ram_delta_mb": 423.9,
+      "avg_latency_s": 4.689,
+      "avg_rtf": 1.042,
+      "en_avg_wer": 0.1411,
+      "hi_avg_wer": 1.0416,
+      "hi_avg_cer": 0.8543,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 2.691,
+          "rtf": 1.051,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 8.098,
+          "rtf": 1.309,
+          "wer": 0.1667,
+          "cer": 0.1287,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygiene's principle say that every point on a wavefront acts as a source of secondary"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 4.033,
+          "rtf": 0.624,
+          "wer": 0.2727,
+          "cer": 0.14,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's law, does n1 sine theta 1 equal n2 sine theta 2 when light enters glass from air?"
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 4.101,
+          "rtf": 0.785,
+          "wer": 0.0,
+          "cer": 0.0,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 2.552,
+          "rtf": 0.803,
+          "wer": 1.0,
+          "cer": 0.8974,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "Agli Pristpur Jau aur Is Chitra Kosam Jau"
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 6.659,
+          "rtf": 1.678,
+          "wer": 1.0833,
+          "cer": 0.8113,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "ام کا نیم کیا ہے اور پرتی روض کا ماترک کیا ہوتا ہے"
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:small",
+      "model_size": "small",
+      "compute_type": "int8",
+      "cpu_threads": 8,
+      "load_s": 3.765,
+      "ram_delta_mb": 306.3,
+      "avg_latency_s": 8.86,
+      "avg_rtf": 2.194,
+      "en_avg_wer": 0.155,
+      "hi_avg_wer": 0.375,
+      "hi_avg_cer": 0.1558,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 7.366,
+          "rtf": 2.877,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 8.067,
+          "rtf": 1.304,
+          "wer": 0.2222,
+          "cer": 0.0495,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygiene's principle say that every point on a wave front acts as a source of secondary wavelets?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 8.023,
+          "rtf": 1.241,
+          "wer": 0.2727,
+          "cer": 0.14,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's law, does n1 sine theta 1 equal n2 sine theta 2 when light enters glass from air?"
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 9.314,
+          "rtf": 1.782,
+          "wer": 0.0,
+          "cer": 0.0,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 13.143,
+          "rtf": 4.134,
+          "wer": 0.3333,
+          "cer": 0.1795,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "अगली प्रिष्ट पर जाओ और इस चित्र को समजाओ."
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 7.247,
+          "rtf": 1.826,
+          "wer": 0.4167,
+          "cer": 0.1321,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "उम का नीम क्या है, और प्रती रोद का मात्रग क्या होता है"
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:small",
+      "model_size": "small",
+      "compute_type": "int8_float32",
+      "cpu_threads": 8,
+      "load_s": 5.747,
+      "ram_delta_mb": 306.5,
+      "avg_latency_s": 3.67,
+      "avg_rtf": 0.895,
+      "en_avg_wer": 0.155,
+      "hi_avg_wer": 0.375,
+      "hi_avg_cer": 0.1558,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 3.178,
+          "rtf": 1.241,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 3.506,
+          "rtf": 0.567,
+          "wer": 0.2222,
+          "cer": 0.0495,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygiene's principle say that every point on a wave front acts as a source of secondary wavelets?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 3.517,
+          "rtf": 0.544,
+          "wer": 0.2727,
+          "cer": 0.14,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's law, does n1 sine theta 1 equal n2 sine theta 2 when light enters glass from air?"
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 3.52,
+          "rtf": 0.674,
+          "wer": 0.0,
+          "cer": 0.0,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 4.052,
+          "rtf": 1.275,
+          "wer": 0.3333,
+          "cer": 0.1795,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "अगली प्रिष्ट पर जाओ और इस चित्र को समजाओ."
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 4.245,
+          "rtf": 1.07,
+          "wer": 0.4167,
+          "cer": 0.1321,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "उम का नीम क्या है, और प्रती रोद का मात्रग क्या होता है"
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:small",
+      "model_size": "small",
+      "compute_type": "int16",
+      "cpu_threads": 8,
+      "load_s": 3.127,
+      "ram_delta_mb": 571.1,
+      "avg_latency_s": 12.951,
+      "avg_rtf": 3.149,
+      "en_avg_wer": 0.155,
+      "hi_avg_wer": 0.3472,
+      "hi_avg_cer": 0.1437,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 9.694,
+          "rtf": 3.787,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 14.26,
+          "rtf": 2.305,
+          "wer": 0.2222,
+          "cer": 0.0495,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygiene's principle say that every point on a wave front acts as a source of secondary wavelets?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 9.76,
+          "rtf": 1.51,
+          "wer": 0.2727,
+          "cer": 0.14,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's law, does n1 sine theta 1 equal n2 sine theta 2 when light enters glass from air?"
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 12.12,
+          "rtf": 2.319,
+          "wer": 0.0,
+          "cer": 0.0,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 15.072,
+          "rtf": 4.741,
+          "wer": 0.4444,
+          "cer": 0.2308,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "अगली प्रिष्ट पर जाव और इस चित्र को समजाव."
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 16.802,
+          "rtf": 4.234,
+          "wer": 0.25,
+          "cer": 0.0566,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "उम का नियम क्या है, और प्रतिरोद का मात्रग क्या होता है"
+        }
+      ]
+    },
+    {
+      "engine": "faster-whisper:small",
+      "model_size": "small",
+      "compute_type": "float32",
+      "cpu_threads": 8,
+      "load_s": 3.922,
+      "ram_delta_mb": 1301.2,
+      "avg_latency_s": 13.37,
+      "avg_rtf": 3.296,
+      "en_avg_wer": 0.155,
+      "hi_avg_wer": 0.3472,
+      "hi_avg_cer": 0.1437,
+      "clips": [
+        {
+          "id": "en_cmd_1",
+          "lang": "en",
+          "duration_s": 2.56,
+          "latency_s": 10.401,
+          "rtf": 4.063,
+          "wer": 0.125,
+          "cer": 0.1026,
+          "gt": "Go to page four and explain the diagram.",
+          "hyp": "Go to page 4 and explain the diagram."
+        },
+        {
+          "id": "en_phys_1",
+          "lang": "en",
+          "duration_s": 6.187,
+          "latency_s": 12.734,
+          "rtf": 2.058,
+          "wer": 0.2222,
+          "cer": 0.0495,
+          "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+          "hyp": "Why does Hygiene's principle say that every point on a wave front acts as a source of secondary wavelets?"
+        },
+        {
+          "id": "en_phys_2",
+          "lang": "en",
+          "duration_s": 6.464,
+          "latency_s": 12.507,
+          "rtf": 1.935,
+          "wer": 0.2727,
+          "cer": 0.14,
+          "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+          "hyp": "In Snell's law, does n1 sine theta 1 equal n2 sine theta 2 when light enters glass from air?"
+        },
+        {
+          "id": "en_phys_3",
+          "lang": "en",
+          "duration_s": 5.227,
+          "latency_s": 9.964,
+          "rtf": 1.906,
+          "wer": 0.0,
+          "cer": 0.0,
+          "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+          "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+        },
+        {
+          "id": "hi_cmd_1",
+          "lang": "hi",
+          "duration_s": 3.179,
+          "latency_s": 17.416,
+          "rtf": 5.478,
+          "wer": 0.4444,
+          "cer": 0.2308,
+          "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+          "hyp": "अगली प्रिष्ट पर जाव और इस चित्र को समजाव."
+        },
+        {
+          "id": "hi_phys_1",
+          "lang": "hi",
+          "duration_s": 3.968,
+          "latency_s": 17.198,
+          "rtf": 4.334,
+          "wer": 0.25,
+          "cer": 0.0566,
+          "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+          "hyp": "उम का नियम क्या है, और प्रतिरोद का मात्रग क्या होता है"
+        }
+      ]
+    }
+  ],
+  "cloud": {
+    "engine": "groq:whisper-large-v3-turbo",
+    "avg_latency_s": 0.531,
+    "avg_rtf": 0.145,
+    "en_avg_wer": 0.1272,
+    "hi_avg_wer": 0.1666,
+    "hi_avg_cer": 0.0769,
+    "clips": [
+      {
+        "id": "en_cmd_1",
+        "lang": "en",
+        "duration_s": 2.56,
+        "latency_s": 1.192,
+        "rtf": 0.466,
+        "wer": 0.125,
+        "cer": 0.1026,
+        "gt": "Go to page four and explain the diagram.",
+        "hyp": "Go to page 4 and explain the diagram."
+      },
+      {
+        "id": "en_phys_1",
+        "lang": "en",
+        "duration_s": 6.187,
+        "latency_s": 0.41,
+        "rtf": 0.066,
+        "wer": 0.1111,
+        "cer": 0.0396,
+        "gt": "Why does Huygens principle say that every point on a wavefront acts as a source of secondary wavelets?",
+        "hyp": "Why does Hygiene's principle say that every point on a wavefront acts as a source of secondary wavelets?"
+      },
+      {
+        "id": "en_phys_2",
+        "lang": "en",
+        "duration_s": 6.464,
+        "latency_s": 0.537,
+        "rtf": 0.083,
+        "wer": 0.2727,
+        "cer": 0.14,
+        "gt": "In Snell's law, does n one sine theta one equal n two sine theta two when light enters glass from air?",
+        "hyp": "In Snell's law, does N1 sine theta 1 equal N2 sine theta 2, when light enters glass from air?"
+      },
+      {
+        "id": "en_phys_3",
+        "lang": "en",
+        "duration_s": 5.227,
+        "latency_s": 0.425,
+        "rtf": 0.081,
+        "wer": 0.0,
+        "cer": 0.0,
+        "gt": "What is the formula for equivalent resistance when two resistors are connected in parallel?",
+        "hyp": "What is the formula for equivalent resistance when two resistors are connected in parallel?"
+      },
+      {
+        "id": "hi_cmd_1",
+        "lang": "hi",
+        "duration_s": 3.179,
+        "latency_s": 0.317,
+        "rtf": 0.1,
+        "wer": 0.3333,
+        "cer": 0.1538,
+        "gt": "अगले पृष्ठ पर जाओ और इस चित्र को समझाओ।",
+        "hyp": "अगली प्रिष्ट पर जाओ और इस चित्र को समझाओ."
+      },
+      {
+        "id": "hi_phys_1",
+        "lang": "hi",
+        "duration_s": 3.968,
+        "latency_s": 0.304,
+        "rtf": 0.077,
+        "wer": 0.0,
+        "cer": 0.0,
+        "gt": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?",
+        "hyp": "ओम का नियम क्या है और प्रतिरोध का मात्रक क्या होता है?"
+      }
+    ]
+  }
+}

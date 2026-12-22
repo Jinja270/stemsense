@@ -1,0 +1,808 @@
+import { loadPronunciationMap } from "@/lib/studyTools";
+import type {
+  LanguageCode,
+  SpeechRate,
+  TtsResponse,
+  TtsVoiceInfo,
+  TtsWordTiming,
+} from "@/types/stemsense";
+
+export const DEFAULT_VOICES: TtsVoiceInfo[] = [
+  {
+    id: "kokoro:af_heart",
+    label: "Heart (Offline, Kokoro INT8)",
+    lang: "en",
+    gender: "female",
+    default: true,
+  },
+  {
+    id: "kokoro:af_bella",
+    label: "Bella (Offline, Kokoro INT8)",
+    lang: "en",
+    gender: "female",
+  },
+  {
+    id: "kokoro:am_adam",
+    label: "Adam (Offline, Kokoro INT8)",
+    lang: "en",
+    gender: "male",
+  },
+  {
+    id: "kokoro:bf_emma",
+    label: "Emma UK (Offline, Kokoro INT8)",
+    lang: "en",
+    gender: "female",
+  },
+  {
+    id: "kokoro:hf_alpha",
+    label: "Alpha HI (Offline, Kokoro INT8)",
+    lang: "hi",
+    gender: "female",
+    default: true,
+  },
+  {
+    id: "orpheus:autumn",
+    label: "Autumn (Studio, Orpheus)",
+    lang: "en",
+    gender: "female",
+  },
+  {
+    id: "orpheus:diana",
+    label: "Diana (Studio, Orpheus)",
+    lang: "en",
+    gender: "female",
+  },
+  {
+    id: "orpheus:hannah",
+    label: "Hannah (Studio, Orpheus)",
+    lang: "en",
+    gender: "female",
+  },
+  {
+    id: "orpheus:daniel",
+    label: "Daniel (Studio, Orpheus)",
+    lang: "en",
+    gender: "male",
+  },
+  {
+    id: "orpheus:austin",
+    label: "Austin (Studio, Orpheus)",
+    lang: "en",
+    gender: "male",
+  },
+  {
+    id: "orpheus:troy",
+    label: "Troy (Studio, Orpheus)",
+    lang: "en",
+    gender: "male",
+  },
+  {
+    id: "en-US-AvaMultilingualNeural",
+    label: "Ava (Edge Neural)",
+    lang: "en",
+    gender: "female",
+  },
+  {
+    id: "hi-IN-SwaraNeural",
+    label: "Swara (IN)",
+    lang: "hi",
+    gender: "female",
+  },
+  {
+    id: "hi-IN-MadhurNeural",
+    label: "Madhur (IN)",
+    lang: "hi",
+    gender: "male",
+  },
+];
+
+export function getDefaultVoice(lang: LanguageCode, voices: TtsVoiceInfo[] = DEFAULT_VOICES): string {
+  const pool = voices.filter((v) => v.lang === lang);
+  const preferred = pool.find((v) => v.default);
+  if (preferred) return preferred.id;
+  if (pool[0]) return pool[0].id;
+  return lang === "hi" ? "kokoro:hf_alpha" : "kokoro:af_heart";
+}
+
+function normalizeVoiceEntry(raw: Record<string, unknown>): TtsVoiceInfo | null {
+  const id = typeof raw.id === "string" ? raw.id : typeof raw.voice === "string" ? raw.voice : typeof raw.voice_id === "string" ? raw.voice_id : "";
+  if (!id) return null;
+  const rawLang = typeof raw.lang === "string" ? raw.lang : typeof raw.language === "string" ? raw.language : id.startsWith("hi-") ? "hi" : "en";
+  const lang: LanguageCode = rawLang.toLowerCase().startsWith("hi") ? "hi" : "en";
+  const label = typeof raw.label === "string" ? raw.label : typeof raw.name === "string" ? raw.name : id;
+  const genderRaw = typeof raw.gender === "string" ? raw.gender.toLowerCase() : "";
+  const gender: "female" | "male" = genderRaw.includes("male") && !genderRaw.includes("female") ? "male" : "female";
+  return {
+    id,
+    label,
+    lang,
+    gender,
+    default: Boolean(raw.default),
+  };
+}
+
+export async function fetchTtsVoices(): Promise<TtsVoiceInfo[]> {
+  const controller = new AbortController();
+  const timerId = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch("/api/v1/tts/voices", { method: "GET", signal: controller.signal });
+    if (!res.ok) return DEFAULT_VOICES;
+    const data = await res.json();
+    const list: unknown[] = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.voices)
+        ? data.voices
+        : [];
+    const normalized = list
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+      .map(normalizeVoiceEntry)
+      .filter((v): v is TtsVoiceInfo => v !== null);
+    return normalized.length > 0 ? normalized : DEFAULT_VOICES;
+  } catch {
+    return DEFAULT_VOICES;
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
+export interface SynthesizeParams {
+  text: string;
+  lang: LanguageCode;
+  voice?: string;
+  rate: SpeechRate;
+  skipTimestamps?: boolean;
+  signal?: AbortSignal;
+}
+
+const ttsMemoryCache = new Map<string, TtsResponse>();
+
+interface InflightTtsEntry {
+  promise: Promise<TtsResponse>;
+  controller: AbortController;
+  subscribers: number;
+  settled: boolean;
+}
+
+const inflightTtsRequests = new Map<string, InflightTtsEntry>();
+
+function makeCacheKey(
+  text: string,
+  lang: LanguageCode,
+  voice: string | undefined,
+  rate: SpeechRate,
+  skipTimestamps = false
+): string {
+  return `${lang}|${voice ?? "default"}|${rate}|${skipTimestamps ? "fast" : "full"}|${text.trim()}`;
+}
+
+function abortError(): DOMException {
+  return new DOMException("Aborted", "AbortError");
+}
+
+const MAX_TTS_CACHE_SIZE = 80;
+
+function getCachedTts(key: string): TtsResponse | undefined {
+  const hit = ttsMemoryCache.get(key);
+  if (!hit) return undefined;
+  // LRU touch: move hit to most-recent position
+  ttsMemoryCache.delete(key);
+  ttsMemoryCache.set(key, hit);
+  return hit;
+}
+
+function setCachedTts(key: string, value: TtsResponse): void {
+  if (ttsMemoryCache.has(key)) {
+    ttsMemoryCache.delete(key);
+  } else if (ttsMemoryCache.size >= MAX_TTS_CACHE_SIZE) {
+    const oldest = ttsMemoryCache.keys().next().value;
+    if (oldest !== undefined) ttsMemoryCache.delete(oldest);
+  }
+  ttsMemoryCache.set(key, value);
+}
+
+function isTimeoutError(err: unknown): boolean {
+  return err instanceof Error && /timed out/i.test(err.message);
+}
+
+export function clearTtsClientCache(): void {
+  ttsMemoryCache.clear();
+}
+
+export async function synthesizeSpeech({
+  text,
+  lang,
+  voice,
+  rate,
+  skipTimestamps = false,
+  signal,
+}: SynthesizeParams): Promise<TtsResponse> {
+  const trimmed = text.trim();
+  const pronunciationMap = loadPronunciationMap();
+  const hasPronOverrides = Object.keys(pronunciationMap).length > 0;
+  const fullKey = makeCacheKey(trimmed, lang, voice, rate, false);
+  const key = skipTimestamps ? makeCacheKey(trimmed, lang, voice, rate, true) : fullKey;
+  const cached = !hasPronOverrides
+    ? getCachedTts(fullKey) || (key !== fullKey ? getCachedTts(key) : undefined)
+    : undefined;
+  if (cached) return cached;
+
+  if (signal?.aborted) {
+    throw abortError();
+  }
+
+  let inflightKey = key;
+  let entry = inflightTtsRequests.get(fullKey);
+  if (entry) {
+    inflightKey = fullKey;
+  } else {
+    entry = inflightTtsRequests.get(key);
+  }
+
+  if (!entry) {
+    inflightKey = key;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timerId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 90000);
+
+    const nextEntry: InflightTtsEntry = {
+      promise: Promise.resolve(undefined as unknown as TtsResponse),
+      controller,
+      subscribers: 0,
+      settled: false,
+    };
+
+    nextEntry.promise = (async (): Promise<TtsResponse> => {
+      let res: Response;
+      try {
+        res = await fetch("/api/v1/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: trimmed,
+            lang,
+            voice: voice || getDefaultVoice(lang),
+            rate,
+            skip_timestamps: skipTimestamps,
+            pronunciation_map: pronunciationMap,
+          }),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (timedOut) {
+          throw new Error("TTS request timed out after 90s");
+        }
+        throw err;
+      } finally {
+        clearTimeout(timerId);
+      }
+
+      if (!res.ok) {
+        const detail = await res.text().catch(() => res.statusText);
+        throw new Error(`TTS failed (${res.status}): ${detail}`);
+      }
+
+      const data = (await res.json()) as TtsResponse;
+      if (!data || !data.audio_url) {
+        throw new Error("TTS response missing audio_url");
+      }
+
+      setCachedTts(inflightKey, data);
+      return data;
+    })().finally(() => {
+      nextEntry.settled = true;
+      if (inflightTtsRequests.get(inflightKey) === nextEntry) {
+        inflightTtsRequests.delete(inflightKey);
+      }
+    });
+
+    entry = nextEntry;
+    inflightTtsRequests.set(inflightKey, entry);
+  }
+
+  entry.subscribers += 1;
+
+  if (!signal) {
+    try {
+      return await entry.promise;
+    } finally {
+      entry.subscribers -= 1;
+    }
+  }
+
+  const activeKey = inflightKey;
+  return await new Promise<TtsResponse>((resolve, reject) => {
+    let done = false;
+    const finish = (cb: () => void) => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener("abort", onAbort);
+      entry!.subscribers -= 1;
+      cb();
+    };
+
+    const onAbort = () => {
+      finish(() => {
+        if (entry!.subscribers <= 0 && !entry!.settled) {
+          entry!.controller.abort();
+          if (inflightTtsRequests.get(activeKey) === entry) {
+            inflightTtsRequests.delete(activeKey);
+          }
+        }
+        reject(abortError());
+      });
+    };
+
+    signal.addEventListener("abort", onAbort, { once: true });
+    entry!.promise.then(
+      (val) => finish(() => resolve(val)),
+      (err) => finish(() => reject(err))
+    );
+  });
+}
+
+export interface PlaybackHighlight {
+  wordTimingIndex: number;
+  word: string;
+  sentenceIndex: number;
+  displayTokenIndex: number | null;
+  currentTimeMs: number;
+  durationMs: number;
+}
+
+export interface PlayCallbacks {
+  onStart?: (meta: { mode: "neural" | "browser"; voice: string; durationMs: number; wordTimings: TtsWordTiming[] }) => void;
+  onHighlight?: (hl: PlaybackHighlight) => void;
+  onEnd?: () => void;
+  onError?: (err: string) => void;
+  onFallback?: () => void;
+}
+
+export interface PlayRequest {
+  text: string;
+  lang: LanguageCode;
+  voice?: string;
+  rate: SpeechRate;
+  startWordIndex?: number;
+  skipTimestamps?: boolean;
+}
+
+function buildFallbackWords(text: string, rate: number): TtsWordTiming[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const msPerWord = Math.round(330 / Math.max(0.6, rate));
+  let cursor = 0;
+  let sentenceIdx = 0;
+  return words.map((w) => {
+    const start_ms = cursor;
+    const isEnd = /[.!?।॥]$/.test(w);
+    const end_ms = start_ms + msPerWord;
+    cursor = end_ms + (isEnd ? Math.round(420 / Math.max(0.6, rate)) : 35);
+    const timing: TtsWordTiming = {
+      word: w,
+      start_ms,
+      end_ms,
+      sentence_index: sentenceIdx,
+    };
+    if (isEnd) sentenceIdx += 1;
+    return timing;
+  });
+}
+
+export class UnifiedSpeechController {
+  private audio: HTMLAudioElement | null = null;
+  private audioStartTimerId: number | null = null;
+  private rafId: number | null = null;
+  private fallbackTimerId: number | null = null;
+  private abortController: AbortController | null = null;
+  private sessionToken = 0;
+  private mode: "idle" | "neural" | "browser" = "idle";
+  private paused = false;
+  private currentTimings: TtsWordTiming[] = [];
+  private currentDurationMs = 0;
+  private lastTimingIndex = -1;
+  private activeCallbacks: PlayCallbacks = {};
+  private fallbackStartTs = 0;
+  private fallbackPausedOffsetMs = 0;
+
+  private destroyAudio() {
+    if (this.audioStartTimerId !== null) {
+      window.clearTimeout(this.audioStartTimerId);
+      this.audioStartTimerId = null;
+    }
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.audio) {
+      const a = this.audio;
+      this.audio = null;
+      try {
+        a.onended = null;
+        a.onerror = null;
+        a.pause();
+        a.removeAttribute("src");
+        a.load();
+      } catch {
+        // ignore audio reset issues
+      }
+    }
+  }
+
+  private cancelBrowserSpeech() {
+    if (this.fallbackTimerId !== null) {
+      window.clearInterval(this.fallbackTimerId);
+      this.fallbackTimerId = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  stop() {
+    this.sessionToken += 1;
+    this.paused = false;
+    this.mode = "idle";
+    this.lastTimingIndex = -1;
+
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+
+    this.destroyAudio();
+    this.cancelBrowserSpeech();
+  }
+
+  pause() {
+    if (this.paused || this.mode === "idle") return;
+    this.paused = true;
+    if (this.mode === "neural" && this.audio) {
+      this.audio.pause();
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    } else if (this.mode === "browser" && typeof window !== "undefined" && "speechSynthesis" in window) {
+      this.fallbackPausedOffsetMs = Math.max(0, performance.now() - this.fallbackStartTs);
+      try {
+        window.speechSynthesis.pause();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  resume() {
+    if (!this.paused || this.mode === "idle") return;
+    this.paused = false;
+    if (this.mode === "neural" && this.audio) {
+      const token = this.sessionToken;
+      void this.audio.play().catch(() => {
+        if (token === this.sessionToken) {
+          this.activeCallbacks.onError?.("Could not resume audio playback.");
+        }
+      });
+      this.startNeuralRaf(token);
+    } else if (this.mode === "browser" && typeof window !== "undefined" && "speechSynthesis" in window) {
+      this.fallbackStartTs = performance.now() - this.fallbackPausedOffsetMs;
+      try {
+        window.speechSynthesis.resume();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  async play(req: PlayRequest, callbacks: PlayCallbacks): Promise<void> {
+    this.stop();
+    const token = this.sessionToken;
+    this.activeCallbacks = callbacks;
+
+    const text = req.text.trim();
+    if (!text) {
+      callbacks.onEnd?.();
+      return;
+    }
+
+    const abort = new AbortController();
+    this.abortController = abort;
+
+    let tts: TtsResponse;
+    try {
+      tts = await synthesizeSpeech({
+        text,
+        lang: req.lang,
+        voice: req.voice,
+        rate: req.rate,
+        skipTimestamps: req.skipTimestamps,
+        signal: abort.signal,
+      });
+    } catch (firstErr) {
+      if (token !== this.sessionToken) return;
+      if (firstErr instanceof DOMException && firstErr.name === "AbortError") {
+        callbacks.onError?.("Playback cancelled.");
+        return;
+      }
+      if (isTimeoutError(firstErr)) {
+        this.playBrowserFallback(text, req.lang, req.rate, token, callbacks);
+        return;
+      }
+      // Retry once before ever touching browser fallback.
+      try {
+        tts = await synthesizeSpeech({
+          text,
+          lang: req.lang,
+          voice: req.voice,
+          rate: req.rate,
+          skipTimestamps: req.skipTimestamps,
+          signal: abort.signal,
+        });
+      } catch (retryErr) {
+        if (token !== this.sessionToken) return;
+        if (retryErr instanceof DOMException && retryErr.name === "AbortError") {
+          callbacks.onError?.("Playback cancelled.");
+          return;
+        }
+        this.playBrowserFallback(text, req.lang, req.rate, token, callbacks);
+        return;
+      }
+    }
+
+    try {
+      if (token !== this.sessionToken) return;
+
+      // Guarantee zero overlap before starting a new neural audio element.
+      this.destroyAudio();
+      this.cancelBrowserSpeech();
+
+      const audio = new Audio(tts.audio_url);
+      audio.preload = "auto";
+      this.audio = audio;
+      this.mode = "neural";
+      this.paused = false;
+      this.currentTimings = Array.isArray(tts.word_timings) ? tts.word_timings : [];
+      this.currentDurationMs = tts.duration_ms || 0;
+      this.lastTimingIndex = -1;
+
+      audio.onended = () => {
+        if (token !== this.sessionToken) return;
+        this.destroyAudio();
+        this.mode = "idle";
+        callbacks.onEnd?.();
+      };
+
+      audio.onerror = () => {
+        if (token !== this.sessionToken) return;
+        this.destroyAudio();
+        this.playBrowserFallback(text, req.lang, req.rate, token, callbacks);
+      };
+
+      const playPromise = audio.play();
+      if (playPromise) {
+        try {
+          await Promise.race([
+            playPromise,
+            new Promise<never>((_, reject) => {
+              this.audioStartTimerId = window.setTimeout(
+                () => reject(new Error("Audio playback start timed out")),
+                25000
+              );
+            }),
+          ]);
+        } finally {
+          if (this.audioStartTimerId !== null) {
+            window.clearTimeout(this.audioStartTimerId);
+            this.audioStartTimerId = null;
+          }
+        }
+      }
+      if (token !== this.sessionToken || this.audio !== audio) {
+        try {
+          audio.onended = null;
+          audio.onerror = null;
+          audio.pause();
+          audio.removeAttribute("src");
+          audio.load();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      callbacks.onStart?.({
+        mode: "neural",
+        voice: tts.voice || req.voice || getDefaultVoice(req.lang),
+        durationMs: this.currentDurationMs,
+        wordTimings: this.currentTimings,
+      });
+
+      this.startNeuralRaf(token);
+    } catch (err) {
+      if (token !== this.sessionToken) return;
+      this.destroyAudio();
+      if (err instanceof DOMException && err.name === "AbortError") {
+        callbacks.onError?.("Playback cancelled.");
+        return;
+      }
+      if (err instanceof DOMException && err.name === "NotAllowedError") {
+        callbacks.onError?.("Neural audio is ready — click Read Page again to start playback.");
+        return;
+      }
+      this.playBrowserFallback(text, req.lang, req.rate, token, callbacks);
+    }
+  }
+
+  private startNeuralRaf(token: number) {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+    }
+
+    const tick = () => {
+      if (token !== this.sessionToken || !this.audio || this.paused) return;
+      const ms = this.audio.currentTime * 1000;
+      const durationMs =
+        this.currentDurationMs || (Number.isFinite(this.audio.duration) ? this.audio.duration * 1000 : 0);
+
+      if (this.currentTimings.length > 0) {
+        let activeIdx = -1;
+        // Find active word whose [start_ms, end_ms] spans ms, or latest started word
+        for (let i = 0; i < this.currentTimings.length; i += 1) {
+          const wt = this.currentTimings[i];
+          if (ms >= wt.start_ms - 18) {
+            activeIdx = i;
+          } else {
+            break;
+          }
+        }
+        if (activeIdx >= 0 && activeIdx !== this.lastTimingIndex) {
+          this.lastTimingIndex = activeIdx;
+          const wt = this.currentTimings[activeIdx];
+          this.activeCallbacks.onHighlight?.({
+            wordTimingIndex: activeIdx,
+            word: wt.display_word || wt.word,
+            sentenceIndex: wt.sentence_index ?? 0,
+            displayTokenIndex:
+              typeof wt.display_token_index === "number"
+                ? wt.display_token_index
+                : typeof wt.token_index === "number"
+                  ? wt.token_index
+                  : null,
+            currentTimeMs: ms,
+            durationMs,
+          });
+        }
+      }
+
+      this.rafId = requestAnimationFrame(tick);
+    };
+
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private playBrowserFallback(
+    text: string,
+    lang: LanguageCode,
+    rate: SpeechRate,
+    token: number,
+    callbacks: PlayCallbacks
+  ) {
+    // Always kill any lingering neural <audio> element before speaking fallback audio.
+    this.destroyAudio();
+    this.cancelBrowserSpeech();
+
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      callbacks.onError?.("Speech synthesis is unavailable in this browser.");
+      callbacks.onEnd?.();
+      return;
+    }
+
+    callbacks.onFallback?.();
+    this.mode = "browser";
+    this.paused = false;
+
+    const synth = window.speechSynthesis;
+
+    const timings = buildFallbackWords(text, rate);
+    this.currentTimings = timings;
+    this.currentDurationMs = timings.length > 0 ? timings[timings.length - 1].end_ms : 0;
+    this.lastTimingIndex = -1;
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang === "hi" ? "hi-IN" : "en-US";
+    utterance.rate = rate;
+
+    const voices = synth.getVoices();
+    const matched =
+      lang === "hi"
+        ? voices.find((v) => v.lang.toLowerCase().startsWith("hi") && /natural|neural|google/i.test(v.name)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith("hi"))
+        : voices.find((v) => v.lang.toLowerCase().startsWith("en") && /online.*natural|ava|aria|jenny|natural/i.test(v.name)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith("en") && /google|zira|samantha/i.test(v.name)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith("en-us")) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith("en"));
+    if (matched) utterance.voice = matched;
+
+    callbacks.onStart?.({
+      mode: "browser",
+      voice: matched?.name || (lang === "hi" ? "Browser HI" : "Browser EN"),
+      durationMs: this.currentDurationMs,
+      wordTimings: timings,
+    });
+
+    this.fallbackStartTs = performance.now();
+
+    utterance.onboundary = (event) => {
+      if (token !== this.sessionToken || this.paused) return;
+      if (event.name === "word" && typeof event.charIndex === "number") {
+        const prefix = text.slice(0, event.charIndex);
+        const wordIdx = prefix.trim() ? prefix.trim().split(/\s+/).length : 0;
+        const clamped = Math.min(timings.length - 1, Math.max(0, wordIdx));
+        if (clamped !== this.lastTimingIndex && timings[clamped]) {
+          this.lastTimingIndex = clamped;
+          callbacks.onHighlight?.({
+            wordTimingIndex: clamped,
+            word: timings[clamped].word,
+            sentenceIndex: timings[clamped].sentence_index,
+            displayTokenIndex: clamped,
+            currentTimeMs: performance.now() - this.fallbackStartTs,
+            durationMs: this.currentDurationMs,
+          });
+        }
+      }
+    };
+
+    // Timer safety highlight in case browser voice doesn't fire onboundary (common on Windows Hindi voices)
+    this.fallbackTimerId = window.setInterval(() => {
+      if (token !== this.sessionToken || this.paused) return;
+      const elapsed = performance.now() - this.fallbackStartTs;
+      let idx = -1;
+      for (let i = 0; i < timings.length; i += 1) {
+        if (elapsed >= timings[i].start_ms) idx = i;
+        else break;
+      }
+      if (idx > this.lastTimingIndex && timings[idx]) {
+        this.lastTimingIndex = idx;
+        callbacks.onHighlight?.({
+          wordTimingIndex: idx,
+          word: timings[idx].word,
+          sentenceIndex: timings[idx].sentence_index,
+          displayTokenIndex: idx,
+          currentTimeMs: elapsed,
+          durationMs: this.currentDurationMs,
+        });
+      }
+    }, 110);
+
+    utterance.onend = () => {
+      if (token !== this.sessionToken) return;
+      if (this.fallbackTimerId !== null) {
+        window.clearInterval(this.fallbackTimerId);
+        this.fallbackTimerId = null;
+      }
+      this.mode = "idle";
+      callbacks.onEnd?.();
+    };
+
+    utterance.onerror = () => {
+      if (token !== this.sessionToken) return;
+      if (this.fallbackTimerId !== null) {
+        window.clearInterval(this.fallbackTimerId);
+        this.fallbackTimerId = null;
+      }
+      this.mode = "idle";
+      callbacks.onEnd?.();
+    };
+
+    synth.speak(utterance);
+  }
+}

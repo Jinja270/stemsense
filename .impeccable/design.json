@@ -1,0 +1,606 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T17:10:00Z",
+  "title": "Design System: STEMSense",
+  "extensions": {
+    "colorMeta": {
+      "deep-forest-teal": {
+        "role": "primary",
+        "displayName": "Deep Forest Teal",
+        "canonical": "#0F5C4D",
+        "tonalRamp": [
+          "oklch(18% 0.04 172)",
+          "oklch(26% 0.06 172)",
+          "oklch(34% 0.075 172)",
+          "oklch(42% 0.085 172)",
+          "oklch(54% 0.09 172)",
+          "oklch(68% 0.075 172)",
+          "oklch(82% 0.045 172)",
+          "oklch(94% 0.02 172)"
+        ]
+      },
+      "soft-teal-wash": {
+        "role": "primary",
+        "displayName": "Soft Teal Wash",
+        "canonical": "#E3F3EE",
+        "tonalRamp": [
+          "oklch(18% 0.025 170)",
+          "oklch(28% 0.03 170)",
+          "oklch(40% 0.035 170)",
+          "oklch(54% 0.04 170)",
+          "oklch(68% 0.035 170)",
+          "oklch(80% 0.03 170)",
+          "oklch(90% 0.025 170)",
+          "oklch(95% 0.02 170)"
+        ]
+      },
+      "nocturnal-amber": {
+        "role": "secondary",
+        "displayName": "Nocturnal Amber",
+        "canonical": "#F59E0B",
+        "tonalRamp": [
+          "oklch(20% 0.04 75)",
+          "oklch(32% 0.08 75)",
+          "oklch(45% 0.12 75)",
+          "oklch(58% 0.15 75)",
+          "oklch(70% 0.17 75)",
+          "oklch(78% 0.165 75)",
+          "oklch(88% 0.11 80)",
+          "oklch(95% 0.05 85)"
+        ]
+      },
+      "nocturnal-amber-wash": {
+        "role": "secondary",
+        "displayName": "Nocturnal Amber Wash",
+        "canonical": "#262012",
+        "tonalRamp": [
+          "oklch(16% 0.02 80)",
+          "oklch(25% 0.03 80)",
+          "oklch(36% 0.035 80)",
+          "oklch(48% 0.04 80)",
+          "oklch(62% 0.035 80)",
+          "oklch(76% 0.03 80)",
+          "oklch(88% 0.02 80)",
+          "oklch(95% 0.01 80)"
+        ]
+      },
+      "warm-archival-paper": {
+        "role": "neutral",
+        "displayName": "Warm Archival Paper",
+        "canonical": "#F6F3EC",
+        "tonalRamp": [
+          "oklch(18% 0.008 85)",
+          "oklch(28% 0.01 85)",
+          "oklch(40% 0.012 85)",
+          "oklch(55% 0.012 85)",
+          "oklch(70% 0.012 85)",
+          "oklch(82% 0.012 85)",
+          "oklch(91% 0.01 85)",
+          "oklch(96% 0.01 85)"
+        ]
+      },
+      "plate-margin-chrome": {
+        "role": "neutral",
+        "displayName": "Plate Margin Chrome",
+        "canonical": "#EAE6DC",
+        "tonalRamp": [
+          "oklch(18% 0.008 84)",
+          "oklch(28% 0.01 84)",
+          "oklch(40% 0.012 84)",
+          "oklch(54% 0.013 84)",
+          "oklch(68% 0.013 84)",
+          "oklch(80% 0.013 84)",
+          "oklch(90% 0.012 84)",
+          "oklch(95% 0.008 84)"
+        ]
+      },
+      "plate-well-cream": {
+        "role": "neutral",
+        "displayName": "Plate Well Cream",
+        "canonical": "#F1EDE4",
+        "tonalRamp": [
+          "oklch(18% 0.008 84)",
+          "oklch(28% 0.01 84)",
+          "oklch(40% 0.012 84)",
+          "oklch(54% 0.012 84)",
+          "oklch(68% 0.012 84)",
+          "oklch(82% 0.012 84)",
+          "oklch(92% 0.011 84)",
+          "oklch(96% 0.008 84)"
+        ]
+      },
+      "crisp-surface-white": {
+        "role": "neutral",
+        "displayName": "Crisp Surface White",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "oklch(16% 0 0)",
+          "oklch(28% 0 0)",
+          "oklch(42% 0 0)",
+          "oklch(56% 0 0)",
+          "oklch(70% 0 0)",
+          "oklch(83% 0 0)",
+          "oklch(93% 0 0)",
+          "oklch(99% 0 0)"
+        ]
+      },
+      "deep-carbon-ink": {
+        "role": "neutral",
+        "displayName": "Deep Carbon Ink",
+        "canonical": "#14191F",
+        "tonalRamp": [
+          "oklch(15% 0.01 250)",
+          "oklch(21% 0.012 250)",
+          "oklch(32% 0.014 250)",
+          "oklch(46% 0.014 250)",
+          "oklch(60% 0.012 250)",
+          "oklch(74% 0.01 250)",
+          "oklch(86% 0.008 250)",
+          "oklch(95% 0.004 250)"
+        ]
+      },
+      "muted-graphite-ink": {
+        "role": "neutral",
+        "displayName": "Muted Graphite Ink",
+        "canonical": "#3A424D",
+        "tonalRamp": [
+          "oklch(16% 0.012 252)",
+          "oklch(26% 0.016 252)",
+          "oklch(38% 0.018 252)",
+          "oklch(50% 0.018 252)",
+          "oklch(64% 0.015 252)",
+          "oklch(76% 0.012 252)",
+          "oklch(88% 0.008 252)",
+          "oklch(95% 0.004 252)"
+        ]
+      },
+      "archival-hairline": {
+        "role": "neutral",
+        "displayName": "Archival Hairline",
+        "canonical": "#C8C1B2",
+        "tonalRamp": [
+          "oklch(18% 0.01 85)",
+          "oklch(30% 0.014 85)",
+          "oklch(44% 0.016 85)",
+          "oklch(58% 0.018 85)",
+          "oklch(70% 0.018 85)",
+          "oklch(80% 0.018 85)",
+          "oklch(89% 0.014 85)",
+          "oklch(95% 0.008 85)"
+        ]
+      },
+      "nocturnal-obsidian": {
+        "role": "neutral",
+        "displayName": "Nocturnal Obsidian",
+        "canonical": "#0B111A",
+        "tonalRamp": [
+          "oklch(14% 0.018 255)",
+          "oklch(18% 0.02 255)",
+          "oklch(28% 0.022 255)",
+          "oklch(42% 0.022 255)",
+          "oklch(56% 0.02 255)",
+          "oklch(72% 0.015 255)",
+          "oklch(86% 0.01 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "midnight-slate-chrome": {
+        "role": "neutral",
+        "displayName": "Midnight Slate Chrome",
+        "canonical": "#131C2A",
+        "tonalRamp": [
+          "oklch(15% 0.02 255)",
+          "oklch(22% 0.026 255)",
+          "oklch(34% 0.028 255)",
+          "oklch(48% 0.026 255)",
+          "oklch(62% 0.022 255)",
+          "oklch(75% 0.016 255)",
+          "oklch(87% 0.01 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "deep-plate-well": {
+        "role": "neutral",
+        "displayName": "Deep Plate Well",
+        "canonical": "#0E1622",
+        "tonalRamp": [
+          "oklch(14% 0.02 255)",
+          "oklch(20% 0.024 255)",
+          "oklch(32% 0.026 255)",
+          "oklch(46% 0.024 255)",
+          "oklch(60% 0.02 255)",
+          "oklch(74% 0.015 255)",
+          "oklch(86% 0.01 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "elevated-slate-hover": {
+        "role": "neutral",
+        "displayName": "Elevated Slate Hover",
+        "canonical": "#1C2636",
+        "tonalRamp": [
+          "oklch(16% 0.02 255)",
+          "oklch(27% 0.028 255)",
+          "oklch(38% 0.03 255)",
+          "oklch(52% 0.028 255)",
+          "oklch(66% 0.022 255)",
+          "oklch(78% 0.016 255)",
+          "oklch(89% 0.01 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "chalk-white-ink": {
+        "role": "neutral",
+        "displayName": "Chalk White Ink",
+        "canonical": "#F1F5F9",
+        "tonalRamp": [
+          "oklch(18% 0.01 245)",
+          "oklch(30% 0.012 245)",
+          "oklch(44% 0.014 245)",
+          "oklch(58% 0.014 245)",
+          "oklch(72% 0.012 245)",
+          "oklch(84% 0.01 245)",
+          "oklch(92% 0.008 245)",
+          "oklch(97% 0.006 245)"
+        ]
+      },
+      "silver-slate-ink": {
+        "role": "neutral",
+        "displayName": "Silver Slate Ink",
+        "canonical": "#CBD5E1",
+        "tonalRamp": [
+          "oklch(18% 0.015 248)",
+          "oklch(30% 0.018 248)",
+          "oklch(44% 0.02 248)",
+          "oklch(58% 0.02 248)",
+          "oklch(72% 0.018 248)",
+          "oklch(83% 0.016 248)",
+          "oklch(91% 0.012 248)",
+          "oklch(96% 0.006 248)"
+        ]
+      },
+      "muted-slate-hairline": {
+        "role": "neutral",
+        "displayName": "Muted Slate Hairline",
+        "canonical": "#334155",
+        "tonalRamp": [
+          "oklch(18% 0.025 255)",
+          "oklch(28% 0.032 255)",
+          "oklch(38% 0.036 255)",
+          "oklch(50% 0.032 255)",
+          "oklch(64% 0.026 255)",
+          "oklch(76% 0.018 255)",
+          "oklch(88% 0.01 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "amber-wash": {
+        "role": "tertiary",
+        "displayName": "Amber Wash",
+        "canonical": "#FEF3C7",
+        "tonalRamp": [
+          "oklch(20% 0.03 90)",
+          "oklch(32% 0.05 90)",
+          "oklch(46% 0.07 90)",
+          "oklch(60% 0.08 90)",
+          "oklch(74% 0.08 90)",
+          "oklch(86% 0.075 90)",
+          "oklch(94% 0.065 92)",
+          "oklch(97% 0.04 94)"
+        ]
+      },
+      "deep-ochre-ink": {
+        "role": "tertiary",
+        "displayName": "Deep Ochre Ink",
+        "canonical": "#92400E",
+        "tonalRamp": [
+          "oklch(18% 0.05 55)",
+          "oklch(28% 0.08 55)",
+          "oklch(38% 0.1 55)",
+          "oklch(47% 0.115 55)",
+          "oklch(60% 0.11 58)",
+          "oklch(74% 0.09 62)",
+          "oklch(86% 0.055 68)",
+          "oklch(95% 0.025 75)"
+        ]
+      },
+      "ochre-rule": {
+        "role": "tertiary",
+        "displayName": "Ochre Rule",
+        "canonical": "#B45309",
+        "tonalRamp": [
+          "oklch(18% 0.06 58)",
+          "oklch(30% 0.09 58)",
+          "oklch(42% 0.12 58)",
+          "oklch(54% 0.135 58)",
+          "oklch(66% 0.125 60)",
+          "oklch(78% 0.095 65)",
+          "oklch(88% 0.055 72)",
+          "oklch(95% 0.025 78)"
+        ]
+      },
+      "crimson-wash": {
+        "role": "tertiary",
+        "displayName": "Crimson Wash",
+        "canonical": "#FEE2E2",
+        "tonalRamp": [
+          "oklch(20% 0.03 20)",
+          "oklch(32% 0.05 20)",
+          "oklch(46% 0.065 20)",
+          "oklch(60% 0.075 20)",
+          "oklch(74% 0.07 20)",
+          "oklch(86% 0.06 20)",
+          "oklch(92% 0.045 20)",
+          "oklch(96% 0.025 20)"
+        ]
+      },
+      "deep-crimson-ink": {
+        "role": "tertiary",
+        "displayName": "Deep Crimson Ink",
+        "canonical": "#991B1B",
+        "tonalRamp": [
+          "oklch(18% 0.07 25)",
+          "oklch(28% 0.11 25)",
+          "oklch(38% 0.14 25)",
+          "oklch(46% 0.155 25)",
+          "oklch(58% 0.14 25)",
+          "oklch(72% 0.1 25)",
+          "oklch(85% 0.06 25)",
+          "oklch(94% 0.025 25)"
+        ]
+      },
+      "crimson-rule": {
+        "role": "tertiary",
+        "displayName": "Crimson Rule",
+        "canonical": "#B91C1C",
+        "tonalRamp": [
+          "oklch(18% 0.08 26)",
+          "oklch(30% 0.12 26)",
+          "oklch(42% 0.15 26)",
+          "oklch(50% 0.175 26)",
+          "oklch(62% 0.15 26)",
+          "oklch(74% 0.11 26)",
+          "oklch(86% 0.06 26)",
+          "oklch(95% 0.025 26)"
+        ]
+      },
+      "dark-amber-wash": {
+        "role": "tertiary",
+        "displayName": "Dark Amber Wash",
+        "canonical": "#29200A",
+        "tonalRamp": [
+          "oklch(16% 0.025 82)",
+          "oklch(25% 0.04 82)",
+          "oklch(36% 0.05 82)",
+          "oklch(48% 0.055 82)",
+          "oklch(62% 0.05 82)",
+          "oklch(76% 0.04 82)",
+          "oklch(88% 0.025 82)",
+          "oklch(95% 0.012 82)"
+        ]
+      },
+      "bright-amber-ink": {
+        "role": "tertiary",
+        "displayName": "Bright Amber Ink",
+        "canonical": "#FCD34D",
+        "tonalRamp": [
+          "oklch(20% 0.04 86)",
+          "oklch(34% 0.08 86)",
+          "oklch(48% 0.11 86)",
+          "oklch(62% 0.13 86)",
+          "oklch(76% 0.14 86)",
+          "oklch(87% 0.135 88)",
+          "oklch(92% 0.09 90)",
+          "oklch(96% 0.04 92)"
+        ]
+      },
+      "dark-crimson-wash": {
+        "role": "tertiary",
+        "displayName": "Dark Crimson Wash",
+        "canonical": "#361216",
+        "tonalRamp": [
+          "oklch(16% 0.04 18)",
+          "oklch(24% 0.06 18)",
+          "oklch(34% 0.075 18)",
+          "oklch(46% 0.08 18)",
+          "oklch(60% 0.07 18)",
+          "oklch(74% 0.05 18)",
+          "oklch(86% 0.03 18)",
+          "oklch(94% 0.015 18)"
+        ]
+      },
+      "soft-coral-ink": {
+        "role": "tertiary",
+        "displayName": "Soft Coral Ink",
+        "canonical": "#FCA5A5",
+        "tonalRamp": [
+          "oklch(20% 0.05 22)",
+          "oklch(34% 0.08 22)",
+          "oklch(48% 0.11 22)",
+          "oklch(62% 0.125 22)",
+          "oklch(74% 0.12 22)",
+          "oklch(80% 0.11 22)",
+          "oklch(89% 0.07 22)",
+          "oklch(95% 0.03 22)"
+        ]
+      },
+      "coral-rule": {
+        "role": "tertiary",
+        "displayName": "Coral Rule",
+        "canonical": "#F87171",
+        "tonalRamp": [
+          "oklch(20% 0.07 24)",
+          "oklch(32% 0.11 24)",
+          "oklch(45% 0.145 24)",
+          "oklch(58% 0.165 24)",
+          "oklch(70% 0.16 24)",
+          "oklch(79% 0.13 24)",
+          "oklch(88% 0.08 24)",
+          "oklch(95% 0.035 24)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Header wordmark (STEMSense); intentionally compact for operate-mode workspace density."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Primary active block title atop the Gazetteer Semantic Tree."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel titles for Plate Viewer, Equation Script card, and empty-state notices."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Tree node labels, spoken-math prose, table cells, and live speech footer text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Tabular JetBrains Mono badges, block tabs, zoom/rate readouts, coordinates, and breadcrumbs."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "transition-colors",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "State transitions on buttons, block tabs, and tree items; disabled under prefers-reduced-motion."
+      },
+      {
+        "name": "transition-opacity",
+        "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Hover feedback on primary filled action buttons; disabled under prefers-reduced-motion."
+      },
+      {
+        "name": "animate-pulse",
+        "value": "2s cubic-bezier(0.4, 0, 0.6, 1) infinite",
+        "purpose": "Loading skeleton placeholders during 300-DPI cropping and extraction; disabled via motion-reduce:animate-none."
+      }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Filled primary action and active toggle button for Speak Math, Read Step-by-Step, and active header toggles.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polygon points=\"11 5 6 9 2 9 2 15 6 15 11 19 11 5\"/><path d=\"M15.54 8.46a5 5 0 0 1 0 7.07\"/><path d=\"M19.07 4.93a10 10 0 0 1 0 14.14\"/></svg><span>Read Step-by-Step</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; font-family: var(--font-sans), system-ui, sans-serif; font-size: 0.875rem; font-weight: 700; line-height: 1.25; background: var(--accent, #0F5C4D); color: var(--accent-ink, #F6F3EC); border: 1.5px solid var(--accent, #0F5C4D); border-radius: 0; cursor: pointer; transition: opacity 0.15s ease; } .ds-btn-primary:hover { opacity: 0.9; } .ds-btn-primary:focus-visible { outline: 3px solid var(--focus-ring, #0F5C4D); outline-offset: 2px; } .ds-btn-primary .ds-icon { width: 16px; height: 16px; flex-shrink: 0; }"
+    },
+    {
+      "name": "Secondary Utility Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Crisp white/slate bordered button for Upload PDF/Photo, NCERT Samples, Contrast toggle, and Speak Node.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z\"/><path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/><path d=\"M12 12v6\"/><path d=\"m15 15-3-3-3 3\"/></svg><span>Upload PDF / Photo</span></button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font-family: var(--font-sans), system-ui, sans-serif; font-size: 0.875rem; font-weight: 700; line-height: 1.25; background: var(--bg-surface, #FFFFFF); color: var(--ink-primary, #14191F); border: 1.5px solid var(--border-strong, #14191F); border-radius: 0; cursor: pointer; transition: background-color 0.15s ease; } .ds-btn-secondary:hover { background: var(--bg-subtle, #EAE6DC); } .ds-btn-secondary:focus-visible { outline: 3px solid var(--focus-ring, #0F5C4D); outline-offset: 2px; } .ds-btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; } .ds-btn-secondary .ds-icon { width: 16px; height: 16px; flex-shrink: 0; }"
+    },
+    {
+      "name": "Top Utility Header",
+      "kind": "nav",
+      "refersTo": "nav-utility-bar",
+      "description": "64px archival chrome bar holding the STEMSense wordmark, active filename badge, upload/sample triggers, language toggle, and contrast/scale controls.",
+      "html": "<header class=\"ds-header\"><div class=\"ds-header-brand\"><span class=\"ds-wordmark\">STEMSense</span><span class=\"ds-file-pill\">jesc111_p5.pdf</span></div><div class=\"ds-header-actions\"><div class=\"ds-lang-group\" role=\"group\" aria-label=\"Output language\"><button type=\"button\" class=\"ds-lang-btn is-active\" aria-pressed=\"true\">EN</button><button type=\"button\" class=\"ds-lang-btn\" aria-pressed=\"false\">हिन्दी</button></div></div></header>",
+      "css": ".ds-header { min-height: 64px; padding: 8px 24px; background: var(--bg-chrome, #EAE6DC); color: var(--ink-primary, #14191F); border-bottom: 2px solid var(--border-strong, #14191F); display: flex; align-items: center; justify-content: space-between; gap: 12px; } .ds-header-brand { display: flex; align-items: center; gap: 12px; } .ds-wordmark { font-family: var(--font-sans), system-ui, sans-serif; font-size: 1.25rem; font-weight: 700; letter-spacing: -0.025em; } .ds-file-pill { font-family: var(--font-mono), monospace; font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border: 1.5px solid var(--border-strong, #14191F); background: var(--bg-canvas, #F6F3EC); font-variant-numeric: tabular-nums; } .ds-lang-group { display: inline-flex; border: 1.5px solid var(--border-strong, #14191F); } .ds-lang-btn { padding: 6px 10px; font-family: var(--font-sans), system-ui, sans-serif; font-size: 0.875rem; font-weight: 700; border: none; background: var(--bg-surface, #FFFFFF); color: var(--ink-primary, #14191F); cursor: pointer; transition: background-color 0.15s ease; } .ds-lang-btn + .ds-lang-btn { border-left: 1px solid var(--border-strong, #14191F); } .ds-lang-btn:hover { background: var(--bg-subtle, #EAE6DC); } .ds-lang-btn.is-active { background: var(--accent, #0F5C4D); color: var(--accent-ink, #F6F3EC); } .ds-lang-btn:focus-visible { outline: 3px solid var(--focus-ring, #0F5C4D); outline-offset: 2px; }"
+    },
+    {
+      "name": "Gazetteer Breadcrumb & Block Tabs",
+      "kind": "nav",
+      "refersTo": "nav-breadcrumb-tabs",
+      "description": "44px location strip showing page/block/node path alongside numbered block selector tabs.",
+      "html": "<nav class=\"ds-subnav\" aria-label=\"Gazetteer location\"><div class=\"ds-breadcrumb\"><span>Page 5</span><span>/</span><span>Figure 11.2 Circuit</span><span>/</span><span class=\"ds-node-crumb\">02 · Component</span></div><div class=\"ds-tablist\" role=\"tablist\"><button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"ds-tab is-active\">01 · DIAGRAM</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"ds-tab\">02 · TABLE</button></div></nav>",
+      "css": ".ds-subnav { min-height: 44px; padding: 6px 24px; background: var(--bg-canvas, #F6F3EC); color: var(--ink-primary, #14191F); border-bottom: 1px solid var(--border-muted, #C8C1B2); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-family: var(--font-mono), monospace; font-size: 0.75rem; font-variant-numeric: tabular-nums; } .ds-breadcrumb { display: flex; align-items: center; gap: 8px; } .ds-node-crumb { padding: 2px 8px; font-weight: 700; background: var(--accent, #0F5C4D); color: var(--accent-ink, #F6F3EC); } .ds-tablist { display: flex; gap: 6px; } .ds-tab { font-family: var(--font-mono), monospace; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border: 1px solid var(--border-strong, #14191F); background: var(--bg-surface, #FFFFFF); color: var(--ink-primary, #14191F); border-radius: 0; cursor: pointer; transition: background-color 0.15s ease; } .ds-tab:hover { background: var(--bg-subtle, #EAE6DC); } .ds-tab.is-active { background: var(--accent, #0F5C4D); color: var(--accent-ink, #F6F3EC); border-color: var(--accent, #0F5C4D); } .ds-tab:focus-visible { outline: 3px solid var(--focus-ring, #0F5C4D); outline-offset: 2px; }"
+    },
+    {
+      "name": "Verification Confidence Badge",
+      "kind": "chip",
+      "refersTo": "chip-verification",
+      "description": "Color + geometric SVG icon + tabular text badge communicating deterministic verification confidence (High, Medium, Low).",
+      "html": "<div class=\"ds-badge-row\"><span class=\"ds-badge is-high\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12 2 2 4-4\"/></svg><span>VERIFIED · TIER 3</span></span><span class=\"ds-badge is-medium\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg><span>CHECK WARNING · MEDIUM</span></span></div>",
+      "css": ".ds-badge-row { display: inline-flex; flex-wrap: wrap; gap: 8px; } .ds-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-family: var(--font-mono), monospace; font-size: 0.75rem; font-weight: 700; border: 1.5px solid; border-radius: 0; font-variant-numeric: tabular-nums; } .ds-badge.is-high { background: var(--accent-soft, #E3F3EE); color: var(--accent, #0F5C4D); border-color: var(--accent, #0F5C4D); } .ds-badge.is-medium { background: var(--warn-bg, #FEF3C7); color: var(--warn-ink, #92400E); border-color: var(--warn-border, #B45309); } .ds-badge.is-low { background: var(--danger-bg, #FEE2E2); color: var(--danger-ink, #991B1B); border-color: var(--danger-border, #B91C1C); } .ds-badge .ds-icon { width: 14px; height: 14px; flex-shrink: 0; }"
+    },
+    {
+      "name": "300-DPI Plate Frame",
+      "kind": "card",
+      "refersTo": "card-plate-viewer",
+      "description": "Two-layer archival plate container pairing a cream/deep-slate outer well with a 2px ink-bordered specimen frame and coordinate footer.",
+      "html": "<section class=\"ds-plate-well\" aria-label=\"300-DPI Cropped Plate Viewer\"><div class=\"ds-plate-head\"><h2 class=\"ds-plate-title\">300-DPI Cropped Plate <span class=\"ds-region-tag\">R-01</span></h2><span class=\"ds-zoom-readout\">1.0×</span></div><div class=\"ds-plate-frame\"><div class=\"ds-plate-canvas\">Figure 11.2 · Ohm's Law Circuit</div><div class=\"ds-plate-foot\"><strong>Figure 11.2 Electric circuit</strong><span class=\"ds-plate-dims\">840 × 520 px · (118,412)</span></div></div></section>",
+      "css": ".ds-plate-well { background: var(--bg-plate, #F1EDE4); color: var(--ink-primary, #14191F); border-right: 2px solid var(--border-strong, #14191F); padding: 20px; display: flex; flex-direction: column; gap: 12px; } .ds-plate-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .ds-plate-title { margin: 0; font-family: var(--font-sans), system-ui, sans-serif; font-size: 1.125rem; font-weight: 700; letter-spacing: -0.025em; } .ds-region-tag { font-family: var(--font-mono), monospace; font-size: 0.75rem; font-weight: 700; padding: 2px 8px; background: var(--bg-subtle, #EAE6DC); border: 1px solid var(--border-strong, #14191F); margin-left: 6px; } .ds-zoom-readout { font-family: var(--font-mono), monospace; font-size: 0.75rem; font-weight: 700; padding: 4px 8px; background: var(--bg-surface, #FFFFFF); border: 1.5px solid var(--border-muted, #C8C1B2); } .ds-plate-frame { background: var(--bg-surface, #FFFFFF); border: 2px solid var(--border-strong, #14191F); display: flex; flex-direction: column; } .ds-plate-canvas { padding: 24px 16px; text-align: center; font-size: 0.875rem; color: var(--ink-secondary, #3A424D); } .ds-plate-foot { padding: 8px 14px; border-top: 1px solid var(--border-muted, #C8C1B2); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.875rem; } .ds-plate-dims { font-family: var(--font-mono), monospace; font-size: 0.75rem; color: var(--ink-secondary, #3A424D); font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Gazetteer Tree Row",
+      "kind": "custom",
+      "refersTo": "custom-gazetteer-treeitem",
+      "description": "Keyboard-roving ARIA treeitem pairing a numbered mono index badge, semantic label or math expression, and right-aligned role metadata.",
+      "html": "<div role=\"tree\" class=\"ds-tree\"><div role=\"treeitem\" aria-selected=\"true\" tabindex=\"0\" class=\"ds-treeitem is-focused\"><div class=\"ds-treeitem-left\"><span class=\"ds-idx-badge\">01</span><span>Summary: Series circuit with nichrome wire XY</span></div><span class=\"ds-treeitem-meta\">Overview</span></div><div role=\"treeitem\" aria-selected=\"false\" tabindex=\"-1\" class=\"ds-treeitem is-nested\"><div class=\"ds-treeitem-left\"><span class=\"ds-idx-badge\">1.1</span><span>Resistor XY (Nichrome wire)</span></div><span class=\"ds-treeitem-meta\">Component</span></div></div>",
+      "css": ".ds-tree { border: 2px solid var(--border-strong, #14191F); background: var(--bg-surface, #FFFFFF); padding: 12px; display: flex; flex-direction: column; gap: 6px; font-family: var(--font-sans), system-ui, sans-serif; color: var(--ink-primary, #14191F); } .ds-treeitem { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; font-size: 0.9375rem; border: 1.5px solid transparent; border-radius: 0; cursor: pointer; transition: background-color 0.15s ease; } .ds-treeitem:hover { background: var(--bg-subtle, #EAE6DC); } .ds-treeitem.is-focused { border: 2.5px solid var(--accent, #0F5C4D); background: var(--accent-soft, #E3F3EE); font-weight: 700; } .ds-treeitem.is-nested { margin-left: 24px; border-left: 3px solid var(--border-muted, #C8C1B2); } .ds-treeitem:focus-visible { outline: 3px solid var(--focus-ring, #0F5C4D); outline-offset: 2px; } .ds-treeitem-left { display: flex; align-items: center; gap: 10px; min-width: 0; } .ds-idx-badge { font-family: var(--font-mono), monospace; font-size: 0.75rem; font-weight: 700; padding: 2px 6px; background: var(--bg-subtle, #EAE6DC); border: 1px solid var(--border-muted, #C8C1B2); font-variant-numeric: tabular-nums; } .ds-treeitem-meta { font-family: var(--font-mono), monospace; font-size: 0.75rem; color: var(--ink-secondary, #3A424D); }"
+    },
+    {
+      "name": "Live-Region Speech Footer",
+      "kind": "custom",
+      "refersTo": "custom-speech-footer",
+      "description": "High-contrast bottom strip housing the aria-live spoken preview, status pill, Speak/Stop button, and speech-rate cycler.",
+      "html": "<footer class=\"ds-footer\"><div aria-live=\"polite\" class=\"ds-footer-live\"><span class=\"ds-status-pill\">Ready</span><span class=\"ds-spoken-text\">Resistor XY connected in series with ammeter A and four 1.5V cells.</span></div><div class=\"ds-footer-controls\"><button type=\"button\" class=\"ds-footer-btn\">Speak</button><button type=\"button\" class=\"ds-rate-btn\">1× Rate</button></div></footer>",
+      "css": ".ds-footer { padding: 10px 24px; background: var(--footer-bg, #14191F); color: var(--footer-ink, #F6F3EC); border-top: 2px solid var(--border-strong, #14191F); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-family: var(--font-sans), system-ui, sans-serif; font-size: 0.875rem; } .ds-footer-live { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; } .ds-status-pill { font-family: var(--font-mono), monospace; font-size: 0.75rem; font-weight: 700; padding: 2px 8px; background: var(--footer-btn-bg, #0F5C4D); color: var(--footer-btn-ink, #F6F3EC); flex-shrink: 0; } .ds-spoken-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-footer-controls { display: flex; align-items: center; gap: 8px; } .ds-footer-btn { padding: 6px 12px; font-size: 0.75rem; font-weight: 700; background: var(--footer-btn-bg, #0F5C4D); color: var(--footer-btn-ink, #F6F3EC); border: 1px solid var(--footer-ink, #F6F3EC); cursor: pointer; } .ds-footer-btn:hover { opacity: 0.9; } .ds-rate-btn { padding: 6px 10px; font-family: var(--font-mono), monospace; font-size: 0.75rem; font-weight: 700; background: var(--bg-surface, #FFFFFF); color: var(--ink-primary, #14191F); border: 1px solid var(--border-strong, #14191F); cursor: pointer; } .ds-footer-btn:focus-visible, .ds-rate-btn:focus-visible { outline: 3px solid var(--focus-ring, #0F5C4D); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Cartographic Plate & Gazetteer",
+    "overview": "STEMSense treats every textbook diagram, circuit schematic, data plot, table, and equation as an archival cartographic plate anchored beside a numbered, keyboard-operated gazetteer index. Designed first for blind and low-vision secondary and undergraduate STEM learners—and legible to educators reviewing NCERT English and Hindi material—the interface prioritizes tactile spatial order, unambiguous focus geometry, and honest deterministic verification over decorative consumer-app polish.\n\nThe visual world relies on warm archival paper grounds, crisp ink rules, zero drop shadows, and high-contrast bilingual typography (`Atkinson Hyperlegible` paired with `Noto Sans Devanagari` and tabular `JetBrains Mono`). Rather than generic gray upload cards or flattened prose dumps, every control sits in a predictable single-viewport workbench (`header` utility strip, `nav` gazetteer location bar, split 300-DPI Plate Viewer and ARIA `tree` Gazetteer, and `aria-live` speech footer) with a dedicated Nocturnal Amber Contrast theme for photophobic study.",
+    "keyCharacteristics": [
+      "Warm archival paper ground (`#F6F3EC`) and deep carbon ink (`#14191F`) in the default Paper theme, paired with a full Nocturnal Amber Contrast mode (`#0B111A` / `#F59E0B`).",
+      "Zero corner radii (`0px`) and zero drop shadows; hierarchy and grouping rely exclusively on tonal surface shifts and crisp 1px–2px structural rules.",
+      "Bilingual high-legibility typography combining `Atkinson Hyperlegible`, `Noto Sans Devanagari`, and `JetBrains Mono` with global `tabular-nums` and live root scaling (`100%` / `115%` / `130%`).",
+      "Deterministic verification badges (`VERIFIED`, `CHECK WARNING`, `LOW CONFIDENCE`, `UNVERIFIED`) that always pair distinct geometric SVG icons, color tokens, and explicit text labels.",
+      "Full keyboard-first accessibility (`skip-link`, `3px` solid focus rings, `role=\"tree\"` roving `tabindex`, `aria-live=\"polite\"` speech bar, and `motion-reduce` overrides)."
+    ],
+    "rules": [
+      {
+        "name": "The Dual-Theme Parity Rule",
+        "body": "Every interactive surface, border, and semantic state must read from CSS custom properties (`var(--*)`) so switching `data-theme` between `paper` and `contrast` preserves legibility without component-level overrides.",
+        "section": "colors"
+      },
+      {
+        "name": "The Never-Color-Alone Rule",
+        "body": "Verification status (`high`, `medium`, `low`, `unverified`) must always combine color tokens with a distinct geometric icon (`ShieldCheck`, `AlertTriangle`, `ShieldAlert`) and an uppercase/Devanagari text label.",
+        "section": "colors"
+      },
+      {
+        "name": "The Root-Scale Tabular Rule",
+        "body": "Global `tabular-nums` is enforced on `html`, `body`, and `.mono-data`, while root `html` font-size scales dynamically (`16px`, `18px`, `21px` for `100%`, `115%`, `130%`) so every `rem`-sized element enlarges proportionally.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sticky-Plate Paired-Index Rule",
+        "body": "On desktop viewports (`>=1024px`), the visual plate remains pinned on the left while the keyboard-navigable Gazetteer scrolls on the right, keeping spatial and semantic context simultaneously in view.",
+        "section": "layout"
+      },
+      {
+        "name": "The Ink-Rule Over Shadow Rule",
+        "body": "Never apply blurred `box-shadow` elevation; separate layers with solid `1px`–`2px` ink borders and deliberate surface value steps.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do reference CSS custom properties (`var(--bg-*)`, `var(--ink-*)`, `var(--border-*)`, `var(--accent*)`) for every color assignment so Paper and Nocturnal Contrast themes stay synchronized.",
+      "Do preserve `0px` square corners and flat `1px`–`2px` ink rules across all containers, buttons, badges, and popovers.",
+      "Do pair distinct geometric SVG icons and explicit status copy (`VERIFIED · TIER {N}`, `CHECK WARNING · MEDIUM`, `LOW CONFIDENCE · FLAGGED`) with semantic color tokens on verification surfaces.",
+      "Do apply `.mono-data` (`JetBrains Mono` with `tabular-nums`) to numeric indices, coordinates, zoom levels, scale percentages, and speech rates.",
+      "Do support full keyboard operability (`skip-link`, `3px` `--focus-ring` outlines, roving `tabindex` on `role=\"tree\"`, Escape-to-trigger restoration on popovers) and `motion-reduce` overrides."
+    ],
+    "donts": [
+      "Don't introduce `box-shadow` elevation, translucent blur glassmorphism, or rounded corners (`border-radius > 0`) onto cards, buttons, or chips.",
+      "Don't encode verification status or tree selection using color alone without border-weight, typography, or icon differentiation.",
+      "Don't hardcode hex values inside components outside `globals.css` theme blocks, and don't bypass root `rem` sizing on typography that should scale with the `100%` / `115%` / `130%` low-vision control.",
+      "Don't add decorative hero banners, marketing chrome, or multi-step card wizards that push the Plate Viewer and Gazetteer Tree below the first viewport."
+    ]
+  }
+}

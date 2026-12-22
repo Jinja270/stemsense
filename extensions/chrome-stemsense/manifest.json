@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "STEMSense Accessible Web Reader",
+  "version": "1.0.0",
+  "description": "Send any webpage, LMS article, or online STEM chapter directly into STEMSense for Kokoro read-aloud, Magnifier, and Braille export.",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1:8000/*", "http://127.0.0.1:3000/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Open in STEMSense"
+  }
+}

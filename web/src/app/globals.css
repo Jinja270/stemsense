@@ -1,0 +1,326 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+:root,
+[data-theme="paper"] {
+  --bg-canvas: #F6F3EC;
+  --bg-chrome: #EAE6DC;
+  --bg-plate: #F1EDE4;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EAE6DC;
+  --ink-primary: #14191F;
+  --ink-secondary: #3A424D;
+  --border-strong: #14191F;
+  --border-muted: #767268;
+  --accent: #0B4D40;
+  --accent-ink: #F6F3EC;
+  --accent-soft: #E3F3EE;
+  --accent-sentence: #E9F4F0;
+  --accent-overlay-fill: rgba(11, 77, 64, 0.14);
+  --accent-overlay-idle: rgba(20, 25, 31, 0.04);
+  --warn-bg: #FEF3C7;
+  --warn-ink: #92400E;
+  --warn-border: #B45309;
+  --danger-bg: #FEE2E2;
+  --danger-ink: #991B1B;
+  --danger-border: #B91C1C;
+  --focus-ring: #0B4D40;
+  --footer-focus-ring: #F59E0B;
+  --footer-bg: #14191F;
+  --footer-ink: #F6F3EC;
+  --footer-muted: #CBD5E1;
+  --footer-border: #64748B;
+  --footer-btn-bg: #0F766E;
+  --footer-btn-ink: #FFFFFF;
+  --backdrop: rgba(20, 25, 31, 0.58);
+  --activity-bg: #F3EFE6;
+}
+
+[data-theme="contrast"] {
+  --bg-canvas: #0B111A;
+  --bg-chrome: #131C2A;
+  --bg-plate: #0E1622;
+  --bg-surface: #131C2A;
+  --bg-subtle: #1C2636;
+  --ink-primary: #F1F5F9;
+  --ink-secondary: #CBD5E1;
+  --border-strong: #CBD5E1;
+  --border-muted: #64748B;
+  --accent: #F59E0B;
+  --accent-ink: #0B111A;
+  --accent-soft: #262012;
+  --accent-sentence: #1F1B12;
+  --accent-overlay-fill: rgba(245, 158, 11, 0.18);
+  --accent-overlay-idle: rgba(203, 213, 225, 0.06);
+  --warn-bg: #29200A;
+  --warn-ink: #FCD34D;
+  --warn-border: #F59E0B;
+  --danger-bg: #361216;
+  --danger-ink: #FCA5A5;
+  --danger-border: #F87171;
+  --focus-ring: #F59E0B;
+  --footer-focus-ring: #F59E0B;
+  --footer-bg: #070B12;
+  --footer-ink: #F1F5F9;
+  --footer-muted: #CBD5E1;
+  --footer-border: #64748B;
+  --footer-btn-bg: #F59E0B;
+  --footer-btn-ink: #0B111A;
+  --backdrop: rgba(0, 0, 0, 0.72);
+  --activity-bg: #101926;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans), var(--font-devanagari), system-ui, sans-serif;
+  text-underline-offset: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+footer :focus-visible {
+  outline-color: var(--footer-focus-ring);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 100;
+  padding: 10px 16px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  border: 2px solid var(--border-strong);
+}
+
+.skip-link:focus {
+  left: 16px;
+}
+
+.mono-data {
+  font-family: var(--font-mono), var(--font-devanagari), monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.word-token {
+  display: inline;
+  cursor: pointer;
+  padding: 0 2px;
+  margin: 0 -1px;
+  transition: background-color 90ms ease-out, color 90ms ease-out;
+}
+
+.word-token:hover {
+  background-color: var(--bg-subtle);
+}
+
+.word-token[data-active-sentence="true"] {
+  background-color: var(--accent-sentence);
+}
+
+.word-token[data-active-word="true"] {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .word-token {
+    transition: none;
+  }
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-muted) var(--bg-canvas);
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--border-muted);
+  border: 2px solid var(--bg-canvas);
+}
+
+.katex-display {
+  margin: 0.25rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+}
+
+input[type="range"].reader-progress {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: 24px;
+}
+
+input[type="range"].reader-progress::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--footer-border);
+}
+
+input[type="range"].reader-progress::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 20px;
+  margin-top: -8px;
+  background: var(--footer-btn-bg);
+  border: 2px solid var(--footer-ink);
+  border-radius: 0;
+  transition: transform 90ms ease-out, border-color 90ms ease-out;
+}
+
+input[type="range"].reader-progress:hover::-webkit-slider-thumb,
+input[type="range"].reader-progress:focus-visible::-webkit-slider-thumb {
+  border-color: var(--footer-focus-ring);
+  transform: scale(1.08);
+}
+
+input[type="range"].reader-progress::-moz-range-track {
+  height: 4px;
+  background: var(--footer-border);
+}
+
+input[type="range"].reader-progress::-moz-range-thumb {
+  width: 18px;
+  height: 20px;
+  background: var(--footer-btn-bg);
+  border: 2px solid var(--footer-ink);
+  border-radius: 0;
+  transition: transform 90ms ease-out, border-color 90ms ease-out;
+}
+
+input[type="range"].reader-progress:hover::-moz-range-thumb,
+input[type="range"].reader-progress:focus-visible::-moz-range-thumb {
+  border-color: var(--footer-focus-ring);
+  transform: scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  input[type="range"].reader-progress::-webkit-slider-thumb,
+  input[type="range"].reader-progress::-moz-range-thumb {
+    transition: none;
+  }
+}
+
+/* Color-blind-safe high-contrast palette (Blue / Amber — zero red-green reliance) */
+[data-theme="cb-safe"] {
+  --bg-canvas: #0D1520;
+  --bg-chrome: #152132;
+  --bg-plate: #101A28;
+  --bg-surface: #152132;
+  --bg-subtle: #1D2D44;
+  --ink-primary: #F8FAFC;
+  --ink-secondary: #D4DEE9;
+  --border-strong: #93C5FD;
+  --border-muted: #64748B;
+  --accent: #38BDF8;
+  --accent-ink: #08121E;
+  --accent-soft: #102A40;
+  --accent-sentence: #122638;
+  --accent-overlay-fill: rgba(56, 189, 248, 0.2);
+  --accent-overlay-idle: rgba(147, 197, 253, 0.08);
+  --warn-bg: #2B220A;
+  --warn-ink: #FDE047;
+  --warn-border: #FACC15;
+  --danger-bg: #2E1F0B;
+  --danger-ink: #FDBA74;
+  --danger-border: #FB923C;
+  --focus-ring: #FACC15;
+  --footer-focus-ring: #FACC15;
+  --footer-bg: #08121E;
+  --footer-ink: #F8FAFC;
+  --footer-muted: #D4DEE9;
+  --footer-border: #64748B;
+  --footer-btn-bg: #38BDF8;
+  --footer-btn-ink: #08121E;
+  --backdrop: rgba(0, 0, 0, 0.78);
+  --activity-bg: #112031;
+}
+
+/* Auto-invert diagrams & textbook scans to stop white-flash glare (photophobia / cataracts) */
+[data-invert-diagrams="true"] main img {
+  filter: invert(1) hue-rotate(180deg) contrast(1.06);
+}
+
+/* Generous line, letter & word spacing (low acuity / visual crowding / dyslexia) */
+[data-spacing="wide"] #reader-main p,
+[data-spacing="wide"] #reader-main li,
+[data-spacing="wide"] #reader-main figcaption {
+  line-height: 1.95 !important;
+  letter-spacing: 0.045em !important;
+  word-spacing: 0.14em !important;
+}
+
+/* Strong outer-edge anchors & bold underlines (macular degeneration / nystagmus / CVD) */
+[data-steady-anchors="true"] .word-token[data-active-word="true"] {
+  text-decoration: underline !important;
+  text-decoration-thickness: 4px !important;
+  text-underline-offset: 5px !important;
+  font-weight: 800 !important;
+  outline: 2px solid var(--accent);
+}
+
+[data-steady-anchors="true"] #reader-main article > div > div,
+[data-steady-anchors="true"] #reader-main section,
+[data-steady-anchors="true"] #reader-main figure {
+  border-width: 2.5px;
+}
+
+/* Narrow centered single-column measure (tunnel vision / RP / glaucoma) */
+[data-single-column="true"] #reader-main article > div {
+  max-width: 44ch !important;
+}
+
+/* Reduced motion override toggled from Vision Profile (nystagmus / vestibular sensitivity) */
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Accessible Font Families (uses loaded next/font CSS vars — no Comic Sans fallback) */
+[data-font="hyperlegible"],
+[data-font="hyperlegible"] body,
+[data-font="hyperlegible"] #reader-main {
+  font-family: var(--font-sans), var(--font-devanagari), system-ui, sans-serif !important;
+  letter-spacing: 0.015em;
+}
+
+[data-font="dyslexic"],
+[data-font="dyslexic"] body,
+[data-font="dyslexic"] #reader-main {
+  font-family: var(--font-sans), "Verdana", "Tahoma", var(--font-devanagari), system-ui, sans-serif !important;
+  letter-spacing: 0.045em;
+  word-spacing: 0.14em;
+  line-height: 1.85;
+}

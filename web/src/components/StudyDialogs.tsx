@@ -1,0 +1,1246 @@
+"use client";
+
+import {
+  CheckCircle2,
+  History,
+  Loader2,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Send,
+  Volume2,
+  X,
+  XCircle,
+} from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { playEarcon } from "@/lib/audioCues";
+import type { LanguageCode } from "@/types/stemsense";
+
+export interface QuizQuestionItem {
+  question: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+}
+
+export interface AskHistoryItem {
+  id: number;
+  question: string;
+  answer: string;
+  followUp?: string;
+}
+
+interface AskPageDialogProps {
+  open: boolean;
+  lang: LanguageCode;
+  pageContext: string;
+  pageKey?: string;
+  activeBlockText: string;
+  onClose: () => void;
+  onSpeakText: (text: string) => void;
+  onAnswerReceived?: (question: string, answer: string) => void;
+}
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const selector = [
+    "a[href]",
+    "button:not([disabled])",
+    "textarea:not([disabled])",
+    "input:not([disabled])",
+    "select:not([disabled])",
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(",");
+
+  return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+    if (el.hasAttribute("disabled") || el.getAttribute("aria-hidden") === "true") {
+      return false;
+    }
+    return el.getClientRects().length > 0;
+  });
+}
+
+function trapTabKey(e: React.KeyboardEvent, container: HTMLElement | null): void {
+  if (e.key !== "Tab" || !container) return;
+  const focusable = getFocusableElements(container);
+  if (focusable.length === 0) {
+    e.preventDefault();
+    container.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+
+  if (e.shiftKey) {
+    if (!active || active === first || !container.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else {
+    if (!active || active === last || !container.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+function getQuizOptionIndex(code: string, key: string): number {
+  switch (code) {
+    case "Digit1":
+    case "Numpad1":
+      return 0;
+    case "Digit2":
+    case "Numpad2":
+      return 1;
+    case "Digit3":
+    case "Numpad3":
+      return 2;
+    case "Digit4":
+    case "Numpad4":
+      return 3;
+    default:
+      break;
+  }
+  if (key === "1") return 0;
+  if (key === "2") return 1;
+  if (key === "3") return 2;
+  if (key === "4") return 3;
+  return -1;
+}
+
+function toFriendlyDialogError(
+  status: number | null,
+  lang: LanguageCode,
+  kind: "ask" | "stt" | "quiz"
+): string {
+  if (status === 429) {
+    return lang === "hi"
+      ? "अभी बहुत अधिक अनुरोध हैं। कृपया कुछ क्षण बाद पुनः प्रयास करें।"
+      : "Too many requests right now. Please wait a moment and try again.";
+  }
+  if (status !== null && status >= 500) {
+    return lang === "hi"
+      ? "सेवा अभी व्यस्त है। कृपया थोड़ी देर में फिर प्रयास करें।"
+      : "The tutor service is temporarily unavailable. Please try again shortly.";
+  }
+  if (kind === "stt") {
+    return lang === "hi"
+      ? "आपकी आवाज़ को टेक्स्ट में नहीं बदला जा सका। कृपया फिर बोलें या टाइप करें।"
+      : "Voice transcription failed. Please try speaking again or type your question.";
+  }
+  if (kind === "quiz") {
+    return lang === "hi"
+      ? "इस पृष्ठ से प्रश्नोत्तरी नहीं बन सकी। कृपया पुनः प्रयास करें।"
+      : "Could not generate quiz questions right now. Please try again.";
+  }
+  return lang === "hi"
+    ? "अभी शिक्षक से संपर्क नहीं हो सका। कृपया फिर प्रयास करें।"
+    : "Could not reach the tutor right now. Please try again.";
+}
+
+function pickSupportedAudioMime(): { mimeType: string; ext: string } {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return { mimeType: "", ext: "webm" };
+  }
+  const candidates = [
+    { mimeType: "audio/webm;codecs=opus", ext: "webm" },
+    { mimeType: "audio/webm", ext: "webm" },
+    { mimeType: "audio/ogg;codecs=opus", ext: "ogg" },
+    { mimeType: "audio/mp4", ext: "mp4" },
+  ];
+  for (const c of candidates) {
+    if (MediaRecorder.isTypeSupported(c.mimeType)) {
+      return c;
+    }
+  }
+  return { mimeType: "", ext: "webm" };
+}
+
+export function AskPageDialog({
+  open,
+  lang,
+  pageContext,
+  pageKey,
+  activeBlockText,
+  onClose,
+  onSpeakText,
+  onAnswerReceived,
+}: AskPageDialogProps) {
+  const titleId = useId();
+  const [question, setQuestion] = useState("");
+  const [lastQuestion, setLastQuestion] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<string | null>(null);
+  const [followUp, setFollowUp] = useState<string | null>(null);
+  const [history, setHistory] = useState<AskHistoryItem[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const skipUploadRef = useRef(false);
+  const askAbortRef = useRef<AbortController | null>(null);
+  const sttAbortRef = useRef<AbortController | null>(null);
+  const openRef = useRef(open);
+  const historySeqRef = useRef(0);
+
+  const langRef = useRef(lang);
+  const pageContextRef = useRef(pageContext);
+  const activeBlockTextRef = useRef(activeBlockText);
+  const onSpeakTextRef = useRef(onSpeakText);
+  const onAnswerReceivedRef = useRef(onAnswerReceived);
+
+  useEffect(() => {
+    langRef.current = lang;
+    pageContextRef.current = pageContext;
+    activeBlockTextRef.current = activeBlockText;
+    onSpeakTextRef.current = onSpeakText;
+    onAnswerReceivedRef.current = onAnswerReceived;
+  }, [lang, pageContext, activeBlockText, onSpeakText, onAnswerReceived]);
+
+  const effectiveHistoryKey = pageKey !== undefined ? pageKey : pageContext;
+  const prevHistoryKeyRef = useRef(effectiveHistoryKey);
+
+  const stopActiveMedia = useCallback((skipUpload: boolean) => {
+    if (skipUpload) {
+      skipUploadRef.current = true;
+    }
+    const rec = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (rec && rec.state !== "inactive") {
+      if (skipUpload) {
+        rec.onstop = null;
+        rec.ondataavailable = null;
+        rec.onerror = null;
+      }
+      try {
+        rec.stop();
+      } catch {
+        // Recorder may already be stopping
+      }
+    }
+    if (skipUpload && streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (skipUpload) {
+      chunksRef.current = [];
+    }
+  }, []);
+
+  const abortInFlight = useCallback(() => {
+    askAbortRef.current?.abort();
+    askAbortRef.current = null;
+    sttAbortRef.current?.abort();
+    sttAbortRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (prevHistoryKeyRef.current !== effectiveHistoryKey) {
+      prevHistoryKeyRef.current = effectiveHistoryKey;
+      abortInFlight();
+      setHistory([]);
+      setLastQuestion(null);
+      setAnswer(null);
+      setFollowUp(null);
+      setShowHistory(false);
+      setError(null);
+      setIsLoading(false);
+      setIsTranscribing(false);
+    }
+  }, [effectiveHistoryKey, abortInFlight]);
+
+  const autoMicStartedRef = useRef(false);
+
+  useEffect(() => {
+    openRef.current = open;
+    if (!open) {
+      autoMicStartedRef.current = false;
+      return;
+    }
+    skipUploadRef.current = false;
+    setError(null);
+    playEarcon("askOpen");
+    const t = window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 40);
+    return () => {
+      openRef.current = false;
+      window.clearTimeout(t);
+      abortInFlight();
+      stopActiveMedia(true);
+      setIsRecording(false);
+      setIsTranscribing(false);
+      setIsLoading(false);
+    };
+  }, [open, abortInFlight, stopActiveMedia]);
+
+  const submitQuestion = useCallback(
+    async (rawQ: string) => {
+      const clean = rawQ.trim();
+      if (!clean) return;
+      askAbortRef.current?.abort();
+      const controller = new AbortController();
+      askAbortRef.current = controller;
+
+      const curLang = langRef.current;
+      const curPageContext = pageContextRef.current;
+      const curActiveBlockText = activeBlockTextRef.current;
+
+      setQuestion("");
+      setLastQuestion(clean);
+      setShowHistory(false);
+      setIsLoading(true);
+      setError(null);
+      setAnswer(null);
+      setFollowUp(null);
+      try {
+        const res = await fetch("/api/v1/tutor/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            question: clean,
+            page_context: curPageContext,
+            active_block_text: curActiveBlockText,
+            lang: curLang,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(toFriendlyDialogError(res.status, curLang, "ask"));
+        }
+        const data = (await res.json()) as { answer: string; follow_up_hint?: string };
+        if (controller.signal.aborted || !openRef.current) return;
+        const cleanAnswer = (data.answer || "").trim();
+        const cleanFollowUp = (data.follow_up_hint || "").trim() || undefined;
+        setAnswer(cleanAnswer);
+        setFollowUp(cleanFollowUp || null);
+        historySeqRef.current += 1;
+        setHistory((prev) => [
+          { id: historySeqRef.current, question: clean, answer: cleanAnswer, followUp: cleanFollowUp },
+          ...prev,
+        ]);
+        // Speak ONLY the answer — never read the visual follow-up suggestion aloud.
+        onAnswerReceivedRef.current?.(clean, cleanAnswer);
+        onSpeakTextRef.current(cleanAnswer);
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+          return;
+        }
+        if (openRef.current) {
+          const msg =
+            err instanceof Error && err.message && !err.message.startsWith("HTTP ")
+              ? err.message
+              : toFriendlyDialogError(null, curLang, "ask");
+          setError(msg);
+          onSpeakTextRef.current(msg);
+        }
+      } finally {
+        if (askAbortRef.current === controller) {
+          askAbortRef.current = null;
+        }
+        if (openRef.current && !controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  const toggleRecording = useCallback(async () => {
+    const curLang = langRef.current;
+    if (isRecording) {
+      skipUploadRef.current = false;
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== "inactive") {
+        rec.stop();
+      }
+      setIsRecording(false);
+      playEarcon("askClose");
+      return;
+    }
+
+    setError(null);
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setError(
+        curLang === "hi"
+          ? "इस ब्राउज़र में माइक्रोफ़ोन उपलब्ध नहीं है।"
+          : "Microphone recording is unavailable in this browser. Type your question instead."
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!openRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+      skipUploadRef.current = false;
+      const { mimeType, ext } = pickSupportedAudioMime();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onerror = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (streamRef.current === stream) streamRef.current = null;
+        if (!openRef.current || skipUploadRef.current) return;
+        setIsRecording(false);
+        setIsTranscribing(false);
+        setError(
+          langRef.current === "hi"
+            ? "माइक्रोफ़ोन रिकॉर्डिंग में त्रुटि हुई।"
+            : "Microphone recording failed. Try again or type your question."
+        );
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (streamRef.current === stream) streamRef.current = null;
+        const resolvedType = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: resolvedType });
+        chunksRef.current = [];
+
+        if (skipUploadRef.current || !openRef.current) {
+          return;
+        }
+        setIsRecording(false);
+
+        const activeLang = langRef.current;
+        if (blob.size < 200) {
+          setError(
+            activeLang === "hi"
+              ? "रिकॉर्डिंग बहुत छोटी थी। कृपया थोड़ा अधिक देर बोलें।"
+              : "Recording was too short. Press Speak, ask your question, then press Stop."
+          );
+          return;
+        }
+        sttAbortRef.current?.abort();
+        const sttController = new AbortController();
+        sttAbortRef.current = sttController;
+
+        setIsTranscribing(true);
+        const fd = new FormData();
+        fd.append("file", blob, `question.${ext}`);
+        fd.append("lang", activeLang);
+        void fetch("/api/v1/stt/transcribe", {
+          method: "POST",
+          body: fd,
+          signal: sttController.signal,
+        })
+          .then(async (r) => {
+            if (!r.ok) {
+              throw new Error(toFriendlyDialogError(r.status, activeLang, "stt"));
+            }
+            return (await r.json()) as { text?: string };
+          })
+          .then((d) => {
+            if (sttController.signal.aborted || !openRef.current) return;
+            const spoken = (d.text || "").trim();
+            if (spoken) {
+              setQuestion(spoken);
+              void submitQuestion(spoken);
+            } else {
+              setError(
+                langRef.current === "hi"
+                  ? "आवाज़ सुनाई नहीं दी। कृपया फिर प्रयास करें।"
+                  : "Could not catch any words. Try again or type."
+              );
+            }
+          })
+          .catch((e: unknown) => {
+            if (sttController.signal.aborted || (e instanceof Error && e.name === "AbortError")) {
+              return;
+            }
+            if (openRef.current) {
+              const msg =
+                e instanceof Error && e.message && !e.message.startsWith("HTTP ")
+                  ? e.message
+                  : toFriendlyDialogError(null, langRef.current, "stt");
+              setError(msg);
+              onSpeakTextRef.current(msg);
+            }
+          })
+          .finally(() => {
+            if (sttAbortRef.current === sttController) {
+              sttAbortRef.current = null;
+            }
+            if (openRef.current && !sttController.signal.aborted) {
+              setIsTranscribing(false);
+            }
+          });
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsRecording(true);
+      playEarcon("askOpen");
+    } catch {
+      setIsRecording(false);
+      setError(
+        langRef.current === "hi"
+          ? "माइक्रोफ़ोन अनुमति नहीं मिली।"
+          : "Microphone permission denied. Type your question instead."
+      );
+    }
+  }, [isRecording, submitQuestion]);
+
+  // Auto-activate microphone when Ask dialog opens so blind learners can speak immediately
+  useEffect(() => {
+    if (!open || autoMicStartedRef.current || isRecording || isTranscribing || isLoading) return;
+    autoMicStartedRef.current = true;
+    const timer = window.setTimeout(() => {
+      if (openRef.current) {
+        void toggleRecording();
+      }
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [open, isRecording, isTranscribing, isLoading, toggleRecording]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] bg-[var(--backdrop)] flex items-center justify-center px-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onKeyDown={(e) => {
+          // Lock ALL key input to the foreground Ask dialog — never leak to background shortcuts.
+          e.stopPropagation();
+          if (e.key === "Tab") {
+            trapTabKey(e, dialogRef.current);
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+            return;
+          }
+          if (e.ctrlKey && (e.key === "m" || e.key === "M")) {
+            e.preventDefault();
+            void toggleRecording();
+            return;
+          }
+          const isTypingInBox = e.target === inputRef.current;
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && !isTypingInBox) {
+            if (e.code === "Digit1" || e.code === "Numpad1") {
+              e.preventDefault();
+              setShowHistory((v) => !v);
+            } else if (e.code === "Digit2" || e.code === "Numpad2") {
+              e.preventDefault();
+              if (!isLoading && !isTranscribing) void toggleRecording();
+            } else if ((e.code === "Digit3" || e.code === "Numpad3") && answer) {
+              e.preventDefault();
+              onSpeakText(answer);
+            }
+          }
+        }}
+        className="w-full max-w-[640px] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
+      >
+        <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex items-center justify-between gap-2">
+          <h2 id={titleId} className="text-base font-bold">
+            {lang === "hi" ? "इस पृष्ठ से प्रश्न पूछें (4)" : "Ask This Page (4)"}
+          </h2>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              aria-expanded={showHistory}
+              aria-label={lang === "hi" ? "पिछले प्रश्न देखें (1)" : "Toggle question history (1)"}
+              className={`min-h-8 h-8 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold whitespace-nowrap transition-colors ${
+                showHistory
+                  ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+              }`}
+            >
+              <History className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {lang === "hi"
+                  ? `इतिहास ${history.length} (1)`
+                  : `History ${history.length} (1)`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={lang === "hi" ? "बंद करें" : "Close ask dialog"}
+              className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitQuestion(question);
+          }}
+          className="p-4 flex flex-col gap-3"
+        >
+          <p className="text-xs text-[var(--ink-secondary)]">
+            {lang === "hi"
+              ? "अपना प्रश्न टाइप करें या बोलें (Ctrl+M)। उत्तर तुरंत पढ़कर सुनाया जाएगा।"
+              : "Type your question or press Speak (Ctrl+M) to ask by voice. The answer is read aloud immediately."}
+          </p>
+
+          <div className="flex gap-2">
+            <input
+              ref={inputRef}
+              type="text"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder={
+                lang === "hi"
+                  ? "उदाहरण: पानी में प्रकाश की चाल धीमी क्यों होती है?"
+                  : "e.g. Why does light slow down in water?"
+              }
+              aria-label={lang === "hi" ? "आपका प्रश्न" : "Your question"}
+              className="flex-1 h-10 px-3 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-plate)] text-sm text-[var(--ink-primary)] focus-visible:outline-[var(--accent)]"
+            />
+            <button
+              type="button"
+              onClick={() => void toggleRecording()}
+              disabled={isLoading || isTranscribing}
+              aria-pressed={isRecording}
+              className={`h-10 px-3 inline-flex items-center gap-1.5 border-[1.5px] mono-data text-xs font-bold whitespace-nowrap transition-colors ${
+                isRecording
+                  ? "bg-[var(--danger-bg)] text-[var(--danger-ink)] border-[var(--danger-border)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+              }`}
+            >
+              {isRecording ? (
+                <>
+                  <MicOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{lang === "hi" ? "रोकें" : "Stop"}</span>
+                </>
+              ) : isTranscribing ? (
+                <>
+                  <Loader2 className="w-4 h-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                  <span>{lang === "hi" ? "लिख रहे हैं…" : "Transcribing…"}</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{lang === "hi" ? "बोलें" : "Speak"}</span>
+                </>
+              )}
+            </button>
+            <button
+              type="submit"
+              disabled={isLoading || isTranscribing || !question.trim()}
+              className="h-10 px-3 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold disabled:opacity-40 whitespace-nowrap"
+            >
+              {isLoading ? (
+                <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>{lang === "hi" ? "पूछें" : "Ask"}</span>
+            </button>
+          </div>
+
+          {isRecording && (
+            <p
+              aria-live="polite"
+              className="text-xs font-bold text-[var(--danger-ink)] bg-[var(--danger-bg)] border border-[var(--danger-border)] px-2.5 py-1.5"
+            >
+              {lang === "hi"
+                ? "माइक्रोफ़ोन चालू है — अपना प्रश्न बोलें और रोकने के लिए Stop (या Ctrl+M) दबाएँ।"
+                : "Microphone active — speak your question, then press Stop (or Ctrl+M)."}
+            </p>
+          )}
+
+          {isTranscribing && (
+            <p aria-live="polite" className="text-xs font-bold text-[var(--ink-secondary)]">
+              {lang === "hi" ? "आपकी आवाज़ को टेक्स्ट में बदला जा रहा है…" : "Transcribing your voice question…"}
+            </p>
+          )}
+
+          {error && (
+            <p
+              role="alert"
+              className="text-xs font-bold text-[var(--danger-ink)] bg-[var(--danger-bg)] border border-[var(--danger-border)] px-2.5 py-1.5"
+            >
+              {error}
+            </p>
+          )}
+
+          {showHistory ? (
+            <div className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-plate)] max-h-[280px] overflow-y-auto divide-y divide-[var(--border-muted)]">
+              {history.length === 0 ? (
+                <p className="p-3.5 text-sm text-[var(--ink-secondary)]">
+                  {lang === "hi"
+                    ? "इस पृष्ठ पर अभी कोई पिछला प्रश्न नहीं है।"
+                    : "No previous questions on this page yet."}
+                </p>
+              ) : (
+                history.map((item) => (
+                  <div key={item.id} className="p-3 flex flex-col gap-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-bold text-[var(--ink-secondary)]">
+                        {item.question}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => onSpeakText(item.answer)}
+                        aria-label={lang === "hi" ? "उत्तर फिर सुनें" : "Replay answer"}
+                        className="min-h-7 px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] mono-data text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{lang === "hi" ? "सुनें" : "Replay"}</span>
+                      </button>
+                    </div>
+                    <p className="text-sm leading-relaxed text-[var(--ink-primary)]">{item.answer}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            answer && (
+              <div
+                aria-live="off"
+                className="border-[1.5px] border-l-[4px] border-[var(--border-strong)] border-l-[var(--accent)] bg-[var(--bg-plate)] p-3.5"
+              >
+                {lastQuestion && (
+                  <p className="mb-1.5 text-xs font-bold text-[var(--ink-secondary)]">
+                    {lastQuestion}
+                  </p>
+                )}
+                <p className="text-base leading-relaxed text-[var(--ink-primary)]">{answer}</p>
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  {followUp ? (
+                    <button
+                      type="button"
+                      onClick={() => void submitQuestion(followUp)}
+                      className="text-left text-xs font-bold text-[var(--accent)] hover:underline underline-offset-4"
+                    >
+                      {followUp}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSpeakText(answer)}
+                    aria-label={lang === "hi" ? "उत्तर फिर सुनें (3)" : "Replay answer (3)"}
+                    className="min-h-7 px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] mono-data text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{lang === "hi" ? "सुनें (3)" : "Replay (3)"}</span>
+                  </button>
+                </div>
+              </div>
+            )
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface QuizDialogProps {
+  open: boolean;
+  lang: LanguageCode;
+  pageContext: string;
+  onClose: () => void;
+  onSpeakText: (text: string) => void;
+  onPrefetchSpeech?: (text: string) => void;
+}
+
+function formatQuizQuestionSpeech(
+  item: QuizQuestionItem,
+  idx: number,
+  total: number,
+  lang: LanguageCode
+): string {
+  const spokenOpts = item.options.map((o, i) => `${i + 1}: ${o}`).join(". ");
+  if (lang === "hi") {
+    return `प्रश्न ${idx + 1} कुल ${total} में से। ${item.question} विकल्प: ${spokenOpts}। उत्तर देने के लिए 1 से 4 दबाएँ। दोहराने के लिए R दबाएँ।`;
+  }
+  return `Question ${idx + 1} of ${total}. ${item.question} Options: ${spokenOpts}. Press 1 to 4 to answer, or R to repeat.`;
+}
+
+function formatQuizFeedbackCorrect(item: QuizQuestionItem, lang: LanguageCode): string {
+  if (lang === "hi") {
+    return `सही उत्तर! ${item.explanation} अगले प्रश्न के लिए Enter दबाएँ।`;
+  }
+  return `Correct! ${item.explanation} Press Enter for next.`;
+}
+
+function formatQuizFeedbackWrong(item: QuizQuestionItem, lang: LanguageCode): string {
+  if (lang === "hi") {
+    return `यह सही नहीं है। सही उत्तर विकल्प ${item.correct_index + 1} है: ${item.options[item.correct_index]}। ${item.explanation} अगले प्रश्न के लिए Enter दबाएँ।`;
+  }
+  return `Not quite. The right answer is option ${item.correct_index + 1}: ${item.options[item.correct_index]}. ${item.explanation} Press Enter for next.`;
+}
+
+function formatQuizScoreSummary(score: number, total: number, lang: LanguageCode): string {
+  if (lang === "hi") {
+    return `त्वरित जाँच पूरी हुई। आपका स्कोर ${total} में से ${score} है। वापस जाने के लिए Enter या Escape दबाएँ।`;
+  }
+  return `Quick check complete. You scored ${score} out of ${total}. Press Enter or Escape to return.`;
+}
+
+export function QuizDialog({
+  open,
+  lang,
+  pageContext,
+  onClose,
+  onSpeakText,
+  onPrefetchSpeech,
+}: QuizDialogProps) {
+  const titleId = useId();
+  const [questions, setQuestions] = useState<QuizQuestionItem[]>([]);
+  const [qIdx, setQIdx] = useState(0);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [score, setScore] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const scoreRef = useRef(0);
+  const onSpeakTextRef = useRef(onSpeakText);
+  const onPrefetchSpeechRef = useRef(onPrefetchSpeech);
+
+  useEffect(() => {
+    onSpeakTextRef.current = onSpeakText;
+    onPrefetchSpeechRef.current = onPrefetchSpeech;
+  }, [onSpeakText, onPrefetchSpeech]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setQuestions([]);
+    setQIdx(0);
+    setSelected(null);
+    setScore(0);
+    scoreRef.current = 0;
+    setError(null);
+    setIsLoading(true);
+    playEarcon("askOpen");
+    const focusTimer = window.setTimeout(() => dialogRef.current?.focus(), 30);
+
+    void fetch("/api/v1/tutor/quiz", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ page_context: pageContext, lang, count: 2 }),
+    })
+      .then(async (r) => {
+        if (!r.ok) {
+          throw new Error(toFriendlyDialogError(r.status, lang, "quiz"));
+        }
+        return (await r.json()) as { questions?: QuizQuestionItem[] };
+      })
+      .then((d) => {
+        if (controller.signal.aborted) return;
+        const list = d.questions || [];
+        if (list.length === 0) {
+          const msg =
+            lang === "hi"
+              ? "इस पृष्ठ से प्रश्न नहीं बन सके। कृपया पुनः प्रयास करें।"
+              : "Could not generate quiz questions for this page. Please try again.";
+          setError(msg);
+          onSpeakTextRef.current(msg);
+          return;
+        }
+        setQuestions(list);
+        onSpeakTextRef.current(formatQuizQuestionSpeech(list[0], 0, list.length, lang));
+        const prefetch = onPrefetchSpeechRef.current;
+        if (prefetch) {
+          // Prefetch feedback for Q1 immediately so pressing 1–4 responds with zero delay.
+          prefetch(formatQuizFeedbackCorrect(list[0], lang));
+          prefetch(formatQuizFeedbackWrong(list[0], lang));
+          if (list.length > 1) {
+            prefetch(formatQuizQuestionSpeech(list[1], 1, list.length, lang));
+          }
+        }
+      })
+      .catch((e: unknown) => {
+        if (controller.signal.aborted || (e instanceof Error && e.name === "AbortError")) {
+          return;
+        }
+        const msg =
+          e instanceof Error && e.message && !e.message.startsWith("HTTP ")
+            ? e.message
+            : toFriendlyDialogError(null, lang, "quiz");
+        setError(msg);
+        onSpeakTextRef.current(msg);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      window.clearTimeout(focusTimer);
+      controller.abort();
+    };
+  }, [open, pageContext, lang, retryCount]);
+
+  if (!open) return null;
+
+  const current = questions[qIdx] ?? null;
+  const isFinished = questions.length > 0 && qIdx >= questions.length;
+
+  const repeatCurrentQuestion = () => {
+    if (!current) return;
+    onSpeakTextRef.current(formatQuizQuestionSpeech(current, qIdx, questions.length, lang));
+  };
+
+  const pickOption = (optIdx: number) => {
+    if (!current || selected !== null) return;
+    setSelected(optIdx);
+    const correct = optIdx === current.correct_index;
+    if (correct) {
+      const nextScore = scoreRef.current + 1;
+      scoreRef.current = nextScore;
+      setScore(nextScore);
+      playEarcon("correct");
+      onSpeakTextRef.current(formatQuizFeedbackCorrect(current, lang));
+    } else {
+      playEarcon("wrong");
+      onSpeakTextRef.current(formatQuizFeedbackWrong(current, lang));
+    }
+  };
+
+  const advance = () => {
+    const nextIdx = qIdx + 1;
+    setSelected(null);
+    setQIdx(nextIdx);
+    if (nextIdx >= questions.length) {
+      playEarcon("pageEnd");
+      onSpeakTextRef.current(formatQuizScoreSummary(scoreRef.current, questions.length, lang));
+    } else {
+      onSpeakTextRef.current(formatQuizQuestionSpeech(questions[nextIdx], nextIdx, questions.length, lang));
+      const prefetch = onPrefetchSpeechRef.current;
+      if (prefetch) {
+        prefetch(formatQuizFeedbackCorrect(questions[nextIdx], lang));
+        prefetch(formatQuizFeedbackWrong(questions[nextIdx], lang));
+        if (nextIdx + 1 < questions.length) {
+          prefetch(formatQuizQuestionSpeech(questions[nextIdx + 1], nextIdx + 1, questions.length, lang));
+        }
+      }
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] bg-[var(--backdrop)] flex items-center justify-center px-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Tab") {
+            trapTabKey(e, dialogRef.current);
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+            return;
+          }
+          if (current && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (e.key === "r" || e.key === "R") {
+              e.preventDefault();
+              repeatCurrentQuestion();
+              return;
+            }
+            if (selected === null) {
+              const idx = getQuizOptionIndex(e.code, e.key);
+              if (idx >= 0 && idx < current.options.length) {
+                e.preventDefault();
+                pickOption(idx);
+                return;
+              }
+            }
+          }
+          if (e.key === "Enter") {
+            if (isFinished) {
+              e.preventDefault();
+              onClose();
+            } else if (selected !== null) {
+              e.preventDefault();
+              advance();
+            }
+          }
+        }}
+        className="w-full max-w-[620px] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
+      >
+        <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex items-center justify-between gap-2">
+          <h2 id={titleId} className="text-base font-bold">
+            {lang === "hi" ? "त्वरित जाँच (6)" : "Quick Check Quiz (6)"}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={lang === "hi" ? "बंद करें" : "Close quiz"}
+            className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="p-4 flex flex-col gap-3">
+          {isLoading && (
+            <p
+              aria-live="polite"
+              className="text-sm flex items-center gap-2 text-[var(--ink-secondary)]"
+            >
+              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
+              <span>
+                {lang === "hi"
+                  ? "इस पृष्ठ से प्रश्न बनाए जा रहे हैं…"
+                  : "Building 2 quick questions from this page…"}
+              </span>
+            </p>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 text-sm font-bold text-[var(--danger-ink)] bg-[var(--danger-bg)] border border-[var(--danger-border)] px-3 py-2.5"
+            >
+              <p>{error}</p>
+              <button
+                type="button"
+                onClick={() => setRetryCount((c) => c + 1)}
+                className="self-start min-h-8 px-3 py-1 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === "hi" ? "पुनः प्रयास करें" : "Retry"}</span>
+              </button>
+            </div>
+          )}
+
+          {isFinished && (
+            <div aria-live="polite" className="py-4 flex flex-col gap-3">
+              <p className="text-xl font-bold">
+                {lang === "hi"
+                  ? `आपका स्कोर: ${score} / ${questions.length}`
+                  : `Score: ${score} / ${questions.length}`}
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="self-start min-h-9 px-4 py-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold"
+              >
+                {lang === "hi" ? "पठन पर लौटें (Enter / Esc)" : "Back to Reading (Enter / Esc)"}
+              </button>
+            </div>
+          )}
+
+          {current && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="mono-data text-xs font-bold text-[var(--ink-secondary)]">
+                  {lang === "hi"
+                    ? `प्रश्न ${qIdx + 1} / ${questions.length} · उत्तर के लिए 1–4 दबाएँ`
+                    : `Question ${qIdx + 1} of ${questions.length} · Press 1–4 to answer`}
+                </p>
+                <button
+                  type="button"
+                  onClick={repeatCurrentQuestion}
+                  aria-label={lang === "hi" ? "प्रश्न दोहराएँ (R)" : "Repeat question (R)"}
+                  className="min-h-8 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] mono-data text-xs font-bold whitespace-nowrap"
+                >
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === "hi" ? "प्रश्न दोहराएँ (R)" : "Repeat (R)"}</span>
+                </button>
+              </div>
+              <p className="text-base font-bold leading-snug">{current.question}</p>
+              <div className="flex flex-col gap-2">
+                {current.options.map((opt, idx) => {
+                  const isPicked = selected === idx;
+                  const isRight = idx === current.correct_index;
+                  const showState = selected !== null;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={showState}
+                      onClick={() => pickOption(idx)}
+                      className={`w-full text-left px-3 py-2.5 border-[1.5px] flex items-center gap-2.5 text-sm transition-colors ${
+                        showState && isRight
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)] font-bold"
+                          : showState && isPicked && !isRight
+                            ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] font-bold"
+                            : "border-[var(--border-strong)] bg-[var(--bg-plate)] hover:bg-[var(--bg-subtle)]"
+                      }`}
+                    >
+                      <kbd className="mono-data text-xs font-bold w-6 h-6 inline-flex items-center justify-center border border-[var(--border-strong)] bg-[var(--bg-surface)] shrink-0">
+                        {idx + 1}
+                      </kbd>
+                      <span className="flex-1">{opt}</span>
+                      {showState && isRight && (
+                        <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                      )}
+                      {showState && isPicked && !isRight && (
+                        <XCircle className="w-4 h-4 text-[var(--danger-ink)] shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selected !== null && (
+                <div
+                  aria-live="off"
+                  className="border-[1.5px] border-l-[4px] border-[var(--border-strong)] border-l-[var(--accent)] bg-[var(--bg-plate)] p-3 flex flex-col gap-2"
+                >
+                  <p className="text-sm leading-relaxed">{current.explanation}</p>
+                  <button
+                    type="button"
+                    onClick={advance}
+                    className="self-start min-h-8 px-3 py-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold"
+                  >
+                    {qIdx + 1 < questions.length
+                      ? lang === "hi"
+                        ? "अगला प्रश्न (Enter)"
+                        : "Next Question (Enter)"
+                      : lang === "hi"
+                        ? "स्कोर देखें (Enter)"
+                        : "See Score (Enter)"}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface JumpPageDialogProps {
+  open: boolean;
+  totalPages: number;
+  currentPage: number;
+  lang: LanguageCode;
+  onJump: (page: number) => void;
+  onClose: () => void;
+}
+
+export function JumpPageDialog({
+  open,
+  totalPages,
+  currentPage,
+  lang,
+  onJump,
+  onClose,
+}: JumpPageDialogProps) {
+  const titleId = useId();
+  const inputId = useId();
+  const [val, setVal] = useState(String(currentPage));
+  const dialogRef = useRef<HTMLFormElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setVal(String(currentPage));
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [open, currentPage]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] bg-[var(--backdrop)] flex items-center justify-center px-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <form
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const n = Number.parseInt(val, 10);
+          if (Number.isFinite(n) && n >= 1 && n <= totalPages) {
+            onJump(n);
+            onClose();
+          }
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Tab") {
+            trapTabKey(e, dialogRef.current);
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+        className="w-full max-w-[360px] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 flex flex-col gap-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 id={titleId} className="text-base font-bold">
+            {lang === "hi" ? `पृष्ठ पर जाएँ (1–${totalPages})` : `Jump to Page (1–${totalPages})`}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={lang === "hi" ? "बंद करें" : "Close"}
+            className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={inputId} className="text-xs font-bold text-[var(--ink-secondary)]">
+            {lang === "hi" ? "पृष्ठ संख्या" : "Page number"}
+          </label>
+          <input
+            id={inputId}
+            ref={inputRef}
+            type="number"
+            min={1}
+            max={totalPages}
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            className="h-10 px-3 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-plate)] mono-data text-sm font-bold"
+          />
+        </div>
+        <button
+          type="submit"
+          className="h-9 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold"
+        >
+          {lang === "hi" ? "जाएँ (Enter)" : "Go to Page (Enter)"}
+        </button>
+      </form>
+    </div>
+  );
+}
