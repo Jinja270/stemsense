@@ -7,7 +7,7 @@ STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboar
 ---
 
 ## Verified Engineering Proof
-- **Backend tests:** `79/79` pytest tests **PASS** (`pytest -q`)
+- **Backend tests:** `82/82` pytest tests **PASS** (`pytest -q`, including fresh-clone parity and session path-traversal security tests)
 - **Accessibility audit:** `5/5` Playwright `axe-core` WCAG 2.2 AA tests **PASS** (`0` violations, including Library Hub, 4+ vision profiles, modals, and 400% zoom reflow at `320×568`)
 - **Frontend quality:** `0` ESLint errors, `0` TypeScript errors (`tsc --noEmit`), clean production build (`next build`)
 

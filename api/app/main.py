@@ -292,18 +292,18 @@ async def upload_book_session_endpoint(
 async def init_demo_leph202_session_endpoint(
     cfg: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    """Create a lazy 19-page session for the bundled default Wave Optics PDF."""
+    """Create a lazy session for the bundled default OpenStax Wave Optics PDF."""
     from pathlib import Path
 
-    pdf_path = Path("data/ncert/en/class12_physics_ch10_wave_optics_leph202.pdf")
+    pdf_path = Path(__file__).resolve().parents[2] / "data" / "openstax_chapters" / "openstax-wave-optics.pdf"
     if not pdf_path.is_file():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Bundled leph202.pdf not found on disk.",
+            detail="Bundled openstax-wave-optics.pdf not found on disk.",
         )
     return create_book_session(
         file_bytes=pdf_path.read_bytes(),
-        filename="NCERT Class 12 Physics · Ch 10 Wave Optics - leph202.pdf",
+        filename="OpenStax University Physics · Wave Optics - openstax-wave-optics.pdf",
         settings_obj=cfg,
     )
 

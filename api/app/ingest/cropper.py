@@ -219,7 +219,15 @@ def _expand_figure_for_labels(
     base_protected_boxes = [
         (r.x1, r.y1, r.x2, r.y2)
         for r in other_regions
-        if r.layout_class in (LayoutClass.table, LayoutClass.equation, LayoutClass.text)
+        if r.layout_class in (LayoutClass.table, LayoutClass.equation)
+        or (
+            r.layout_class == LayoutClass.text
+            and not (
+                len((r.text_hint or "").strip()) <= 12
+                and (r.x2 - r.x1) < page.width_px * 0.15
+                and (r.y2 - r.y1) < int(round(90 * scale))
+            )
+        )
     ]
 
     candidate_labels = [

@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _PAGE_LOCKS: dict[tuple[str, int], asyncio.Lock] = {}
 _PREFETCH_TASKS: dict[tuple[str, int], asyncio.Task[Any]] = {}
 
@@ -97,12 +98,24 @@ def cleanup_expired_sessions(temp_dir: Path, ttl_seconds: int) -> int:
     return removed
 
 
+def resolve_session_dir(
+    session_id: str,
+    settings_obj: Settings | None = None,
+) -> Path:
+    """Strictly validate session_id and resolve it directly inside TEMP_DIR."""
+    cfg = settings_obj or get_settings()
+    if not isinstance(session_id, str) or not _SAFE_SESSION_ID_RE.match(session_id):
+        raise ValueError("Invalid session_id format.")
+    base_dir = cfg.TEMP_DIR.resolve()
+    session_dir = (base_dir / session_id).resolve()
+    if session_dir.parent != base_dir:
+        raise ValueError("Invalid session_id format.")
+    return session_dir
+
+
 def delete_session(session_id: str, settings_obj: Settings | None = None) -> bool:
     """Delete an ephemeral session directory by session_id."""
-    cfg = settings_obj or get_settings()
-    if not _SAFE_SEGMENT_RE.match(session_id):
-        raise ValueError("Invalid session_id format.")
-    session_dir = cfg.TEMP_DIR / session_id
+    session_dir = resolve_session_dir(session_id, settings_obj=settings_obj)
     if not session_dir.exists():
         return False
     shutil.rmtree(session_dir, ignore_errors=True)
@@ -115,15 +128,15 @@ def resolve_crop_path(
     settings_obj: Settings | None = None,
 ) -> Path:
     """Safely resolve a cropped PNG path within TEMP_DIR/{session_id}/{filename}."""
-    cfg = settings_obj or get_settings()
-    if not _SAFE_SEGMENT_RE.match(session_id) or ".." in session_id:
-        raise SessionResourceNotFoundError("Invalid session identifier.")
+    try:
+        base_dir = resolve_session_dir(session_id, settings_obj=settings_obj)
+    except ValueError as exc:
+        raise SessionResourceNotFoundError("Invalid session identifier.") from exc
     if not _SAFE_SEGMENT_RE.match(filename) or ".." in filename:
         raise SessionResourceNotFoundError("Invalid crop filename.")
     if Path(filename).suffix.lower() != ".png":
         raise SessionResourceNotFoundError("Only PNG crop files can be retrieved.")
 
-    base_dir = (cfg.TEMP_DIR / session_id).resolve()
     target = (base_dir / filename).resolve()
     if not target.is_relative_to(base_dir) or not target.is_file():
         raise SessionResourceNotFoundError(
@@ -354,10 +367,10 @@ def get_book_session_meta(
     settings_obj: Settings | None = None,
 ) -> dict[str, Any]:
     """Load session metadata for an active lazy-paginated upload session."""
-    cfg = settings_obj or get_settings()
-    if not _SAFE_SEGMENT_RE.match(session_id) or ".." in session_id:
-        raise SessionResourceNotFoundError("Invalid session identifier.")
-    session_dir = (cfg.TEMP_DIR / session_id).resolve()
+    try:
+        session_dir = resolve_session_dir(session_id, settings_obj=settings_obj)
+    except ValueError as exc:
+        raise SessionResourceNotFoundError("Invalid session identifier.") from exc
     meta_path = session_dir / "meta.json"
     if not meta_path.is_file():
         raise SessionResourceNotFoundError(f"Session '{session_id}' not found.")
@@ -384,7 +397,7 @@ async def analyze_session_page(
             f"Requested page {page_number} is out of range (document has {total_pages} pages)."
         )
 
-    session_dir = (cfg.TEMP_DIR / session_id).resolve()
+    session_dir = resolve_session_dir(session_id, settings_obj=cfg)
     cache_path = session_dir / f"page_{page_number:03d}_result.json"
 
     lock = _get_page_lock(session_id, page_number)
@@ -509,7 +522,7 @@ def schedule_session_page_prefetch(
             f"Requested page {page_number} is out of range (document has {total_pages} pages)."
         )
 
-    session_dir = (cfg.TEMP_DIR / session_id).resolve()
+    session_dir = resolve_session_dir(session_id, settings_obj=cfg)
     cache_path = session_dir / f"page_{page_number:03d}_result.json"
     if cache_path.is_file():
         return "cached"

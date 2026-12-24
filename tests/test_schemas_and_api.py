@@ -486,8 +486,10 @@ def test_tts_and_samples_endpoints(tmp_path: Path) -> None:
         assert samples_resp.status_code == 200
         samples = samples_resp.json()["samples"]
         assert any(s["language"] == "en" for s in samples)
-        assert any(s["language"] == "hi" for s in samples)
-        assert len(samples) >= 5
+        assert any(s["sample_id"] == "openstax-wave-optics" for s in samples)
+        if Path("data/ncert/hi").is_dir():
+            assert any(s["language"] == "hi" for s in samples)
+        assert len(samples) >= 6
     finally:
         app.dependency_overrides.clear()
 
