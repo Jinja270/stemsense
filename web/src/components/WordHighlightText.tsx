@@ -21,7 +21,7 @@ export function WordHighlightText({
   className = "",
 }: WordHighlightTextProps) {
   const tokens = useMemo(() => tokenizeForHighlight(text), [text]);
-  const activeWordRef = useRef<HTMLSpanElement | null>(null);
+  const activeWordRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!isActiveBlock || activeWordIndex < 0) return;
@@ -60,10 +60,12 @@ export function WordHighlightText({
           tok.sentenceIndex === activeSentenceIndex;
 
         return (
-          <span
+          <button
             key={`w-${tok.wordIndex}`}
+            type="button"
+            tabIndex={-1}
             ref={isActiveWord ? activeWordRef : undefined}
-            className="word-token"
+            className="word-token inline p-0 m-0 border-0 bg-transparent font-inherit text-inherit text-left cursor-pointer align-baseline"
             data-word-index={tok.wordIndex}
             data-active-word={isActiveWord ? "true" : undefined}
             data-active-sentence={isActiveSentence ? "true" : undefined}
@@ -74,7 +76,7 @@ export function WordHighlightText({
             }}
           >
             {tok.text}
-          </span>
+          </button>
         );
       })}
     </span>

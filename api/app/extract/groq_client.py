@@ -307,7 +307,8 @@ class GroqClient:
                     messages=prepared_messages,
                     response_format={"type": "json_object"},
                     temperature=temperature,
-                    max_tokens=max_tokens,
+                    max_completion_tokens=max_tokens,
+                    reasoning_effort="none",
                 )
 
             response = await self._call_with_retry(_request)
@@ -330,7 +331,8 @@ class GroqClient:
                     messages=prepared_messages,
                     response_format={"type": "json_object"},
                     temperature=temperature,
-                    max_tokens=max_tokens,
+                    max_completion_tokens=max_tokens,
+                    reasoning_effort="none",
                 )
                 return response.choices[0].message.content or ""
             except Exception as exc:  # noqa: BLE001
@@ -411,7 +413,8 @@ class GroqClient:
                             messages=repair_messages,
                             response_format=_fmt,
                             temperature=temperature,
-                            max_tokens=max_tokens,
+                            max_completion_tokens=max_tokens,
+                            reasoning_effort="low",
                         )
 
                     response = await self._call_with_retry(_request)
@@ -460,7 +463,8 @@ class GroqClient:
                         messages=repair_messages,
                         response_format=response_format,
                         temperature=temperature,
-                        max_tokens=max_tokens,
+                        max_completion_tokens=max_tokens,
+                        reasoning_effort="low",
                     )
                     candidate = response.choices[0].message.content or ""
                     last_output = candidate

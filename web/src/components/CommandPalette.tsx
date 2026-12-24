@@ -73,6 +73,9 @@ export function CommandPalette({
   onAnnounce,
 }: CommandPaletteProps) {
   const titleId = useId();
+  const [helpTab, setHelpTab] = useState<"shortcuts" | "settings">("shortcuts");
+  const settingsBadges = new Set(["Menu", "Profile", "Toggle", "Tools", "Export"]);
+  const helpTabsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = useId();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -153,9 +156,9 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
+      <dialog
+        open
+        ref={dialogRef as unknown as React.RefObject<HTMLDialogElement>}
         aria-modal="true"
         aria-labelledby={titleId}
         onKeyDown={(e) => {
@@ -207,6 +210,57 @@ export function CommandPalette({
           </button>
         </div>
 
+        {mode === "help" && (
+          <div
+            role="tablist"
+            aria-label={lang === "hi" ? "गाइड श्रेणियाँ" : "Guide categories"}
+            className="flex border-b border-[var(--border-muted)] bg-[var(--bg-canvas)] px-3 pt-2 gap-1"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                e.preventDefault();
+                const next = helpTab === "shortcuts" ? "settings" : "shortcuts";
+                setHelpTab(next);
+                helpTabsRef.current[next === "shortcuts" ? 0 : 1]?.focus();
+              }
+            }}
+          >
+            <button
+              ref={(el) => {
+                helpTabsRef.current[0] = el;
+              }}
+              type="button"
+              role="tab"
+              aria-selected={helpTab === "shortcuts"}
+              tabIndex={helpTab === "shortcuts" ? 0 : -1}
+              onClick={() => setHelpTab("shortcuts")}
+              className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors ${
+                helpTab === "shortcuts"
+                  ? "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] -mb-px"
+                  : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              {lang === "hi" ? "शॉर्टकट (0–9)" : "Shortcuts (0–9)"}
+            </button>
+            <button
+              ref={(el) => {
+                helpTabsRef.current[1] = el;
+              }}
+              type="button"
+              role="tab"
+              aria-selected={helpTab === "settings"}
+              tabIndex={helpTab === "settings" ? 0 : -1}
+              onClick={() => setHelpTab("settings")}
+              className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors ${
+                helpTab === "settings"
+                  ? "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] -mb-px"
+                  : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              {lang === "hi" ? "सेटिंग्स और प्रोफ़ाइल" : "Settings & Profiles"}
+            </button>
+          </div>
+        )}
+
         {mode === "commands" && (
           <div className="p-3 border-b border-[var(--border-muted)] flex items-center gap-2 bg-[var(--bg-plate)] ring-inset focus-within:ring-[3px] focus-within:ring-[var(--focus-ring)]">
             <Search className="w-4 h-4 text-[var(--ink-secondary)] shrink-0" aria-hidden="true" />
@@ -242,6 +296,7 @@ export function CommandPalette({
             {lang === "hi" ? "कोई कमांड नहीं मिला।" : "No matching commands."}
           </p>
         ) : mode === "commands" ? (
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
           <ul
             id={listboxId}
             role="listbox"
@@ -251,6 +306,7 @@ export function CommandPalette({
             {filtered.map((cmd, idx) => {
               const selected = idx === activeIndex;
               return (
+                // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
                 <li
                   key={cmd.id}
                   id={`${listboxId}-opt-${cmd.id}`}
@@ -295,8 +351,32 @@ export function CommandPalette({
             })}
           </ul>
         ) : (
-          <ul className="overflow-y-auto divide-y divide-[var(--border-muted)]">
-            {filtered.map((cmd) => (
+          <div
+            role="tabpanel"
+            aria-label={
+              helpTab === "shortcuts"
+                ? lang === "hi"
+                  ? "शॉर्टकट (0–9)"
+                  : "Shortcuts (0–9)"
+                : lang === "hi"
+                  ? "सेटिंग्स और प्रोफ़ाइल"
+                  : "Settings & Profiles"
+            }
+            className="overflow-y-auto"
+          >
+          <p className="px-4 py-2 text-xs border-b border-[var(--border-muted)] bg-[var(--bg-plate)] text-[var(--ink-secondary)]">
+            {lang === "hi"
+              ? "NVDA उपयोगकर्ता: सेल्फ़-वॉइसिंग के लिए NVDA+Shift+S (Sleep Mode) दबाएँ, या Settings & Profiles में Screen-Reader First Mode चालू करें।"
+              : "NVDA tip: press NVDA+Shift+S (Sleep Mode) for dedicated self-voicing, or enable Screen-Reader First Mode under Settings & Profiles."}
+          </p>
+          <ul className="divide-y divide-[var(--border-muted)]">
+            {filtered
+              .filter((cmd) =>
+                helpTab === "settings"
+                  ? settingsBadges.has(cmd.shortcut)
+                  : !settingsBadges.has(cmd.shortcut),
+              )
+              .map((cmd) => (
               <li key={cmd.id}>
                 <button
                   type="button"
@@ -319,8 +399,9 @@ export function CommandPalette({
               </li>
             ))}
           </ul>
+          </div>
         )}
-      </div>
+      </dialog>
     </div>
   );
 }

@@ -343,18 +343,21 @@ export function StudyToolsModal({
   };
 
   return (
-    <div
-      role="dialog"
+    <dialog
+      open
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--backdrop)] p-4"
-      onClick={onClose}
+      className="fixed inset-0 z-[110] m-0 h-full w-full max-w-none max-h-none border-0 bg-transparent flex items-center justify-center p-4"
     >
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 bg-[var(--backdrop)]"
+      />
       <div
         ref={dialogRef}
         onKeyDown={(e) => trapTabKey(e, dialogRef.current)}
-        className="w-full max-w-2xl max-h-[85vh] flex flex-col border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
-        onClick={(e) => e.stopPropagation()}
+        className="relative z-10 w-full max-w-2xl max-h-[85vh] flex flex-col border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3">
@@ -795,14 +798,14 @@ export function StudyToolsModal({
           )}
         </div>
         <div className="px-4 py-2 border-t border-[var(--border-strong)] bg-[var(--bg-chrome)] text-xs mono-data flex justify-between gap-2">
-          <span role="status" aria-live="polite" aria-atomic="true">
+          <output aria-live="polite" aria-atomic="true">
             {statusMsg || (lang === "hi" ? "तैयार" : "Ready")}
-          </span>
+          </output>
           <span className="text-[var(--ink-secondary)] shrink-0">
             {lang === "hi" ? "बंद करने के लिए Esc" : "Esc to close"}
           </span>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

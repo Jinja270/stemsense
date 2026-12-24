@@ -108,8 +108,24 @@ class NarrationResult:
         }
 
 
+_SUPPORTED_LANGS = ("en", "hi", "ta", "te", "ml", "bn", "mr", "kn")
+
+LANGUAGE_PROMPTS: dict[str, str] = {
+    "en": "Respond in clear, simple English.",
+    "hi": "Respond in clear, simple Hindi (Devanagari script).",
+    "ta": "Respond in clear, simple Tamil (தமிழ் script). Keep equations/symbols intact.",
+    "te": "Respond in clear, simple Telugu (తెలుగు script). Keep equations/symbols intact.",
+    "ml": "Respond in clear, simple Malayalam (മലയാളം script). Keep equations/symbols intact.",
+    "bn": "Respond in clear, simple Bengali (বাংলা script). Keep equations/symbols intact.",
+    "mr": "Respond in clear, simple Marathi (मराठी Devanagari script). Keep equations/symbols intact.",
+    "kn": "Respond in clear, simple Kannada (ಕನ್ನಡ script). Keep equations/symbols intact.",
+}
+
+
 def _normalize_lang(lang: str) -> str:
-    return "hi" if str(lang).lower().startswith("hi") else "en"
+    raw = str(lang or "en").strip().lower()
+    prefix = raw.split("-")[0].split("_")[0]
+    return prefix if prefix in _SUPPORTED_LANGS else "en"
 
 
 def _normalize_style(style: str) -> str:

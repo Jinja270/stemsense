@@ -205,6 +205,8 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
             + ([cfg.GROQ_API_KEY.strip()] if cfg.GROQ_API_KEY.strip() else [])
         )
     )
+    from api.app.tts.engine import get_effective_tts_provider, is_kokoro_runtime_ready
+
     return {
         "status": "ok",
         "vision_model": cfg.GROQ_VISION_MODEL,
@@ -214,6 +216,9 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
         "max_pages": cfg.MAX_PAGES,
         "groq_configured": bool(cfg_keys),
         "groq_keys_configured": len(cfg_keys),
+        "tts_preferred_provider": cfg.TTS_PREFERRED_PROVIDER,
+        "tts_effective_provider": get_effective_tts_provider(cfg.TTS_PREFERRED_PROVIDER),
+        "kokoro_available": is_kokoro_runtime_ready(),
     }
 
 

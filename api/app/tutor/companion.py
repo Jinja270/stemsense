@@ -71,8 +71,24 @@ class QuizResult:
         }
 
 
+_SUPPORTED_LANGS = ("en", "hi", "ta", "te", "ml", "bn", "mr", "kn")
+
+LANGUAGE_PROMPTS: dict[str, str] = {
+    "en": "Respond in clear, simple English.",
+    "hi": "Respond in clear, simple Hindi (Devanagari script).",
+    "ta": "Respond in clear, simple Tamil (தமிழ் script). Keep equations/symbols intact.",
+    "te": "Respond in clear, simple Telugu (తెలుగు script). Keep equations/symbols intact.",
+    "ml": "Respond in clear, simple Malayalam (മലയാളം script). Keep equations/symbols intact.",
+    "bn": "Respond in clear, simple Bengali (বাংলা script). Keep equations/symbols intact.",
+    "mr": "Respond in clear, simple Marathi (मराठी Devanagari script). Keep equations/symbols intact.",
+    "kn": "Respond in clear, simple Kannada (ಕನ್ನಡ script). Keep equations/symbols intact.",
+}
+
+
 def _normalize_lang(lang: str) -> str:
-    return "hi" if str(lang).lower().startswith("hi") else "en"
+    raw = str(lang or "en").strip().lower()
+    prefix = raw.split("-")[0].split("_")[0]
+    return prefix if prefix in _SUPPORTED_LANGS else "en"
 
 
 def _clean_spoken(text: str) -> str:
@@ -153,10 +169,12 @@ async def ask_page_async(
         "Start with the core answer immediately — NO 'Great question!' or filler.\n"
         "2. Ground your answer in the textbook page context provided. If the question asks beyond the page, "
         "give the accurate core idea briefly and note how it connects back to the page.\n"
-        "3. Return ONLY valid JSON with keys:\n"
+        "3. Numbered headings like 10.2 are SECTION numbers, never page numbers — refer to them as 'Section 10.2', "
+        "and only mention a page number if one is explicitly stated in the context.\n"
+        "4. Return ONLY valid JSON with keys:\n"
         '   - "answer": plain spoken text (NO markdown, NO LaTeX backslashes, NO bullet symbols).\n'
         '   - "follow_up_hint": one short optional question (<= 14 words) inviting deeper curiosity.\n'
-        f"4. {lang_rule}"
+        f"5. {lang_rule}"
     )
 
     user_parts = []

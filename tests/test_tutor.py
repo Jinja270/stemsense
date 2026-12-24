@@ -687,3 +687,17 @@ async def test_narrate_page_returns_and_caches_tour_steps_with_fallback(tmp_path
     assert res2["d_llm"].cached is True
     assert res2["d_llm"].tour_steps == res1["d_llm"].tour_steps
     assert res2["d_fb"].tour_steps == res1["d_fb"].tour_steps
+
+
+def test_regional_indian_languages_in_narrator_and_companion() -> None:
+    from api.app.tutor import companion, narrator
+
+    for code in ("en", "hi", "ta", "te", "ml", "bn", "mr", "kn"):
+        assert narrator._normalize_lang(code) == code
+        assert narrator._normalize_lang(f"{code}-IN") == code
+        assert code in narrator.LANGUAGE_PROMPTS
+        assert companion._normalize_lang(code) == code
+        assert companion._normalize_lang(f"{code}-IN") == code
+        assert code in companion.LANGUAGE_PROMPTS
+    assert narrator._normalize_lang("zz") == "en"
+    assert companion._normalize_lang("zz") == "en"

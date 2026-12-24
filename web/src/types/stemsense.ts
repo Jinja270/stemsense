@@ -1,4 +1,5 @@
 export type BlockType = "text" | "equation" | "diagram" | "table";
+export type StudyLanguageCode = "en" | "hi" | "ta" | "te" | "ml" | "bn" | "mr" | "kn";
 export type DiagramType = "flowchart" | "biology_diagram" | "circuit" | "plot" | "other";
 export type EquationDomain =
   | "algebraic_calculus"
@@ -162,12 +163,15 @@ export interface NcertSampleInfo {
   language: string;
   page_number: number;
   highlight: string;
+  collection?: "openstax" | "ncert" | string;
+  feature_tags?: string[];
 }
 
 export interface TtsVoiceInfo {
   id: string;
   label: string;
-  lang: LanguageCode;
+  short_label?: string;
+  lang: StudyLanguageCode;
   gender: "female" | "male";
   default?: boolean;
 }
@@ -206,7 +210,7 @@ export type ThemeMode = "paper" | "contrast" | "cb-safe";
 export type ReaderViewMode = "reading" | "original";
 export type NarrationMode = "teach" | "verbatim";
 export type TextScale = 100 | 115 | 130;
-export type SpeechRate = 0.8 | 1.0 | 1.15 | 1.3;
+export type SpeechRate = 0.75 | 1.0 | 1.25 | 1.5 | 1.75 | 2.0;
 
 export interface TutorGlossaryItem {
   term: string;
@@ -225,7 +229,7 @@ export interface TutorNarrationResponse {
   glossary: TutorGlossaryItem[];
   tour_steps?: TutorTourStep[];
   model: string;
-  lang: LanguageCode;
+  lang: StudyLanguageCode;
   style: "teach" | "brief" | "deep";
   cached: boolean;
   fallback: boolean;

@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Desktop launcher for STEMSense (FastAPI :8000 + Next.js :3000)."""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+import webbrowser
+
+ROOT_DIR = Path(__file__).resolve().parent
+WEB_DIR = ROOT_DIR / "web"
+LOG_PATH = ROOT_DIR / "data" / "launcher.log"
+API_URL = "http://127.0.0.1:8000/health"
+FRONTEND_URL = "http://127.0.0.1:3000"
+
+
+def _setup_logging(quiet: bool) -> object | None:
+    """Redirect stdout/stderr to data/launcher.log when running under pythonw.exe."""
+    if sys.stdout is None or sys.stderr is None or quiet:
+        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        log_file = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = log_file
+        if sys.stderr is None:
+            sys.stderr = log_file
+        return log_file
+    return None
+
+
+def _show_error_dialog(title: str, message: str) -> None:
+    """Show a native Windows error dialog when running headless under pythonw.exe."""
+    if sys.platform == "win32":
+        try:
+            MB_OK = 0x0
+            MB_ICONERROR = 0x10
+            ctypes.windll.user32.MessageBoxW(None, message, title, MB_OK | MB_ICONERROR)
+        except Exception:
+            pass
+
+
+def _venv_python(prefer_windowless: bool = False) -> str:
+    if sys.platform == "win32":
+        if prefer_windowless:
+            cand_w = ROOT_DIR / ".venv" / "Scripts" / "pythonw.exe"
+            if cand_w.is_file():
+                return str(cand_w)
+        cand = ROOT_DIR / ".venv" / "Scripts" / "python.exe"
+    else:
+        cand = ROOT_DIR / ".venv" / "bin" / "python"
+    return str(cand) if cand.is_file() else sys.executable
+
+
+def _poll_url(url: str, timeout_s: float = 45.0) -> tuple[bool, str]:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                if 200 <= resp.status < 500:
+                    return True, resp.read().decode("utf-8", errors="ignore")
+        except Exception:
+            if timeout_s <= 2.0:
+                break
+            time.sleep(0.5)
+    return False, ""
+
+
+def find_chromium_browser() -> str | None:
+    """Discover a Chromium-based browser executable for standalone --app mode."""
+    if sys.platform == "win32":
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pfx86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        local_app = os.environ.get("LocalAppData", "")
+
+        explicit_candidates = [
+            # 1. Microsoft Edge
+            os.path.join(pfx86, "Microsoft", "Edge", "Application", "msedge.exe"),
+            os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+            os.path.join(local_app, "Microsoft", "Edge", "Application", "msedge.exe") if local_app else "",
+            # 2. Google Chrome
+            os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(pfx86, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(local_app, "Google", "Chrome", "Application", "chrome.exe") if local_app else "",
+            # 3. Brave
+            os.path.join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+            os.path.join(local_app, "BraveSoftware", "Brave-Browser", "Application", "brave.exe") if local_app else "",
+        ]
+        for path in explicit_candidates:
+            if path and Path(path).is_file():
+                return path
+        for exe in ("msedge.exe", "chrome.exe", "brave.exe"):
+            found = shutil.which(exe)
+            if found:
+                return found
+    elif sys.platform == "darwin":
+        mac_candidates = [
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ]
+        for path in mac_candidates:
+            if Path(path).is_file():
+                return path
+        for exe in ("microsoft-edge", "google-chrome", "chromium", "brave-browser"):
+            found = shutil.which(exe)
+            if found:
+                return found
+    else:
+        for exe in ("microsoft-edge", "google-chrome", "chromium", "chromium-browser", "brave-browser"):
+            found = shutil.which(exe)
+            if found:
+                return found
+    return None
+
+
+def _get_app_profile_dir() -> Path:
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "STEMSense" / "AppProfile"
+    return Path.home() / ".stemsense" / "app_profile"
+
+
+def _open_app_window(url: str) -> tuple[subprocess.Popen[bytes] | None, Path | None]:
+    browser_exe = find_chromium_browser()
+    if browser_exe:
+        profile_dir = _get_app_profile_dir()
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            browser_exe,
+            f"--app={url}",
+            f"--user-data-dir={profile_dir}",
+            "--window-size=1360,860",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-background-mode",
+        ]
+        return subprocess.Popen(cmd), profile_dir
+    webbrowser.open(url)
+    return None, None
+
+
+def _has_windows_profile_process(profile_dir: Path) -> bool:
+    """Return True if any Win32_Process command line references profile_dir."""
+    if sys.platform != "win32":
+        return False
+    needle = str(profile_dir).replace("'", "''")
+    ps_cmd = (
+        "$p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
+        f"Where-Object {{ $_.CommandLine -and $_.CommandLine.IndexOf('{needle}', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }}; "
+        "if ($p) { '1' } else { '0' }"
+    )
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=creationflags,
+            check=False,
+        )
+        return res.stdout.strip().endswith("1")
+    except Exception:
+        return False
+
+
+def _wait_for_app_window(app_proc: subprocess.Popen[bytes], profile_dir: Path | None) -> None:
+    """Wait for the standalone Chromium window to close, handling launcher-shim handoff."""
+    t_start = time.monotonic()
+    app_proc.wait()
+    elapsed = time.monotonic() - t_start
+    if sys.platform == "win32" and profile_dir is not None and elapsed < 3.0:
+        # Handle Chromium launcher-shim handoff: wait while a child process owns profile_dir.
+        time.sleep(0.5)
+        while _has_windows_profile_process(profile_dir):
+            time.sleep(1.0)
+
+
+def _chime() -> None:
+    if sys.platform == "win32":
+        try:
+            import winsound
+
+            winsound.MessageBeep(winsound.MB_OK)
+            return
+        except Exception:
+            pass
+    try:
+        print("\a", end="", flush=True)
+    except Exception:
+        pass
+
+
+def _terminate_tree(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+        )
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                proc.kill()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Launch STEMSense standalone desktop app")
+    parser.add_argument(
+        "--print-browser",
+        action="store_true",
+        help="Print detected Chromium browser executable path and exit",
+    )
+    parser.add_argument(
+        "--no-console-wait",
+        action="store_true",
+        help="Quiet windowless mode suitable for pythonw.exe",
+    )
+    parser.add_argument(
+        "--console",
+        action="store_true",
+        help="Keep console output visible for debugging",
+    )
+    args = parser.parse_args(argv)
+
+    if args.print_browser:
+        browser = find_chromium_browser()
+        print(browser or "NONE")
+        return 0 if browser else 1
+
+    headless = args.no_console_wait or (
+        (sys.stdout is None or sys.stderr is None) and not args.console
+    )
+    log_file = _setup_logging(headless)
+
+    py = _venv_python(prefer_windowless=False)
+    npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
+
+    popen_kwargs: dict[str, object] = {}
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+    if log_file is not None:
+        popen_kwargs["stdout"] = log_file
+        popen_kwargs["stderr"] = log_file
+
+    api_proc: subprocess.Popen[bytes] | None = None
+    web_proc: subprocess.Popen[bytes] | None = None
+
+    try:
+        api_ready, health_body = _poll_url(API_URL, 1.5)
+        web_ready, _ = _poll_url(FRONTEND_URL, 1.5)
+
+        if not web_ready and not (WEB_DIR / ".next").is_dir():
+            print("Building STEMSense web frontend (first launch)...", flush=True)
+            build_kwargs: dict[str, object] = {"cwd": str(WEB_DIR), "check": True}
+            if sys.platform == "win32":
+                build_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if log_file is not None:
+                build_kwargs["stdout"] = log_file
+                build_kwargs["stderr"] = log_file
+            subprocess.run([npm_cmd, "run", "build"], **build_kwargs)  # type: ignore[arg-type]
+
+        if not api_ready:
+            api_proc = subprocess.Popen(
+                [py, "-m", "uvicorn", "api.app.main:app", "--host", "127.0.0.1", "--port", "8000"],
+                cwd=str(ROOT_DIR),
+                **popen_kwargs,  # type: ignore[arg-type]
+            )
+        if not web_ready:
+            web_proc = subprocess.Popen(
+                [npm_cmd, "run", "start", "--", "-H", "127.0.0.1", "-p", "3000"],
+                cwd=str(WEB_DIR),
+                **popen_kwargs,  # type: ignore[arg-type]
+            )
+
+        try:
+            api_ok, health_body = (True, health_body) if api_ready else _poll_url(API_URL, 45.0)
+            web_ok, _ = (True, "") if web_ready else _poll_url(FRONTEND_URL, 45.0)
+            if not (api_ok and web_ok):
+                msg = (
+                    "STEMSense failed to start in time.\n\n"
+                    f"API ({API_URL}): {'OK' if api_ok else 'FAILED'}\n"
+                    f"Web ({FRONTEND_URL}): {'OK' if web_ok else 'FAILED'}\n\n"
+                    f"See {LOG_PATH} for details."
+                )
+                print(msg, flush=True)
+                if headless:
+                    _show_error_dialog("STEMSense Launch Error", msg)
+                return 1
+
+            engine_label = "Groq Cloud + Edge Fallback"
+            try:
+                info = json.loads(health_body)
+                if info.get("tts_effective_provider") == "kokoro":
+                    engine_label = "Kokoro Offline"
+                elif info.get("tts_effective_provider") == "edge":
+                    engine_label = "Edge Neural TTS"
+            except Exception:
+                pass
+
+            print(f"STEMSense ready at {FRONTEND_URL} | Active TTS: {engine_label}", flush=True)
+            _chime()
+            app_proc, profile_dir = _open_app_window(FRONTEND_URL)
+            if app_proc is not None:
+                _wait_for_app_window(app_proc, profile_dir)
+            else:
+                print(
+                    "No Chromium browser found; opened default browser. Press Ctrl+C to stop STEMSense.",
+                    flush=True,
+                )
+                while (api_proc is None or api_proc.poll() is None) and (
+                    web_proc is None or web_proc.poll() is None
+                ):
+                    time.sleep(1.0)
+        except KeyboardInterrupt:
+            print("\nShutting down STEMSense...", flush=True)
+        finally:
+            if web_proc is not None:
+                _terminate_tree(web_proc)
+            if api_proc is not None:
+                _terminate_tree(api_proc)
+    except Exception as exc:
+        msg = f"STEMSense encountered a fatal error:\n\n{exc}\n\nSee {LOG_PATH} for details."
+        print(msg, flush=True)
+        if headless:
+            _show_error_dialog("STEMSense Launch Error", msg)
+        return 1
+    finally:
+        if log_file is not None:
+            try:
+                log_file.flush()
+                log_file.close()
+            except Exception:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

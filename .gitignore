@@ -16,6 +16,8 @@ web/.next/
 web/node_modules/
 models/
 data/ncert/
+data/openstax_raw/
+tmp/openstax_stress_crops/
 data/backups/
 data/stemsense.db
 data/stemsense.db-wal

@@ -14,11 +14,25 @@ import type {
   LanguageCode,
   NarrationMode,
   SpeechRate,
+  StudyLanguageCode,
   TtsVoiceInfo,
 } from "@/types/stemsense";
 
+const STUDY_LANG_OPTIONS: { code: StudyLanguageCode; label: string }[] = [
+  { code: "en", label: "English" },
+  { code: "hi", label: "हिन्दी (Hindi)" },
+  { code: "ta", label: "தமிழ் (Tamil)" },
+  { code: "te", label: "తెలుగు (Telugu)" },
+  { code: "ml", label: "മലയാളം (Malayalam)" },
+  { code: "bn", label: "বাংলা (Bengali)" },
+  { code: "mr", label: "मराठी (Marathi)" },
+  { code: "kn", label: "ಕನ್ನಡ (Kannada)" },
+];
+
 interface ReaderDockProps {
   lang: LanguageCode;
+  studyLang?: StudyLanguageCode;
+  onStudyLangChange?: (next: StudyLanguageCode) => void;
   isPlaying: boolean;
   isPaused: boolean;
   isSynthesizing: boolean;
@@ -48,13 +62,15 @@ interface ReaderDockProps {
   onContinueAfterDiagram: () => void;
 }
 
-const SPEED_OPTIONS: SpeechRate[] = [0.8, 1.0, 1.15, 1.3];
+const SPEED_OPTIONS: SpeechRate[] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
 const FOCUS_RING_CLS =
   "focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-[var(--footer-focus-ring)] focus-visible:outline-offset-2";
 
 export function ReaderDock({
   lang,
+  studyLang,
+  onStudyLangChange,
   isPlaying,
   isPaused,
   isSynthesizing,
@@ -83,7 +99,8 @@ export function ReaderDock({
   onToggleAutoPause,
   onContinueAfterDiagram,
 }: ReaderDockProps) {
-  const langVoices = voices.filter((v) => v.lang === lang);
+  const effectiveStudyLang: StudyLanguageCode = studyLang ?? lang;
+  const langVoices = voices.filter((v) => v.lang === effectiveStudyLang);
   const safeMax = Math.max(0, totalBlocks - 1);
   const displayIndex = totalBlocks > 0 ? currentBlockIndex + 1 : 0;
 
@@ -211,6 +228,23 @@ export function ReaderDock({
 
           {/* Voice, speed & auto-pause controls */}
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full lg:w-auto">
+            {onStudyLangChange && (
+              <select
+                aria-label="Study & voice language"
+                value={effectiveStudyLang}
+                onChange={(e) => {
+                  onStudyLangChange(e.target.value as StudyLanguageCode);
+                  e.currentTarget.blur();
+                }}
+                className={`min-h-8 h-8 px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold shrink-0 ${FOCUS_RING_CLS}`}
+              >
+                {STUDY_LANG_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
             <label className="inline-flex items-center gap-1.5 text-xs mono-data text-[var(--footer-muted)] flex-1 min-w-[120px] sm:flex-none">
               <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="sr-only">{lang === "hi" ? "आवाज़ चुनें" : "Select voice"}</span>
@@ -228,7 +262,7 @@ export function ReaderDock({
                 ) : (
                   langVoices.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.label}
+                      {v.short_label || v.label}
                     </option>
                   ))
                 )}
@@ -247,7 +281,7 @@ export function ReaderDock({
               >
                 {SPEED_OPTIONS.map((sp) => (
                   <option key={sp} value={String(sp)}>
-                    {sp.toFixed(sp === 1 ? 1 : sp === 1.15 ? 2 : 1)}×
+                    {sp.toFixed(sp % 1 === 0 ? 1 : sp * 10 % 1 === 0 ? 1 : 2)}×
                   </option>
                 ))}
               </select>

@@ -6,7 +6,8 @@ export type VisionProfileId =
   | "tunnel"
   | "steady"
   | "maxprint"
-  | "cbsafe";
+  | "cbsafe"
+  | "dyslexia";
 
 export interface VisionSettings {
   profile: VisionProfileId;
@@ -28,6 +29,8 @@ export interface VisionProfileDefinition {
   conditionEn: string;
   conditionHi: string;
   settings: Omit<VisionSettings, "profile" | "screenReaderMode">;
+  autoRuler?: boolean;
+  preferredFont?: "default" | "hyperlegible" | "dyslexic";
 }
 
 export const VISION_PROFILES: VisionProfileDefinition[] = [
@@ -133,6 +136,25 @@ export const VISION_PROFILES: VisionProfileDefinition[] = [
       steadyAnchors: true,
     },
   },
+  {
+    id: "dyslexia",
+    labelEn: "Dyslexia & ADHD Focus",
+    labelHi: "डिसलेक्सिया व फोकस",
+    conditionEn: "Warm cream paper, wide letter spacing, reading ruler & chunked pacing",
+    conditionHi: "गर्म क्रीम पेपर, खुला अक्षर अंतर, रीडिंग रूलर व खंडित गति",
+    autoRuler: true,
+    preferredFont: "dyslexic",
+    settings: {
+      theme: "paper",
+      fontScale: 112.5,
+      invertDiagrams: false,
+      singleColumn: true,
+      lensStyle: "band",
+      reducedMotion: true,
+      wideSpacing: true,
+      steadyAnchors: true,
+    },
+  },
 ];
 
 export const DEFAULT_VISION_SETTINGS: VisionSettings = {
@@ -171,6 +193,7 @@ export function applyVisionSettingsToDom(settings: VisionSettings): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   root.dataset.theme = settings.theme;
+  root.dataset.profile = settings.profile;
   root.style.fontSize = `${settings.fontScale}%`;
 
   if (settings.invertDiagrams) root.dataset.invertDiagrams = "true";

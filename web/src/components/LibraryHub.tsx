@@ -1,6 +1,18 @@
 "use client";
 
-import { BookOpen, Eye, FileUp, Mic, MicOff, Play, Search, Sparkles, Volume2 } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  Eye,
+  FileUp,
+  Headphones,
+  Mic,
+  MicOff,
+  Play,
+  Search,
+  Sparkles,
+  Volume2,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type LibraryCatalogItem,
@@ -12,16 +24,43 @@ import {
 } from "@/lib/parityClient";
 import { type BookShelfEntry } from "@/lib/studyTools";
 import { VISION_PROFILES, type VisionProfileId } from "@/lib/visionProfiles";
-import type { LanguageCode, NcertSampleInfo } from "@/types/stemsense";
+import type { LanguageCode, NcertSampleInfo, StudyLanguageCode } from "@/types/stemsense";
+
+const STUDY_LANG_OPTIONS: { code: StudyLanguageCode; label: string }[] = [
+  { code: "en", label: "English" },
+  { code: "hi", label: "हिन्दी (Hindi)" },
+  { code: "ta", label: "தமிழ் (Tamil)" },
+  { code: "te", label: "తెలుగు (Telugu)" },
+  { code: "ml", label: "മലയാളം (Malayalam)" },
+  { code: "bn", label: "বাংলা (Bengali)" },
+  { code: "mr", label: "मराठी (Marathi)" },
+  { code: "kn", label: "ಕನ್ನಡ (Kannada)" },
+];
+
+const QUICK_PROFILE_ORDER: Array<{
+  id: VisionProfileId;
+  labelEn: string;
+  labelHi: string;
+}> = [
+  { id: "standard", labelEn: "Standard", labelHi: "मानक" },
+  { id: "antiglare", labelEn: "Dark Anti-Glare", labelHi: "डार्क एंटी-ग्लेयर" },
+  { id: "dyslexia", labelEn: "Dyslexia & ADHD Focus", labelHi: "डिसलेक्सिया व फोकस" },
+  { id: "steady", labelEn: "Steady Reader", labelHi: "स्थिर रीडर" },
+  { id: "tunnel", labelEn: "Focus Column", labelHi: "फ़ोकस कॉलम" },
+];
 
 interface LibraryHubProps {
   lang: LanguageCode;
+  studyLang?: StudyLanguageCode;
+  onChangeStudyLang?: (next: StudyLanguageCode) => void;
   samples: NcertSampleInfo[];
   bookShelf: BookShelfEntry[];
   lastDocTitle: string;
   lastPageNumber: number;
   lastTotalPages: number;
   activeVisionProfile: VisionProfileId;
+  screenReaderMode?: boolean;
+  onToggleScreenReaderMode?: () => void;
   onChangeLang: (lang: LanguageCode) => void;
   onSelectVisionProfile: (id: VisionProfileId) => void;
   onResumeLast: () => void;
@@ -36,23 +75,131 @@ interface LibraryHubProps {
   shortcutsDisabled?: boolean;
 }
 
-function formatDisplayDocTitle(raw: string): string {
-  return raw.replace(/\.(pdf|epub|docx|pptx|html|htm|md|txt)$/i, "").trim();
+interface TtsHealthState {
+  label: string;
+  labelHi: string;
+  provider: string;
+  online: boolean;
+}
+
+function extractDocStem(raw: string): string {
+  const m = raw.match(/\b([a-z]{4}\d{3})\b/i);
+  if (m) return m[1].toLowerCase();
+  return raw
+    .replace(/\.(pdf|epub|docx|pptx|html|htm|md|txt)$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/**
+ * Remove redundant "Class X · Subject — " prefixes when the chapter title
+ * already repeats "Class X Subject", and normalize the default Wave Optics
+ * NCERT sample (`leph202`) to "Class 12 Physics · Ch 10: Wave Optics".
+ */
+const OPENSTAX_SLUG_TITLES: Record<string, string> = {
+  "openstax-wave-optics": "Wave Optics: Interference & Diffraction",
+  "openstax-dc-circuits": "DC Circuits & Kirchhoff's Rules",
+  "openstax-quantum-mechanics": "Quantum Mechanics & Wave Functions",
+  "openstax-calculus-integrals": "Derivatives & Riemann Integrals",
+  "openstax-chem-vsepr-phase": "VSEPR Geometry & Phase Diagrams",
+  "openstax-bio-central-dogma": "DNA Replication & Transcription",
+};
+
+function formatCleanBookTitle(raw: string, catalog?: LibraryCatalogItem[]): string {
+  const stripped = raw
+    .replace(/^(Continue Reading:\s*|पढ़ना जारी रखें:\s*)/i, "")
+    .replace(/\.(pdf|epub|docx|pptx|html|htm|md|txt)$/i, "")
+    .trim();
+
+  const lower = stripped.toLowerCase();
+  if (lower in OPENSTAX_SLUG_TITLES) {
+    return OPENSTAX_SLUG_TITLES[lower];
+  }
+
+  const stem = extractDocStem(stripped);
+
+  if (stem === "leph202" || (/wave optics/i.test(stripped) && /ch\s*2\b/i.test(stripped))) {
+    return "Wave Optics: Interference & Diffraction";
+  }
+
+  let candidate = stripped;
+  if (catalog && catalog.length > 0) {
+    const match = catalog.find(
+      (c) =>
+        c.doc_id.replace(/\.pdf$/i, "").toLowerCase() === stem ||
+        c.filename.replace(/\.pdf$/i, "").toLowerCase() === stem,
+    );
+    if (match) {
+      const mTitle = match.title.trim();
+      const normTitle = mTitle.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+      const normPrefix = `${match.class_level} ${match.subject}`.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+      if (match.doc_id.toLowerCase().includes("leph202") || (/ch\s*2\b/i.test(mTitle) && /physics/i.test(match.subject) && /12/.test(match.class_level))) {
+        if (/wave optics/i.test(mTitle) || match.doc_id.toLowerCase().includes("leph202")) {
+          return "Wave Optics: Interference & Diffraction";
+        }
+      }
+      candidate = normTitle.startsWith(normPrefix)
+        ? mTitle
+        : `${match.class_level} ${match.subject} · ${mTitle}`;
+    }
+  }
+
+  // Strip duplicate "Class X · Subject — Class X Subject ..." prefixes
+  const dupMatch = candidate.match(/^Class\s+(\d+)\s*[·•-]\s*([A-Za-z]+)\s*[—–-]\s*(Class\s+\1\s+\2\b.*)$/i);
+  if (dupMatch) {
+    return dupMatch[3].trim();
+  }
+
+  // Also collapse "Class 12 · Physics — Class 12 Physics · Ch 2" variants with different separators
+  const looseDup = candidate.match(/^(.+?)\s+[—–-]\s+(.+)$/);
+  if (looseDup) {
+    const leftNorm = looseDup[1].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const rightNorm = looseDup[2].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (leftNorm && rightNorm.startsWith(leftNorm)) {
+      return looseDup[2].trim();
+    }
+  }
+
+  return candidate;
+}
+
+/**
+ * Derive card badges strictly from explicit structured metadata (`subject` +
+ * `feature_tags`) — never loose substring matching across titles/highlights.
+ */
+function getStructuredSampleTags(sample: NcertSampleInfo): string[] {
+  const tags: string[] = [];
+  if (sample.subject) {
+    tags.push(sample.subject);
+  }
+  if (Array.isArray(sample.feature_tags)) {
+    for (const tag of sample.feature_tags) {
+      if (tag && !tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+        tags.push(tag);
+      }
+    }
+  }
+  return tags.slice(0, 3);
 }
 
 type LibItem =
-  | { kind: "resume"; key: string; label: string; meta: string }
-  | { kind: "sample"; key: string; label: string; meta: string; sample: NcertSampleInfo }
+  | { kind: "resume"; key: string; label: string; meta: string; cleanTitle: string }
+  | { kind: "sample"; key: string; label: string; meta: string; sample: NcertSampleInfo; tags: string[] }
   | { kind: "shelf"; key: string; label: string; meta: string; entry: BookShelfEntry };
 
 export function LibraryHub({
   lang,
+  studyLang,
+  onChangeStudyLang,
   samples,
   bookShelf,
   lastDocTitle,
   lastPageNumber,
   lastTotalPages,
   activeVisionProfile,
+  screenReaderMode = false,
+  onToggleScreenReaderMode,
   onChangeLang,
   onSelectVisionProfile,
   onResumeLast,
@@ -76,6 +223,13 @@ export function LibraryHub({
   const [showCatalog, setShowCatalog] = useState(false);
   const [subjectFilter, setSubjectFilter] = useState<string>("All");
   const [statusMsg, setStatusMsg] = useState("");
+  const [ttsHealth, setTtsHealth] = useState<TtsHealthState>({
+    label: "Kokoro Ready",
+    labelHi: "कोकोरो तैयार",
+    provider: "unknown",
+    online: true,
+  });
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -88,40 +242,79 @@ export function LibraryHub({
     fetchLibraryCatalog().then(setCatalog).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    fetch("/health")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { tts_effective_provider?: string } | null) => {
+        if (!active || !data) return;
+        const p = (data.tts_effective_provider || "").toLowerCase();
+        if (p === "kokoro") {
+          setTtsHealth({ label: "Kokoro Offline", labelHi: "कोकोरो ऑफ़लाइन", provider: "kokoro", online: true });
+        } else if (p === "groq") {
+          setTtsHealth({ label: "Groq Cloud", labelHi: "ग्रोक क्लाउड", provider: "groq", online: true });
+        } else if (p === "edge") {
+          setTtsHealth({ label: "Edge Neural", labelHi: "एज न्यूरल", provider: "edge", online: true });
+        } else {
+          setTtsHealth({ label: "TTS Ready", labelHi: "TTS तैयार", provider: p || "auto", online: true });
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setTtsHealth({ label: "TTS Ready", labelHi: "TTS तैयार", provider: "fallback", online: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const filteredCatalog = useMemo(() => {
     if (subjectFilter === "All") return catalog;
     return catalog.filter((c) => c.subject.toLowerCase() === subjectFilter.toLowerCase());
   }, [catalog, subjectFilter]);
 
   const items = useMemo<LibItem[]>(() => {
-    const cleanLastTitle = formatDisplayDocTitle(lastDocTitle);
+    const cleanLastTitle = formatCleanBookTitle(lastDocTitle, catalog);
+    const seenStems = new Set<string>([extractDocStem(lastDocTitle)]);
+    const seenTitles = new Set<string>([cleanLastTitle.toLowerCase()]);
     const list: LibItem[] = [
       {
         kind: "resume",
         key: "resume_last",
+        cleanTitle: cleanLastTitle,
         label: isHi ? `पढ़ना जारी रखें: ${cleanLastTitle}` : `Continue Reading: ${cleanLastTitle}`,
         meta: isHi
           ? `पृष्ठ ${lastPageNumber} / ${lastTotalPages}`
           : `Page ${lastPageNumber} of ${lastTotalPages}`,
       },
     ];
-    for (const s of samples) {
+    const openstaxSamples = samples.filter((s) => s.collection === "openstax");
+    const curatedSamples = openstaxSamples.length > 0 ? openstaxSamples.slice(0, 6) : samples.slice(0, 6);
+    for (const s of curatedSamples) {
+      const cleanTitle = formatCleanBookTitle(s.title, catalog);
+      seenStems.add(extractDocStem(s.sample_id));
+      seenTitles.add(cleanTitle.toLowerCase());
       list.push({
         kind: "sample",
         key: `sample_${s.sample_id}`,
-        label: s.title,
+        label: cleanTitle,
         meta: isHi
-          ? `${s.subject} · ${s.grade} · ${s.language.toUpperCase()} · पृ. ${s.page_number}`
-          : `${s.subject} · ${s.grade} · ${s.language.toUpperCase()} · P${s.page_number}`,
+          ? `${s.subject} · ${s.grade} · पृ. ${s.page_number}`
+          : `${s.subject} · ${s.grade} · P${s.page_number}`,
         sample: s,
+        tags: getStructuredSampleTags(s),
       });
     }
     for (const entry of bookShelf.slice(0, 5)) {
-      if (entry.filename === lastDocTitle) continue;
+      const stem = extractDocStem(entry.filename);
+      const cleanTitle = formatCleanBookTitle(entry.filename, catalog);
+      if (seenStems.has(stem) || seenTitles.has(cleanTitle.toLowerCase())) continue;
+      seenStems.add(stem);
+      seenTitles.add(cleanTitle.toLowerCase());
       list.push({
         kind: "shelf",
         key: `shelf_${entry.sessionId || entry.filename}`,
-        label: formatDisplayDocTitle(entry.filename),
+        label: cleanTitle,
         meta: isHi
           ? `हालिया · पृष्ठ ${entry.lastPage} / ${entry.totalPages}`
           : `Recent · Page ${entry.lastPage} of ${entry.totalPages}`,
@@ -129,7 +322,34 @@ export function LibraryHub({
       });
     }
     return list;
-  }, [bookShelf, isHi, lastDocTitle, lastPageNumber, lastTotalPages, samples]);
+  }, [bookShelf, catalog, isHi, lastDocTitle, lastPageNumber, lastTotalPages, samples]);
+
+  const resumeEntry = items[0]?.kind === "resume" ? { item: items[0], idx: 0 } : null;
+  const sampleEntries = useMemo(
+    () =>
+      items
+        .map((item, idx) => ({ item, idx }))
+        .filter((x): x is { item: Extract<LibItem, { kind: "sample" }>; idx: number } => x.item.kind === "sample"),
+    [items],
+  );
+  const shelfEntries = useMemo(
+    () =>
+      items
+        .map((item, idx) => ({ item, idx }))
+        .filter((x): x is { item: Extract<LibItem, { kind: "shelf" }>; idx: number } => x.item.kind === "shelf"),
+    [items],
+  );
+
+  const singleColumnMode =
+    activeVisionProfile === "tunnel" ||
+    activeVisionProfile === "steady" ||
+    activeVisionProfile === "dyslexia" ||
+    activeVisionProfile === "maxprint";
+
+  const progressPct = useMemo(() => {
+    if (!lastTotalPages || lastTotalPages <= 0) return 0;
+    return Math.min(100, Math.max(0, Math.round((lastPageNumber / lastTotalPages) * 100)));
+  }, [lastPageNumber, lastTotalPages]);
 
   const activateItem = useCallback(
     (item: LibItem) => {
@@ -348,7 +568,7 @@ export function LibraryHub({
 
   const handleFilePick = async (file: File) => {
     const ext = file.name.toLowerCase().split(".").pop() || "";
-    if (ext === "pdf") {
+    if (["pdf", "png", "jpg", "jpeg", "webp"].includes(ext)) {
       onUploadPdf(file);
       return;
     }
@@ -364,45 +584,101 @@ export function LibraryHub({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      {/* Clean Accessible Header */}
-      <header className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 sm:px-6 py-3">
-        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight flex items-center gap-2">
-            <BookOpen className="w-6 h-6 text-[var(--accent)]" aria-hidden="true" />
-            <span>STEMSense Library</span>
-          </h1>
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label={isHi ? "भाषा चुनें" : "Select language"}
-              className="inline-flex border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)]"
+    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] overflow-x-clip">
+      {/* Editorial Desktop Top Bar (single row on lg:, wraps on narrow/400% zoom) */}
+      <header className="border-b-[1.5px] border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 sm:px-6 py-3">
+        <div className="max-w-5xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 min-w-0">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2 whitespace-nowrap">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">
+                <BookOpen className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <span>STEMSense Library</span>
+            </h1>
+            <output
+              aria-live="polite"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-muted)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold mono-data text-[var(--ink-primary)] whitespace-nowrap shrink-0"
             >
-              <button
-                type="button"
-                onClick={() => onChangeLang("en")}
-                aria-pressed={lang === "en"}
-                className={`px-2.5 h-9 text-xs font-bold mono-data ${
-                  lang === "en" ? "bg-[var(--accent)] text-[var(--accent-ink)]" : "text-[var(--ink-primary)]"
-                }`}
+              <span
+                aria-hidden="true"
+                className="inline-block h-2 w-2 rounded-full shrink-0"
+                style={{
+                  backgroundColor: ttsHealth.online ? "var(--accent)" : "var(--warn-border)",
+                }}
+              />
+              <span>{isHi ? ttsHealth.labelHi : ttsHealth.label}</span>
+            </output>
+          </div>
+
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+            {/* Interface Language */}
+            <div className="flex items-center gap-1.5">
+              <span
+                id="ui-lang-label"
+                className="hidden sm:inline text-[11px] font-bold mono-data text-[var(--ink-secondary)]"
               >
-                EN
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeLang("hi")}
-                aria-pressed={lang === "hi"}
-                className={`px-2.5 h-9 text-xs font-bold mono-data ${
-                  lang === "hi" ? "bg-[var(--accent)] text-[var(--accent-ink)]" : "text-[var(--ink-primary)]"
-                }`}
+                {isHi ? "इंटरफ़ेस" : "Interface"}
+              </span>
+              <fieldset
+                aria-label={isHi ? "इंटरफ़ेस भाषा चुनें" : "Select interface language"}
+                className="inline-flex rounded-lg overflow-hidden border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] p-0 m-0 min-w-0"
               >
-                हिन्दी
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeLang("en")}
+                  aria-pressed={lang === "en"}
+                  className={`px-2.5 min-h-9 h-9 text-xs font-bold mono-data transition-colors ${
+                    lang === "en"
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeLang("hi")}
+                  aria-pressed={lang === "hi"}
+                  className={`px-2.5 min-h-9 h-9 text-xs font-bold mono-data transition-colors ${
+                    lang === "hi"
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  हिन्दी
+                </button>
+              </fieldset>
             </div>
+
+            {/* Voice / Study Language */}
+            {onChangeStudyLang && (
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="library-study-lang"
+                  className="hidden sm:inline text-[11px] font-bold mono-data text-[var(--ink-secondary)] whitespace-nowrap"
+                >
+                  {isHi ? "आवाज़ / अध्ययन" : "Voice / Study"}
+                </label>
+                <select
+                  id="library-study-lang"
+                  aria-label="Study & voice language"
+                  value={studyLang ?? lang}
+                  onChange={(e) => onChangeStudyLang(e.target.value as StudyLanguageCode)}
+                  className="min-h-9 h-9 px-2.5 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data"
+                >
+                  {STUDY_LANG_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={onOpenParitySuite}
-              className="h-9 px-3 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)]"
+              className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--accent-soft)] transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{isHi ? "सुइट (S)" : "Suite (S)"}</span>
@@ -416,8 +692,8 @@ export function LibraryHub({
                 setStatusMsg(help);
                 onSpeak(help);
               }}
-              className="h-9 px-3 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)]"
-              aria-label="Speak keyboard guide (0)"
+              className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--accent-soft)] transition-colors"
+              aria-label={isHi ? "सहायता (0) — कीबोर्ड गाइड सुनें" : "Keys (0) — Speak keyboard guide"}
             >
               <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{isHi ? "सहायता (0)" : "Keys (0)"}</span>
@@ -426,11 +702,14 @@ export function LibraryHub({
         </div>
       </header>
 
-      <main id="reader-main" className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* Search & Upload Primary Actions */}
-        <section aria-label={isHi ? "खोज और अपलोड" : "Search and upload"} className="flex flex-col sm:flex-row gap-2.5">
+      <main id="reader-main" className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-6">
+        {/* Aligned Search & Upload Toolbar */}
+        <section
+          aria-label={isHi ? "खोज और अपलोड" : "Search and upload"}
+          className="rounded-lg border-[1.5px] border-[var(--border-muted)] bg-[var(--bg-surface)] p-3 flex flex-col md:flex-row items-stretch md:items-center gap-2.5"
+        >
           <form
-            className="flex-1 flex gap-2"
+            className="flex-1 flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0"
             onSubmit={(e) => {
               e.preventDefault();
               void runSearch();
@@ -439,7 +718,7 @@ export function LibraryHub({
             <label htmlFor="library-search" className="sr-only">
               {isHi ? "सभी अध्यायों में खोजें" : "Search across all chapters"}
             </label>
-            <div className="relative flex-1">
+            <div className="relative flex-1 min-w-0">
               <Search
                 className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-secondary)]"
                 aria-hidden="true"
@@ -455,7 +734,7 @@ export function LibraryHub({
                     ? "सभी अध्यायों में खोजें (/) ..."
                     : "Search all chapters (/) e.g. Huygens, Snell, Ohm..."
                 }
-                className="w-full h-11 pl-9 pr-3 border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                className="w-full h-11 pl-9 pr-3 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-canvas)] text-sm text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
             <button
@@ -465,26 +744,30 @@ export function LibraryHub({
               aria-label={
                 isRecording
                   ? isHi
-                    ? "वॉइस खोज रोकें (M)"
-                    : "Stop voice search (M)"
+                    ? "रोकें — वॉइस खोज रोकें (M)"
+                    : "Stop — Stop voice search (M)"
                   : isHi
-                    ? "आवाज़ से खोजें (M)"
-                    : "Voice search by microphone (M)"
+                    ? "Mic (M) — आवाज़ से खोजें"
+                    : "Mic (M) — Voice search by microphone"
               }
               title={isRecording ? "Stop & Search (M)" : "Voice Search (M)"}
-              className={`h-11 px-3 inline-flex items-center justify-center gap-1.5 border-2 text-xs font-bold mono-data shrink-0 ${
+              className={`h-11 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 border-[1.5px] text-xs font-bold mono-data shrink-0 transition-colors ${
                 isRecording
                   ? "bg-[var(--danger-bg)] text-[var(--danger-ink)] border-[var(--danger-border)]"
                   : "bg-[var(--bg-surface)] text-[var(--ink-primary)] border-[var(--border-strong)] hover:bg-[var(--accent-soft)]"
               }`}
             >
-              {isRecording ? <MicOff className="w-4 h-4" aria-hidden="true" /> : <Mic className="w-4 h-4" aria-hidden="true" />}
+              {isRecording ? (
+                <MicOff className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Mic className="w-4 h-4" aria-hidden="true" />
+              )}
               <span className="hidden sm:inline">{isRecording ? "Stop" : "Mic (M)"}</span>
             </button>
             <button
               type="submit"
               disabled={searching}
-              className="h-11 px-4 border-2 border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold mono-data hover:opacity-90"
+              className="h-11 px-4 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold mono-data hover:opacity-90 transition-opacity shrink-0"
             >
               {searching ? "..." : isHi ? "खोजें" : "Search"}
             </button>
@@ -493,11 +776,11 @@ export function LibraryHub({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.epub,.docx,.pptx,.html,.htm,.md,.txt"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.epub,.docx,.pptx,.html,.htm,.md,.txt"
             aria-label={
               isHi
-                ? "PDF, EPUB, DOCX, PPTX, HTML, Markdown या टेक्स्ट फ़ाइल अपलोड करें"
-                : "Upload a PDF, EPUB, DOCX, PPTX, HTML, Markdown, or text file"
+                ? "PDF, फ़ोटो/वर्कशीट (PNG, JPG, WEBP), EPUB, DOCX, PPTX, HTML, Markdown या टेक्स्ट फ़ाइल अपलोड करें"
+                : "Upload a PDF, photo/worksheet (PNG, JPG, WEBP), EPUB, DOCX, PPTX, HTML, Markdown, or text file"
             }
             className="hidden"
             onChange={(e) => {
@@ -509,18 +792,82 @@ export function LibraryHub({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="h-11 px-4 inline-flex items-center justify-center gap-2 border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--accent-soft)] whitespace-nowrap"
+            className="h-11 px-4 rounded-lg inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--ink-primary)] text-[var(--bg-surface)] text-xs font-bold mono-data hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
           >
             <FileUp className="w-4 h-4" aria-hidden="true" />
-            <span>{isHi ? "फ़ाइल खोलें (U)" : "Upload File (U)"}</span>
+            <span>{isHi ? "PDF / फ़ोटो खोलें (U)" : "Upload PDF / Photo (U)"}</span>
           </button>
+        </section>
+
+        {/* Quick Accessibility Profile Strip (above the book list) */}
+        <section
+          aria-label={isHi ? "त्वरित पहुँच प्रोफ़ाइल" : "Quick accessibility profile"}
+          className="rounded-lg border border-[var(--border-muted)] bg-[var(--bg-surface)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+        >
+          <div className="flex items-center gap-1.5 text-xs font-bold mono-data text-[var(--ink-secondary)] shrink-0">
+            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{isHi ? "दृष्टि प्रोफ़ाइल" : "Accessibility Profile"}</span>
+          </div>
+          <fieldset
+            aria-label={isHi ? "दृष्टि प्रोफ़ाइल विकल्प" : "Vision profile options"}
+            className="flex flex-wrap items-center gap-1.5 border-0 p-0 m-0 min-w-0"
+          >
+            {QUICK_PROFILE_ORDER.map((item) => {
+              const def = VISION_PROFILES.find((p) => p.id === item.id);
+              const selected = !screenReaderMode && item.id === activeVisionProfile;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectVisionProfile(item.id);
+                    if (screenReaderMode && onToggleScreenReaderMode) {
+                      onToggleScreenReaderMode();
+                    }
+                    onSpeak(`Vision profile set to ${isHi ? item.labelHi : item.labelEn}.`);
+                  }}
+                  aria-pressed={selected}
+                  title={def ? (isHi ? def.conditionHi : def.conditionEn) : undefined}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold mono-data border transition-colors ${
+                    selected
+                      ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--accent-soft)]"
+                  }`}
+                >
+                  {isHi ? item.labelHi : item.labelEn}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                if (onToggleScreenReaderMode) {
+                  onToggleScreenReaderMode();
+                  const nextState = !screenReaderMode ? "ON" : "OFF";
+                  onSpeak(`Screen-Reader First mode ${nextState}.`);
+                } else {
+                  onSelectVisionProfile("standard");
+                  onSpeak("Screen-Reader First mode toggled.");
+                }
+              }}
+              aria-pressed={screenReaderMode}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold mono-data border inline-flex items-center gap-1.5 transition-colors ${
+                screenReaderMode
+                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--accent-soft)]"
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isHi ? "स्क्रीन-रीडर प्रथम" : "Screen-Reader First"}</span>
+            </button>
+          </fieldset>
         </section>
 
         {/* Live Multi-Chapter Search Results */}
         {searchHits.length > 0 && (
           <section
             aria-label={isHi ? "खोज परिणाम" : "Search results"}
-            className="border-2 border-[var(--accent)] bg-[var(--bg-surface)] p-4 space-y-2"
+            className="rounded-lg border-[1.5px] border-[var(--accent)] bg-[var(--bg-surface)] p-4 space-y-2"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold mono-data">
@@ -544,10 +891,10 @@ export function LibraryHub({
                         ? onOpenLibraryPdf(hit.doc_id, hit.page_number)
                         : onOpenSearchPage(hit.page_number)
                     }
-                    className="w-full text-left p-2.5 border border-[var(--border-muted)] bg-[var(--bg-canvas)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                    className="w-full text-left p-2.5 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-canvas)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors"
                   >
                     <div className="text-xs font-bold flex items-center justify-between gap-2">
-                      <span>{hit.doc_title}</span>
+                      <span>{formatCleanBookTitle(hit.doc_title, catalog)}</span>
                       <span className="mono-data text-[11px] font-normal text-[var(--ink-secondary)] shrink-0">
                         {hit.match_count && hit.match_count > 1
                           ? `${hit.match_count} matching pages · Starts P${hit.page_number}`
@@ -562,169 +909,287 @@ export function LibraryHub({
           </section>
         )}
 
-        {/* Single-Column Accessible Library List (Resume + NCERT + Recent) */}
-        <section aria-label={isHi ? "आपका पुस्तकालय" : "Your library"} className="space-y-2">
-          <h2 className="text-xs font-bold mono-data uppercase tracking-wider text-[var(--ink-secondary)]">
-            {isHi
-              ? "पुस्तकें और अध्याय (तीर कुंजियाँ ↑/↓ · एंटर खोलें)"
-              : "Books & Chapters (Use ↑/↓ arrows · Enter to open · 1–9 quick launch)"}
-          </h2>
-          <ul className="flex flex-col gap-2.5">
-            {items.map((item, idx) => {
-              const isResume = item.kind === "resume";
-              const isActive = idx === focusedIdx;
-              return (
-                <li key={item.key}>
-                  <button
-                    ref={(el) => {
-                      itemRefs.current[idx] = el;
-                    }}
-                    type="button"
-                    onFocus={() => setFocusedIdx(idx)}
-                    onClick={() => activateItem(item)}
-                    aria-label={`${idx + 1}. ${item.label}. ${item.meta}`}
-                    className={`w-full text-left p-4 border-2 transition-colors flex items-center justify-between gap-3 focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${
-                      isResume
-                        ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                        : isActive
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)]"
-                          : "border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--border-strong)]"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className={`mono-data text-xs font-bold px-1.5 py-0.5 border ${
-                            isResume
-                              ? "border-current/40 bg-black/15"
-                              : "border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]"
-                          }`}
-                        >
-                          {idx + 1}
-                        </span>{" "}
-                        <span className="font-bold text-base truncate">{item.label}</span>
-                      </div>
-                      <p
-                        className={`text-xs mt-1 ${
-                          isResume ? "opacity-90" : "text-[var(--ink-secondary)]"
-                        }`}
-                      >
-                        {" "}{item.meta}
-                      </p>
-                    </div>
-                    <Play className="w-5 h-5 shrink-0" aria-hidden="true" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-
-        {/* Browsable All 110 NCERT Class 11 & 12 Chapters */}
-        {catalog.length > 0 && (
-          <section
-            aria-label={isHi ? "सभी एनसीईआरटी अध्याय" : "All NCERT Class 11 and 12 chapters"}
-            className="border border-[var(--border-muted)] bg-[var(--bg-surface)] p-3.5 space-y-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xs font-bold mono-data uppercase tracking-wider text-[var(--ink-secondary)]">
-                {isHi
-                  ? `पूर्ण एनसीईआरटी पुस्तकालय (${catalog.length} अध्याय)`
-                  : `Full NCERT Library (${catalog.length} Class 11 & 12 chapters)`}
-              </h2>
+        {/* Unified Accessible Library (Hero Continue Reading + Sectioned 2-Col Grid) */}
+        <section aria-label={isHi ? "आपका पुस्तकालय" : "Your library"} className="space-y-6">
+          {/* Hero "Continue Reading" Card (Item 1) */}
+          {resumeEntry && (
+            <div>
               <button
+                ref={(el) => {
+                  itemRefs.current[resumeEntry.idx] = el;
+                }}
                 type="button"
-                aria-expanded={showCatalog}
-                onClick={() => setShowCatalog((v) => !v)}
-                className="px-2.5 py-1 text-xs font-bold mono-data border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)]"
+                onFocus={() => setFocusedIdx(resumeEntry.idx)}
+                onClick={() => activateItem(resumeEntry.item)}
+                className="w-full text-left p-5 sm:p-6 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:opacity-95 transition-opacity focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
               >
-                {showCatalog ? (isHi ? "छिपाएँ" : "Hide") : isHi ? "सभी देखें" : "Browse All"}
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="mono-data text-xs font-bold px-2 py-0.5 rounded border border-current/40 bg-black/15">
+                      1
+                    </span>{" "}
+                    <span className="text-xs font-bold mono-data uppercase tracking-wider opacity-90">
+                      {isHi ? "पढ़ना जारी रखें" : "Continue Reading"}
+                    </span>
+                  </div>
+                  <div className="text-lg sm:text-xl font-bold leading-snug break-words">
+                    {resumeEntry.item.cleanTitle}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 max-w-md">
+                    <span className="text-xs font-bold mono-data opacity-95 whitespace-nowrap">
+                      {resumeEntry.item.meta}
+                    </span>
+                    <div
+                      aria-hidden="true"
+                      className="flex-1 min-w-24 h-1.5 rounded-full bg-current/25 overflow-hidden"
+                    >
+                      <div
+                        className="h-full rounded-full bg-current transition-all"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-bold mono-data border border-current/40 bg-black/15 shrink-0 self-start sm:self-center whitespace-nowrap"
+                >
+                  <span>{isHi ? "पढ़ना जारी रखें" : "Resume Reading"}</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </span>
               </button>
             </div>
-            {showCatalog && (
-              <>
-                <div
-            role="group"
-            aria-label={isHi ? "दृष्टि प्रोफ़ाइल विकल्प" : "Vision profile options"}
-            className="flex flex-wrap gap-1.5"
-          >
-                  {["All", "Physics", "Chemistry", "Biology", "Math"].map((sub) => (
-                    <button
-                      key={sub}
-                      type="button"
-                      onClick={() => setSubjectFilter(sub)}
-                      aria-pressed={subjectFilter === sub}
-                      className={`px-2.5 py-1 text-xs font-bold mono-data border ${
-                        subjectFilter === sub
-                          ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                          : "border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
-                      }`}
-                    >
-                      {sub}
-                    </button>
-                  ))}
-                </div>
-                <ul className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
-                  {filteredCatalog.map((item) => (
-                    <li key={item.doc_id}>
+          )}
+
+          {/* Curated STEM Chapters (2-col grid on desktop, 1-col on narrow / focus profiles) */}
+          {sampleEntries.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xs font-bold mono-data uppercase tracking-wider text-[var(--ink-secondary)]">
+                  {isHi ? "प्रमुख ओपनस्टैक्स स्टेम अध्याय" : "Curated OpenStax STEM Chapters"}
+                </h2>
+                <span className="text-[11px] mono-data text-[var(--ink-secondary)]">
+                  {isHi ? "↑/↓ तीर · एंटर खोलें · 1–9 तेज़" : "↑/↓ Arrows · Enter open · 1–9 quick launch"}
+                </span>
+              </div>
+              <ul
+                className={
+                  singleColumnMode
+                    ? "grid grid-cols-1 gap-3.5"
+                    : "grid grid-cols-1 md:grid-cols-2 gap-3.5"
+                }
+              >
+                {sampleEntries.map(({ item, idx }) => {
+                  const isActive = idx === focusedIdx;
+                  return (
+                    <li key={item.key} className="min-w-0">
+                      <button
+                        ref={(el) => {
+                          itemRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        onFocus={() => setFocusedIdx(idx)}
+                        onClick={() => activateItem(item)}
+                        aria-label={`${idx + 1}. ${item.label}. ${item.meta}`}
+                        className={`w-full h-full text-left p-4 rounded-lg border-[1.5px] transition-colors flex flex-col justify-between gap-3 focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] ${
+                          isActive
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)]"
+                            : "border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--border-strong)]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3 min-w-0">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                aria-hidden="true"
+                                className="mono-data text-xs font-bold px-1.5 py-0.5 rounded border border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] shrink-0"
+                              >
+                                {idx + 1}
+                              </span>
+                              <span className="font-bold text-sm sm:text-base leading-snug break-words">
+                                {item.label}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[var(--ink-secondary)]">{item.meta}</p>
+                          </div>
+                          <Play
+                            className="w-4 h-4 text-[var(--accent)] shrink-0 mt-1"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-1.5" aria-hidden="true">
+                          {item.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-2 py-0.5 rounded-md text-[11px] font-bold mono-data border border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          {/* Recent User Books / Shelf */}
+          {shelfEntries.length > 0 && (
+            <div className="space-y-2.5">
+              <h2 className="text-xs font-bold mono-data uppercase tracking-wider text-[var(--ink-secondary)]">
+                {isHi ? "हालिया पुस्तकें" : "Recent Books"}
+              </h2>
+              <ul
+                className={
+                  singleColumnMode
+                    ? "grid grid-cols-1 gap-3.5"
+                    : "grid grid-cols-1 md:grid-cols-2 gap-3.5"
+                }
+              >
+                {shelfEntries.map(({ item, idx }) => {
+                  const isActive = idx === focusedIdx;
+                  const entryProgress =
+                    item.entry.totalPages > 0
+                      ? Math.min(100, Math.max(0, Math.round((item.entry.lastPage / item.entry.totalPages) * 100)))
+                      : 0;
+                  return (
+                    <li key={item.key} className="min-w-0">
+                      <button
+                        ref={(el) => {
+                          itemRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        onFocus={() => setFocusedIdx(idx)}
+                        onClick={() => activateItem(item)}
+                        aria-label={`${idx + 1}. ${item.label}. ${item.meta}`}
+                        className={`w-full h-full text-left p-4 rounded-lg border-[1.5px] transition-colors flex flex-col justify-between gap-2.5 focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] ${
+                          isActive
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)]"
+                            : "border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--border-strong)]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3 min-w-0">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                aria-hidden="true"
+                                className="mono-data text-xs font-bold px-1.5 py-0.5 rounded border border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] shrink-0"
+                              >
+                                {idx + 1}
+                              </span>
+                              <span className="font-bold text-sm sm:text-base leading-snug break-words">
+                                {item.label}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[var(--ink-secondary)]">{item.meta}</p>
+                          </div>
+                          <Play
+                            className="w-4 h-4 text-[var(--accent)] shrink-0 mt-1"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden"
+                        >
+                          <div
+                            className="h-full rounded-full bg-[var(--accent)]"
+                            style={{ width: `${entryProgress}%` }}
+                          />
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </section>
+
+        {/* Open-License Attribution Footer + Browse All / Upload */}
+        <footer
+          aria-label={isHi ? "ओपन-लाइसेंस श्रेय और पुस्तकालय" : "Open-license attribution and library"}
+          className="rounded-lg border border-[var(--border-muted)] bg-[var(--bg-surface)] p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <p className="text-xs mono-data text-[var(--ink-secondary)]">
+              OpenStax STEM Collection · Access for free at openstax.org · CC BY-NC-SA 4.0
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {catalog.length > 0 && (
+                <button
+                  type="button"
+                  aria-expanded={showCatalog}
+                  onClick={() => setShowCatalog((v) => !v)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold mono-data border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)] transition-colors"
+                >
+                  {showCatalog
+                    ? isHi
+                      ? "छिपाएँ"
+                      : "Hide"
+                    : isHi
+                      ? `सभी देखें (${catalog.length})`
+                      : `Browse All (${catalog.length})`}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold mono-data border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90 transition-opacity"
+              >
+                {isHi ? "अपलोड (U)" : "Upload PDF (U)"}
+              </button>
+            </div>
+          </div>
+          {catalog.length > 0 && showCatalog && (
+            <>
+              <fieldset
+                aria-label={isHi ? "विषय फ़िल्टर" : "Subject filter"}
+                className="flex flex-wrap gap-1.5 border-0 p-0 m-0 min-w-0"
+              >
+                {["All", "Physics", "Chemistry", "Biology", "Math"].map((sub) => (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => setSubjectFilter(sub)}
+                    aria-pressed={subjectFilter === sub}
+                    className={`px-3 py-1 rounded-full text-xs font-bold mono-data border transition-colors ${
+                      subjectFilter === sub
+                        ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                        : "border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    {sub}
+                  </button>
+                ))}
+              </fieldset>
+              <ul className="max-h-72 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-2 pr-1">
+                {filteredCatalog.map((item) => {
+                  const cleanTitle = formatCleanBookTitle(
+                    `${item.class_level} · ${item.subject} — ${item.title}`,
+                    catalog,
+                  );
+                  return (
+                    <li key={item.doc_id} className="min-w-0">
                       <button
                         type="button"
                         onClick={() => onOpenLibraryPdf(item.doc_id, 1)}
-                        className="w-full text-left px-3 py-2 border border-[var(--border-muted)] bg-[var(--bg-canvas)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] flex items-center justify-between gap-2 text-xs"
+                        className="w-full text-left px-3 py-2 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-canvas)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] flex items-center justify-between gap-2 text-xs transition-colors"
                       >
-                        <span className="font-bold truncate">
-                          {item.class_level} · {item.subject} — {item.title}
-                        </span>
+                        <span className="font-bold truncate">{cleanTitle}</span>
                         <span className="mono-data text-[var(--ink-secondary)] shrink-0">
                           {Math.max(1, Math.round(item.size_kb / 1024))} MB
                         </span>
                       </button>
                     </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </section>
-        )}
-
-        {/* Non-blocking Vision Profile Quick-Strip */}
-        <section
-          aria-label={isHi ? "दृष्टि प्रोफ़ाइल" : "Quick vision profile"}
-          className="border border-[var(--border-muted)] bg-[var(--bg-surface)] p-3.5 space-y-2"
-        >
-          <div className="flex items-center gap-1.5 text-xs font-bold mono-data text-[var(--ink-secondary)]">
-            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isHi ? "वैकल्पिक दृष्टि प्रोफ़ाइल" : "Optional Vision Profile (no setup required)"}</span>
-          </div>
-          <div
-            role="group"
-            aria-label={isHi ? "दृष्टि प्रोफ़ाइल विकल्प" : "Vision profile options"}
-            className="flex flex-wrap gap-1.5"
-          >
-            {VISION_PROFILES.slice(0, 6).map((p) => {
-              const selected = p.id === activeVisionProfile;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectVisionProfile(p.id);
-                    onSpeak(`Vision profile set to ${isHi ? p.labelHi : p.labelEn}.`);
-                  }}
-                  aria-pressed={selected}
-                  className={`px-2.5 py-1.5 text-xs font-bold mono-data border ${
-                    selected
-                      ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                      : "border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  {isHi ? p.labelHi : p.labelEn}
-                </button>
-              );
-            })}
-          </div>
-        </section>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </footer>
 
         {/* Live screen-reader status region */}
         <div aria-live="polite" aria-atomic="true" className="sr-only">

@@ -1,0 +1,99 @@
+{
+  "name": "Ghci",
+  "lang": "en",
+  "description": "",
+  "exclude_dirs": [],
+  "modules": [
+    {
+      "title": "Project Root",
+      "desc": "",
+      "include": [
+        "launch_stemsense.py"
+      ]
+    },
+    {
+      "title": "API",
+      "desc": "",
+      "include": [
+        "api/app/__init__.py",
+        "api/app/config.py",
+        "api/app/groq_pool.py",
+        "api/app/main.py",
+        "api/app/pipeline.py",
+        "api/app/routes_parity.py",
+        "api/app/samples.py",
+        "api/app/schemas.py"
+      ]
+    },
+    {
+      "title": "Accessibility",
+      "desc": "",
+      "include": [
+        "api/app/accessibility/*"
+      ]
+    },
+    {
+      "title": "Extract",
+      "desc": "",
+      "include": [
+        "api/app/extract/*"
+      ]
+    },
+    {
+      "title": "Ingest",
+      "desc": "",
+      "include": [
+        "api/app/ingest/*"
+      ]
+    },
+    {
+      "title": "Storage",
+      "desc": "",
+      "include": [
+        "api/app/storage/*"
+      ]
+    },
+    {
+      "title": "Tts",
+      "desc": "",
+      "include": [
+        "api/app/tts/*"
+      ]
+    },
+    {
+      "title": "Tutor",
+      "desc": "",
+      "include": [
+        "api/app/tutor/*"
+      ]
+    },
+    {
+      "title": "Verify",
+      "desc": "",
+      "include": [
+        "api/app/verify/*"
+      ]
+    },
+    {
+      "title": "Chrome Stemsense",
+      "desc": "",
+      "include": [
+        "extensions/chrome-stemsense/*"
+      ]
+    },
+    {
+      "title": "Scripts",
+      "desc": "",
+      "include": [
+        "scripts/*"
+      ]
+    },
+    {
+      "title": "Web",
+      "desc": "",
+      "include": [
+        "web/*"
+      ]
+    }
+  ]
+}

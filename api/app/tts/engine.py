@@ -34,6 +34,8 @@ __all__ = [
     "TtsResult",
     "WordTiming",
     "get_cached_audio_path",
+    "get_effective_tts_provider",
+    "is_kokoro_runtime_ready",
     "list_supported_voices",
     "resolve_voice",
     "resolve_voice_async",
@@ -236,11 +238,30 @@ SUPPORTED_VOICES: tuple[dict[str, Any], ...] = (
         "default": False,
         "fallback": "hi-IN-SwaraNeural",
     },
+    # Regional Indian Edge Neural TTS voices
+    {"id": "ta-IN-PallaviNeural", "label": "Pallavi (Tamil, Edge Neural)", "short_label": "Pallavi (Tamil)", "lang": "ta", "locale": "ta-IN", "gender": "Female", "default": True, "fallback": "ta-IN-ValluvarNeural"},
+    {"id": "ta-IN-ValluvarNeural", "label": "Valluvar (Tamil, Edge Neural)", "short_label": "Valluvar (Tamil)", "lang": "ta", "locale": "ta-IN", "gender": "Male", "default": False, "fallback": "ta-IN-PallaviNeural"},
+    {"id": "te-IN-ShrutiNeural", "label": "Shruti (Telugu, Edge Neural)", "short_label": "Shruti (Telugu)", "lang": "te", "locale": "te-IN", "gender": "Female", "default": True, "fallback": "te-IN-MohanNeural"},
+    {"id": "te-IN-MohanNeural", "label": "Mohan (Telugu, Edge Neural)", "short_label": "Mohan (Telugu)", "lang": "te", "locale": "te-IN", "gender": "Male", "default": False, "fallback": "te-IN-ShrutiNeural"},
+    {"id": "ml-IN-SobhanaNeural", "label": "Sobhana (Malayalam, Edge Neural)", "short_label": "Sobhana (Malayalam)", "lang": "ml", "locale": "ml-IN", "gender": "Female", "default": True, "fallback": "ml-IN-MidhunNeural"},
+    {"id": "ml-IN-MidhunNeural", "label": "Midhun (Malayalam, Edge Neural)", "short_label": "Midhun (Malayalam)", "lang": "ml", "locale": "ml-IN", "gender": "Male", "default": False, "fallback": "ml-IN-SobhanaNeural"},
+    {"id": "bn-IN-TanishaaNeural", "label": "Tanishaa (Bengali, Edge Neural)", "short_label": "Tanishaa (Bengali)", "lang": "bn", "locale": "bn-IN", "gender": "Female", "default": True, "fallback": "bn-IN-BashkarNeural"},
+    {"id": "bn-IN-BashkarNeural", "label": "Bashkar (Bengali, Edge Neural)", "short_label": "Bashkar (Bengali)", "lang": "bn", "locale": "bn-IN", "gender": "Male", "default": False, "fallback": "bn-IN-TanishaaNeural"},
+    {"id": "mr-IN-AarohiNeural", "label": "Aarohi (Marathi, Edge Neural)", "short_label": "Aarohi (Marathi)", "lang": "mr", "locale": "mr-IN", "gender": "Female", "default": True, "fallback": "mr-IN-ManoharNeural"},
+    {"id": "mr-IN-ManoharNeural", "label": "Manohar (Marathi, Edge Neural)", "short_label": "Manohar (Marathi)", "lang": "mr", "locale": "mr-IN", "gender": "Male", "default": False, "fallback": "mr-IN-AarohiNeural"},
+    {"id": "kn-IN-SapnaNeural", "label": "Sapna (Kannada, Edge Neural)", "short_label": "Sapna (Kannada)", "lang": "kn", "locale": "kn-IN", "gender": "Female", "default": True, "fallback": "kn-IN-GaganNeural"},
+    {"id": "kn-IN-GaganNeural", "label": "Gagan (Kannada, Edge Neural)", "short_label": "Gagan (Kannada)", "lang": "kn", "locale": "kn-IN", "gender": "Male", "default": False, "fallback": "kn-IN-SapnaNeural"},
 )
 
 DEFAULT_VOICES: dict[str, str] = {
     "en": "kokoro:af_heart",
     "hi": "kokoro:hf_alpha",
+    "ta": "ta-IN-PallaviNeural",
+    "te": "te-IN-ShrutiNeural",
+    "ml": "ml-IN-SobhanaNeural",
+    "bn": "bn-IN-TanishaaNeural",
+    "mr": "mr-IN-AarohiNeural",
+    "kn": "kn-IN-SapnaNeural",
 }
 
 _VOICE_MAP: dict[str, dict[str, Any]] = {v["id"]: v for v in SUPPORTED_VOICES}
@@ -374,10 +395,15 @@ class TtsResult:
         }
 
 
+_SUPPORTED_LANGS = ("en", "hi", "ta", "te", "ml", "bn", "mr", "kn")
+
+
 def _normalize_lang(lang: str | None) -> str:
     if not lang:
         return "en"
-    return "hi" if lang.strip().lower().startswith("hi") else "en"
+    raw = lang.strip().lower()
+    prefix = raw.split("-")[0].split("_")[0]
+    return prefix if prefix in _SUPPORTED_LANGS else "en"
 
 
 def _clamp_rate(rate: float) -> float:
@@ -389,18 +415,81 @@ def _format_edge_rate(rate: float) -> str:
     return f"{pct:+d}%"
 
 
-def list_supported_voices() -> list[dict[str, Any]]:
-    """Return curated English and Hindi neural voice definitions."""
-    return [dict(v) for v in SUPPORTED_VOICES]
+def is_kokoro_runtime_ready() -> bool:
+    """Return True if kokoro_onnx is importable and local INT8 model files exist."""
+    try:
+        import importlib.util
+
+        if importlib.util.find_spec("kokoro_onnx") is None:
+            return False
+    except Exception:
+        return False
+    return (KOKORO_MODEL_DIR / KOKORO_ONNX_FILE).is_file() and (
+        KOKORO_MODEL_DIR / KOKORO_VOICES_FILE
+    ).is_file()
 
 
-def _pick_candidate_voice(lang: str, voice: str | None) -> str:
+def get_effective_tts_provider(preferred: str | None = None) -> str:
+    """Resolve effective primary TTS provider ('kokoro', 'groq', or 'edge')."""
+    if preferred is None:
+        try:
+            from api.app.config import get_settings
+
+            preferred = get_settings().TTS_PREFERRED_PROVIDER
+        except Exception:
+            preferred = "auto"
+    pref = str(preferred or "auto").strip().lower()
+    if pref == "edge":
+        return "edge"
+    if pref == "groq":
+        return "groq"
+    if pref == "kokoro":
+        return "kokoro"
+    return "kokoro" if is_kokoro_runtime_ready() else "groq"
+
+
+def _default_voice_for_provider(norm_lang: str, provider: str) -> str:
+    if provider == "edge":
+        if norm_lang == "en":
+            return "en-US-AvaMultilingualNeural"
+        if norm_lang == "hi":
+            return "hi-IN-SwaraNeural"
+        return DEFAULT_VOICES.get(norm_lang, "en-US-AvaMultilingualNeural")
+    if provider == "groq":
+        if norm_lang == "en":
+            return "orpheus:hannah"
+        if norm_lang == "hi":
+            return "hi-IN-SwaraNeural"
+        return DEFAULT_VOICES.get(norm_lang, "en-US-AvaMultilingualNeural")
+    return DEFAULT_VOICES.get(norm_lang, "kokoro:af_heart")
+
+
+def list_supported_voices(preferred_provider: str | None = None) -> list[dict[str, Any]]:
+    """Return curated neural voice definitions ordered for the active TTS provider."""
+    provider = get_effective_tts_provider(preferred_provider)
+    out: list[dict[str, Any]] = []
+    for v in SUPPORTED_VOICES:
+        if provider in {"groq", "edge"} and v.get("provider") == "kokoro":
+            continue
+        item = dict(v)
+        item_lang = str(item.get("lang", "en"))
+        item["default"] = item["id"] == _default_voice_for_provider(item_lang, provider)
+        out.append(item)
+    return out
+
+
+def _pick_candidate_voice(
+    lang: str,
+    voice: str | None,
+    preferred_provider: str | None = None,
+) -> str:
     norm_lang = _normalize_lang(lang)
+    provider = get_effective_tts_provider(preferred_provider)
     if voice:
         cleaned = voice.strip()
         if cleaned in _VOICE_MAP or cleaned in _FALLBACK_IDS:
             return cleaned
-    return DEFAULT_VOICES[norm_lang]
+    return _default_voice_for_provider(norm_lang, provider)
 
 
 def resolve_voice(lang: str = "en", voice: str | None = None) -> str:

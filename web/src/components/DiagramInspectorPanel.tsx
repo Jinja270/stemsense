@@ -45,6 +45,30 @@ interface DiagramInspectorPanelProps {
   onContinueReading: () => void;
   onReturnToPage: () => void;
   onExploreStateChange?: (exploring: boolean) => void;
+  onSonifyBlock?: (block: PageBlock) => void;
+  onOpenTactileSvg?: (block: PageBlock) => void;
+  onOpenMathBraille?: (block: PageBlock) => void;
+}
+
+function parseClockAnchor(step?: TutorTourStep | null): { x: number; y: number; label: string } | null {
+  if (!step) return null;
+  const text = `${step.title} ${step.narration}`.toLowerCase();
+  const clockMatch = text.match(/\b(1[0-2]|[1-9])\s*(?:o['’]?clock)\b/);
+  if (clockMatch) {
+    const hour = Number(clockMatch[1]) % 12;
+    const angle = ((hour * 30 - 90) * Math.PI) / 180;
+    return {
+      x: Math.round(50 + 34 * Math.cos(angle)),
+      y: Math.round(50 + 34 * Math.sin(angle)),
+      label: `${clockMatch[1]} o'clock`,
+    };
+  }
+  if (/\bcenter\b|\bcentre\b|\bmiddle\b/.test(text)) return { x: 50, y: 50, label: "Center" };
+  if (/\btop\b|\bupper\b/.test(text)) return { x: 50, y: 18, label: "Top" };
+  if (/\bbottom\b|\blower\b/.test(text)) return { x: 50, y: 82, label: "Bottom" };
+  if (/\bleft\b/.test(text)) return { x: 18, y: 50, label: "Left" };
+  if (/\bright\b/.test(text)) return { x: 82, y: 50, label: "Right" };
+  return null;
 }
 
 function buildDeduplicatedChipLabels(
@@ -93,6 +117,9 @@ export function DiagramInspectorPanel({
   onContinueReading,
   onReturnToPage,
   onExploreStateChange,
+  onSonifyBlock,
+  onOpenTactileSvg,
+  onOpenMathBraille,
 }: DiagramInspectorPanelProps) {
   const panelBaseId = useId();
   const [zoom, setZoom] = useState(1);
@@ -494,6 +521,34 @@ export function DiagramInspectorPanel({
                   <Contrast className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{lang === "hi" ? "उलट" : "Invert"}</span>
                 </button>
+                {onSonifyBlock && (
+                  <button
+                    type="button"
+                    onClick={() => onSonifyBlock(block)}
+                    className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] text-xs mono-data font-bold"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{lang === "hi" ? "ध्वनि" : "Sonify"}</span>
+                  </button>
+                )}
+                {onOpenTactileSvg && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenTactileSvg(block)}
+                    className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] text-xs mono-data font-bold"
+                  >
+                    <span>{lang === "hi" ? "टैक्टाइल SVG" : "Tactile SVG"}</span>
+                  </button>
+                )}
+                {onOpenMathBraille && block.block_type === "equation" && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenMathBraille(block)}
+                    className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] text-xs mono-data font-bold"
+                  >
+                    <span>{lang === "hi" ? "नेमेथ ब्रेल" : "Nemeth & Math Tree"}</span>
+                  </button>
+                )}
                 {zoom > 1 && (
                   <button
                     type="button"
@@ -507,7 +562,7 @@ export function DiagramInspectorPanel({
               </div>
             </div>
 
-            <div className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-auto h-[156px] flex items-center justify-center p-1.5">
+            <div className="relative border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-auto min-h-[240px] max-h-[42vh] flex items-center justify-center p-1.5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={cropUrl}
@@ -523,10 +578,49 @@ export function DiagramInspectorPanel({
                 }
                 className={
                   zoom === 1
-                    ? "max-h-[142px] w-auto max-w-full object-contain block select-none"
+                    ? "max-h-[38vh] w-auto max-w-full object-contain block select-none"
                     : "max-w-full h-auto block select-none"
                 }
               />
+              {(() => {
+                const anchor = isTourActive
+                  ? parseClockAnchor(tourSteps[activeTourStepIndex] ?? null)
+                  : null;
+                if (!anchor) return null;
+                return (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                  >
+                    <svg
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                      className="w-full h-full"
+                    >
+                      <circle
+                        cx={anchor.x}
+                        cy={anchor.y}
+                        r="5.5"
+                        fill="var(--accent)"
+                        fillOpacity="0.22"
+                        stroke="var(--accent)"
+                        strokeWidth="1.5"
+                      />
+                      <circle
+                        cx={anchor.x}
+                        cy={anchor.y}
+                        r="2"
+                        fill="var(--accent)"
+                      />
+                    </svg>
+                    <span className="absolute bottom-2 left-2 px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-[10px] font-bold">
+                      {lang === "hi"
+                        ? `चरण ${activeTourStepIndex + 1}/${tourSteps.length} · ${anchor.label}`
+                        : `Step ${activeTourStepIndex + 1}/${tourSteps.length} · ${anchor.label}`}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -730,7 +824,7 @@ export function DiagramInspectorPanel({
               <button
                 type="button"
                 onClick={onPrevTourStep}
-                aria-label={lang === "hi" ? "पिछला चरण (1)" : "Previous step (1)"}
+                aria-label={lang === "hi" ? "1 — पिछला चरण" : "1 — Previous step"}
                 className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] mono-data text-xs font-bold"
               >
                 <SkipBack className="w-3.5 h-3.5" aria-hidden="true" />
@@ -739,7 +833,7 @@ export function DiagramInspectorPanel({
               <button
                 type="button"
                 onClick={onRepeatTourStep}
-                aria-label={lang === "hi" ? "चरण दोहराएँ (2)" : "Repeat step (2)"}
+                aria-label={lang === "hi" ? "2 — चरण दोहराएँ" : "2 — Repeat step"}
                 className={`min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] mono-data text-xs font-bold ${
                   isActiveSpeechNode
                     ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
@@ -752,7 +846,7 @@ export function DiagramInspectorPanel({
               <button
                 type="button"
                 onClick={onNextTourStep}
-                aria-label={lang === "hi" ? "अगला चरण (3)" : "Next step (3)"}
+                aria-label={lang === "hi" ? "3 — अगला चरण" : "3 — Next step"}
                 className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] mono-data text-xs font-bold"
               >
                 <span>3</span>

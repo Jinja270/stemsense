@@ -512,3 +512,63 @@ def test_skip_timestamps_passes_flag_and_reuses_full_cache(tmp_path: Path, monke
     assert fast.cache_key != full.cache_key
     assert fast_reused.cache_key == full.cache_key
     assert fast_reused.cached is True
+
+
+def test_regional_indian_languages_normalize_and_resolve_defaults() -> None:
+    from api.app.tts.engine import DEFAULT_VOICES, _normalize_lang, list_supported_voices
+
+    expected = {
+        "ta": "ta-IN-PallaviNeural",
+        "te": "te-IN-ShrutiNeural",
+        "ml": "ml-IN-SobhanaNeural",
+        "bn": "bn-IN-TanishaaNeural",
+        "mr": "mr-IN-AarohiNeural",
+        "kn": "kn-IN-SapnaNeural",
+    }
+    voices = list_supported_voices()
+    for code, default_voice in expected.items():
+        assert _normalize_lang(code) == code
+        assert _normalize_lang(f"{code}-IN") == code
+        assert DEFAULT_VOICES[code] == default_voice
+        assert any(v["id"] == default_voice and v["lang"] == code for v in voices)
+    assert _normalize_lang("xx-UNKNOWN") == "en"
+
+
+def test_groq_preferred_provider_selects_orpheus_and_edge(monkeypatch) -> None:
+    from api.app.tts.engine import _pick_candidate_voice, list_supported_voices
+
+    assert _pick_candidate_voice("en", None, preferred_provider="groq") == "orpheus:hannah"
+    assert _pick_candidate_voice("hi", None, preferred_provider="groq") == "hi-IN-SwaraNeural"
+    assert _pick_candidate_voice("ta", None, preferred_provider="groq") == "ta-IN-PallaviNeural"
+    voices = list_supported_voices(preferred_provider="groq")
+    assert all(v.get("provider") != "kokoro" for v in voices)
+    assert any(v["id"] == "orpheus:hannah" and v["default"] is True for v in voices)
+
+
+def test_hardware_probe_stage1_and_env_update(tmp_path: Path) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "hardware_probe",
+        Path(__file__).resolve().parents[1] / "scripts" / "hardware_probe.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    s1 = mod.run_stage1(tmp_path)
+    assert isinstance(s1["passed"], bool)
+    assert s1["cpu_cores"] >= 1
+    assert s1["free_disk_mb"] > 0
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("GROQ_API_KEY=keep_me\n", encoding="utf-8")
+    mod.update_env_tts_provider("groq", env_file)
+    text = env_file.read_text(encoding="utf-8")
+    assert "GROQ_API_KEY=keep_me" in text
+    assert "TTS_PREFERRED_PROVIDER=groq" in text
+    mod.update_env_tts_provider("kokoro", env_file)
+    text2 = env_file.read_text(encoding="utf-8")
+    assert "GROQ_API_KEY=keep_me" in text2
+    assert "TTS_PREFERRED_PROVIDER=kokoro" in text2
+    assert text2.count("TTS_PREFERRED_PROVIDER=") == 1

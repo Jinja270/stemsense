@@ -76,8 +76,21 @@ export function isVoiceCommandsSupported(): boolean {
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
 }
 
+import type { StudyLanguageCode } from "@/types/stemsense";
+
+const SPEECH_RECOGNITION_LOCALES: Record<StudyLanguageCode, string> = {
+  en: "en-IN",
+  hi: "hi-IN",
+  ta: "ta-IN",
+  te: "te-IN",
+  ml: "ml-IN",
+  bn: "bn-IN",
+  mr: "mr-IN",
+  kn: "kn-IN",
+};
+
 export function createVoiceCommandListener(
-  lang: "en" | "hi",
+  lang: StudyLanguageCode,
   onCommand: (cmd: VoiceCommandAction, rawText: string) => void,
   onStatus?: (msg: string) => void
 ): { start: () => void; stop: () => void } {
@@ -102,7 +115,7 @@ export function createVoiceCommandListener(
       rec = new Ctor();
       rec.continuous = true;
       rec.interimResults = false;
-      rec.lang = lang === "hi" ? "hi-IN" : "en-IN";
+      rec.lang = SPEECH_RECOGNITION_LOCALES[lang] ?? "en-IN";
       rec.onresult = (ev) => {
         for (let i = lastIdx; i < ev.results.length; i += 1) {
           const item = ev.results[i];

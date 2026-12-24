@@ -38,7 +38,6 @@ export function MathView({
     return (
       <code
         lang={lang}
-        role="math"
         aria-label={spokenLabel || `Equation: ${latex}`}
         tabIndex={displayMode ? 0 : undefined}
         className={`mono-data text-sm px-2 py-1 border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] ${displayMode ? "block overflow-x-auto" : ""} ${className}`}
@@ -50,9 +49,8 @@ export function MathView({
 
   if (displayMode) {
     return (
-      <div
+      <section
         lang={lang}
-        role="region"
         aria-label={spokenLabel || "Equation"}
         tabIndex={0}
         className={`overflow-x-auto max-w-full ${className}`}

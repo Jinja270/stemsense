@@ -46,6 +46,7 @@ interface TextbookPageViewProps {
   isPlaying: boolean;
   onSelectBlock: (block: PageBlock, wordIndex?: number) => void;
   onInspectBlock: (block: PageBlock, focusTree?: boolean) => void;
+  onOpenMathBraille?: (block: PageBlock) => void;
 }
 
 function getFallbackLang(
@@ -79,9 +80,11 @@ export function TextbookPageView({
   isPlaying,
   onSelectBlock,
   onInspectBlock,
+  onOpenMathBraille,
 }: TextbookPageViewProps) {
   const [pageZoom, setPageZoom] = useState(1);
   const [invertPage, setInvertPage] = useState(false);
+  const [flatTables, setFlatTables] = useState<Record<string, boolean>>({});
   const blockRefs = useRef<Map<string, HTMLElement>>(new Map());
   const activeWordIndexRef = useRef(activeWordIndex);
   activeWordIndexRef.current = activeWordIndex;
@@ -217,8 +220,7 @@ export function TextbookPageView({
               />
 
               {/* Live Bounding-Box Highlight Overlays */}
-              <div
-                role="region"
+              <section
                 className="absolute inset-0 pointer-events-none"
                 aria-label={lang === "hi" ? "पृष्ठ क्षेत्र चिह्न" : "Active reading region highlights"}
               >
@@ -282,7 +284,7 @@ export function TextbookPageView({
                     </button>
                   );
                 })}
-              </div>
+              </section>
             </div>
           ) : (
             <div className="border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-center">
@@ -667,6 +669,56 @@ export function TextbookPageView({
                         <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{lang === "hi" ? "पंक्तियाँ सुनें" : "Explore Rows"}</span>
                       </button>
+                      {block.table.headers.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            aria-pressed={Boolean(flatTables[block.block_id])}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFlatTables((prev) => ({
+                                ...prev,
+                                [block.block_id]: !prev[block.block_id],
+                              }));
+                            }}
+                            className="min-h-8 inline-flex items-center gap-1 px-2.5 py-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0"
+                          >
+                            {flatTables[block.block_id]
+                              ? lang === "hi"
+                                ? "ग्रिड दृश्य"
+                                : "Grid View"
+                              : lang === "hi"
+                                ? "फ़्लैट दृश्य"
+                                : "Flat View"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const esc = (v: string) =>
+                                `"${String(v ?? "").replaceAll('"', '""')}"`;
+                              const lines = [
+                                block.table!.headers.map(esc).join(","),
+                                ...block.table!.rows.map((r) => r.map(esc).join(",")),
+                              ];
+                              const blob = new Blob([lines.join("\r\n")], {
+                                type: "text/csv;charset=utf-8;",
+                              });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = url;
+                              a.download = `${block.block_id}.csv`;
+                              document.body.appendChild(a);
+                              a.click();
+                              a.remove();
+                              URL.revokeObjectURL(url);
+                            }}
+                            className="min-h-8 inline-flex items-center gap-1 px-2.5 py-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0"
+                          >
+                            {lang === "hi" ? "CSV डाउनलोड" : "Download CSV"}
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -687,6 +739,19 @@ export function TextbookPageView({
                         ? "इस तालिका को अभी पढ़ा नहीं जा सका (एपीआई सीमा या अस्थायी त्रुटि)। मूल पृष्ठ छवि देखने के लिए 'Original Page' चुनें या थोड़ी देर बाद पुनः प्रयास करें।"
                         : "This table could not be extracted right now (temporary API rate limit). Switch to Original Page to inspect it, or retry in a moment."}
                     </div>
+                  ) : flatTables[block.block_id] ? (
+                    <ol className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] divide-y divide-[var(--border-muted)] text-sm text-[var(--ink-primary)]">
+                      {block.table.rows.map((row, rIdx) => (
+                        <li key={rIdx} className="px-3.5 py-2.5 leading-relaxed">
+                          <span className="font-bold mono-data">
+                            {lang === "hi" ? `पंक्ति ${rIdx + 1}` : `Row ${rIdx + 1}`} —{" "}
+                          </span>
+                          {row
+                            .map((cell, cIdx) => `${block.table!.headers[cIdx] ?? `Col ${cIdx + 1}`}: ${cell || "—"}`)
+                            .join("; ")}
+                        </li>
+                      ))}
+                    </ol>
                   ) : (
                     <div className="overflow-x-auto border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)]">
                       <table className="w-full text-left border-collapse">
@@ -778,11 +843,25 @@ export function TextbookPageView({
                     <span className="mono-data text-xs font-bold text-[var(--ink-secondary)]">
                       {block.source_crop?.caption_text || (lang === "hi" ? "समीकरण" : "Equation")}
                     </span>
-                    <VerificationBadge
-                      verification={block.verification}
-                      lang={lang}
-                      showWarnings={false}
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <VerificationBadge
+                        verification={block.verification}
+                        lang={lang}
+                        showWarnings={false}
+                      />
+                      {onOpenMathBraille && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenMathBraille(block);
+                          }}
+                          className="min-h-8 inline-flex items-center gap-1 px-2.5 py-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0"
+                        >
+                          {lang === "hi" ? "नेमेथ व गणित ट्री" : "Nemeth & Math Tree"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div lang={eqLang} className="py-2 text-xl sm:text-2xl text-[var(--ink-primary)]">
                     <MathView
@@ -824,10 +903,9 @@ export function TextbookPageView({
 
             // Standard textbook paragraph or caption (teacher text in Teach: AI mode, raw text in Verbatim mode)
             return (
-              <div
+              <section
                 key={block.block_id}
                 ref={setBlockRef(block.block_id)}
-                role="button"
                 tabIndex={0}
                 onClick={() => onSelectBlock(block, 0)}
                 onKeyDown={makeBlockKeyHandler(block)}
@@ -854,7 +932,7 @@ export function TextbookPageView({
                   />
                 </p>
                 {renderTutorMeta(tutorNote)}
-              </div>
+              </section>
             );
           })
         )}

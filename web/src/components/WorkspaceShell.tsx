@@ -102,6 +102,7 @@ import {
 import type {
   DocumentAnalysisResponse,
   LanguageCode,
+  StudyLanguageCode,
   NarrationMode,
   NcertSampleInfo,
   PageBlock,
@@ -277,6 +278,19 @@ export function WorkspaceShell() {
   const voiceListenerRef = useRef<{ start: () => void; stop: () => void } | null>(null);
 
   // Audio & TTS state
+  const [studyLang, setStudyLang] = useState<StudyLanguageCode>("en");
+  const studyLangRef = useRef<StudyLanguageCode>("en");
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("stemsense.study_lang.v1") as StudyLanguageCode | null;
+      if (saved && ["en", "hi", "ta", "te", "ml", "bn", "mr", "kn"].includes(saved)) {
+        setStudyLang(saved);
+        studyLangRef.current = saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [voices, setVoices] = useState<TtsVoiceInfo[]>(DEFAULT_VOICES);
   const [selectedVoice, setSelectedVoice] = useState<string>(getDefaultVoice("en", DEFAULT_VOICES));
   const [rate, setRate] = useState<SpeechRate>(1.0);
@@ -340,6 +354,7 @@ export function WorkspaceShell() {
   const [numberShortcutsOn, setNumberShortcutsOn] = useState(true);
 
   const controllerRef = useRef<UnifiedSpeechController | null>(null);
+  const prefetchedBlockKeyRef = useRef<string>("");
   const continuousRef = useRef(false);
   const playRequestIdRef = useRef(0);
   const pageLoadSeqRef = useRef(0);
@@ -681,6 +696,15 @@ export function WorkspaceShell() {
     } else if (found.settings.lensStyle === "band") {
       setMagnifierOpen(true);
       magnifierOpenRef.current = true;
+    }
+    if (found.preferredFont) {
+      applyAccessibleFont(found.preferredFont);
+    }
+    if (found.autoRuler) {
+      setReadingRuler(true);
+    }
+    if (id === "dyslexia") {
+      setNarrationMode("teach");
     }
     const label = langRef.current === "hi" ? found.labelHi : found.labelEn;
     setStatusMessage(
@@ -1083,6 +1107,32 @@ export function WorkspaceShell() {
             rate: rateRef.current,
             skipTimestamps: true,
           }).catch(() => {});
+        }
+
+        // 1-block-ahead TTS audio prefetch (skipped in screenReaderMode)
+        if (!visionSettings.screenReaderMode && continuous) {
+          try {
+            const curIdx = blocksRef.current.findIndex((b) => b.block_id === block.block_id);
+            const nextBlk = curIdx >= 0 ? blocksRef.current[curIdx + 1] : undefined;
+            if (nextBlk) {
+              const pKey = `${nextBlk.block_id}|${studyLangRef.current}|${voiceRef.current}|${rateRef.current}`;
+              if (prefetchedBlockKeyRef.current !== pKey) {
+                const nextText = buildSpeechTextForBlock(nextBlk, studyLangRef.current === "hi" ? "hi" : "en");
+                if (nextText.trim()) {
+                  prefetchedBlockKeyRef.current = pKey;
+                  void synthesizeSpeech({
+                    text: nextText,
+                    lang: studyLangRef.current,
+                    voice: voiceRef.current,
+                    rate: rateRef.current,
+                    skipTimestamps: true,
+                  }).catch(() => {});
+                }
+              }
+            }
+          } catch {
+            // Best-effort prefetch only
+          }
         }
 
         const beginMainBlockSpeech = () => {
@@ -1830,6 +1880,13 @@ export function WorkspaceShell() {
       stopPlayback(true);
       langRef.current = nextLang;
       setLang(nextLang);
+      studyLangRef.current = nextLang;
+      setStudyLang(nextLang);
+      try {
+        window.localStorage.setItem("stemsense.study_lang.v1", nextLang);
+      } catch {
+        // ignore
+      }
       const nextVoice = getDefaultVoice(nextLang, voicesRef.current);
       voiceRef.current = nextVoice;
       setSelectedVoice(nextVoice);
@@ -2256,7 +2313,7 @@ export function WorkspaceShell() {
       langRef.current = prefs.lang;
     }
     if (typeof prefs.rate === "number" && Number.isFinite(prefs.rate)) {
-      const allowedRates: SpeechRate[] = [0.8, 1.0, 1.15, 1.3];
+      const allowedRates: SpeechRate[] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
       const closestRate = allowedRates.reduce((best, cur) =>
         Math.abs(cur - (prefs.rate as number)) < Math.abs(best - (prefs.rate as number)) ? cur : best
       );
@@ -2359,7 +2416,7 @@ export function WorkspaceShell() {
     setStatusMessage(onMsg);
     speakAnnouncement(onMsg);
     const listener = createVoiceCommandListener(
-      langRef.current,
+      studyLangRef.current,
       (action, raw) => {
         setStatusMessage(
           langRef.current === "hi" ? `कमांड सुना: ${raw}` : `Voice command: "${raw}"`
@@ -2751,6 +2808,13 @@ export function WorkspaceShell() {
       const nextLang: LanguageCode = sample.language.toLowerCase().startsWith("hi") ? "hi" : "en";
       langRef.current = nextLang;
       setLang(nextLang);
+      studyLangRef.current = nextLang;
+      setStudyLang(nextLang);
+      try {
+        window.localStorage.setItem("stemsense.study_lang.v1", nextLang);
+      } catch {
+        // ignore
+      }
       const nextVoice = getDefaultVoice(nextLang, voicesRef.current);
       voiceRef.current = nextVoice;
       setSelectedVoice(nextVoice);
@@ -2882,11 +2946,12 @@ export function WorkspaceShell() {
   }, [speakAnnouncement]);
 
   const handleCycleRate = useCallback(() => {
-    const rates: SpeechRate[] = [0.8, 1.0, 1.15, 1.3];
+    const rates: SpeechRate[] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
     const idx = rates.indexOf(rateRef.current);
     const next = rates[(idx + 1) % rates.length];
     rateRef.current = next;
     setRate(next);
+    controllerRef.current?.setPlaybackRate(next);
     setStatusMessage(
       langRef.current === "hi" ? `वाचन गति: ${next} गुना।` : `Speech speed: ${next}x.`
     );
@@ -3672,7 +3737,13 @@ export function WorkspaceShell() {
       if (isTextTypingInput) {
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey) return;
+      // In screenReaderMode (NVDA/JAWS Browse Mode), require Alt+Shift+<key> so bare single keys never collide.
+      if (visionSettings.screenReaderMode) {
+        if (!(e.altKey && e.shiftKey)) return;
+      } else if (e.altKey) {
+        return;
+      }
 
       const insideTree = Boolean(target?.closest('[role="tree"]'));
 
@@ -3713,7 +3784,7 @@ export function WorkspaceShell() {
 
       const digit = getNumberKeyDigit(e.code, e.key);
       if (digit === null) {
-        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (!e.ctrlKey && !e.metaKey && (!e.altKey || (visionSettings.screenReaderMode && e.shiftKey))) {
           const lower = e.key.toLowerCase();
           if (lower === "h") {
             e.preventDefault();
@@ -3941,16 +4012,49 @@ export function WorkspaceShell() {
     <>
       <LibraryHub
         lang={lang}
+        studyLang={studyLang}
+        onChangeStudyLang={(next) => {
+          studyLangRef.current = next;
+          setStudyLang(next);
+          try {
+            window.localStorage.setItem("stemsense.study_lang.v1", next);
+          } catch {
+            // ignore
+          }
+          const nextVoice = getDefaultVoice(next, voicesRef.current);
+          voiceRef.current = nextVoice;
+          setSelectedVoice(nextVoice);
+        }}
         samples={samples}
         bookShelf={bookShelf}
         lastDocTitle={bookSession?.filename || doc.filename || "Wave Optics"}
         lastPageNumber={bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}
         lastTotalPages={bookSession?.totalPages || doc.page_count || doc.pages.length || 1}
         activeVisionProfile={visionSettings.profile}
+        screenReaderMode={visionSettings.screenReaderMode}
+        onToggleScreenReaderMode={() => {
+          const next = !visionSettings.screenReaderMode;
+          updateVisionSetting({
+            screenReaderMode: next,
+            lensStyle: next ? "off" : visionSettings.lensStyle,
+            reducedMotion: next ? true : visionSettings.reducedMotion,
+          });
+          if (next) {
+            setMagnifierOpen(false);
+            magnifierOpenRef.current = false;
+          }
+        }}
         shortcutsDisabled={!numberShortcutsOn}
         onChangeLang={(next) => {
           setLang(next);
           langRef.current = next;
+          studyLangRef.current = next;
+          setStudyLang(next);
+          try {
+            window.localStorage.setItem("stemsense.study_lang.v1", next);
+          } catch {
+            // ignore
+          }
         }}
         onSelectVisionProfile={(id) => applyVisionProfile(id)}
         onResumeLast={() => {
@@ -4158,8 +4262,8 @@ export function WorkspaceShell() {
               aria-pressed={magnifierOpen}
               aria-label={
                 lang === "hi"
-                  ? "HD मैग्निफायर चालू या बंद करें"
-                  : "Toggle HD reading magnifier"
+                  ? "लेंस — HD मैग्निफायर चालू या बंद करें"
+                  : "Lens — Toggle HD reading magnifier"
               }
               title={
                 lang === "hi"
@@ -4177,6 +4281,7 @@ export function WorkspaceShell() {
             </button>
 
             {/* Segmented Language Toggle */}
+            {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
             <div
               role="group"
               aria-label={lang === "hi" ? "भाषा" : "Language"}
@@ -4312,10 +4417,14 @@ export function WorkspaceShell() {
                 setParityTab("math");
                 setParityOpen(true);
               }}
-              aria-label="Open STEMSense Parity Suite (Math Tree, Braille Display, BANA Tactile SVG, Import, Search, Account)"
+              aria-label={
+                lang === "hi"
+                  ? "ब्रेल व निर्यात — Math Tree, Braille Display, BANA Tactile SVG, Import, Search, Account"
+                  : "Braille & Export — Math Tree, Braille Display, BANA Tactile SVG, Import, Search, Account"
+              }
               className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 whitespace-nowrap"
             >
-              <span className="hidden sm:inline">{lang === "hi" ? "सुइट" : "Suite"}</span>
+              <span className="hidden sm:inline">{lang === "hi" ? "ब्रेल व निर्यात" : "Braille & Export"}</span>
               <span className="sm:hidden" aria-hidden="true">★</span>
             </button>
             <button
@@ -4361,6 +4470,7 @@ export function WorkspaceShell() {
 
       {/* Upload Popover (fixed top-right so it always renders whether opened from header or Menu 0) */}
       {uploadOpen && (
+        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
         <div
           id="upload-popover"
           ref={uploadPopoverRef}
@@ -4414,6 +4524,7 @@ export function WorkspaceShell() {
 
       {/* Samples Popover (fixed top-right so it always renders whether opened from header or Menu 0) */}
       {samplesOpen && (
+        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
         <div
           id="samples-popover"
           ref={samplesPopoverRef}
@@ -4484,6 +4595,7 @@ export function WorkspaceShell() {
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             {/* View Mode Toggle: Reading View vs Original Page */}
+            {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
             <div
               role="group"
               aria-label={lang === "hi" ? "पृष्ठ दृश्य चुनें" : "Page view mode"}
@@ -4610,7 +4722,7 @@ export function WorkspaceShell() {
                     key={p.page_number}
                     type="button"
                     aria-current={i === pageIdx ? "page" : undefined}
-                    aria-label={lang === "hi" ? `पृष्ठ ${p.page_number}` : `Page ${p.page_number}`}
+                    aria-label={lang === "hi" ? `P${p.page_number} — पृष्ठ ${p.page_number}` : `P${p.page_number} — Page ${p.page_number}`}
                     onClick={() => {
                       stopPlayback(true);
                       setPageIdx(i);
@@ -4834,6 +4946,12 @@ export function WorkspaceShell() {
                 isPlaying={isPlaying}
                 onSelectBlock={handleSelectBlockFromPage}
                 onInspectBlock={handleInspectBlock}
+                onOpenMathBraille={(blk) => {
+                  setInspectedBlockId(blk.block_id);
+                  captureFocus();
+                  setParityTab("math");
+                  setParityOpen(true);
+                }}
               />
             </div>
 
@@ -4886,6 +5004,23 @@ export function WorkspaceShell() {
                 onContinueReading={handleContinueAfterDiagram}
                 onReturnToPage={() => {
                   (document.getElementById("reader-main") as HTMLElement | null)?.focus();
+                }}
+                onSonifyBlock={(blk) => {
+                  const desc = sonifyBlock(blk, langRef.current);
+                  setStatusMessage(desc);
+                  void speakAnnouncement(desc);
+                }}
+                onOpenTactileSvg={(blk) => {
+                  setInspectedBlockId(blk.block_id);
+                  captureFocus();
+                  setParityTab("tactile");
+                  setParityOpen(true);
+                }}
+                onOpenMathBraille={(blk) => {
+                  setInspectedBlockId(blk.block_id);
+                  captureFocus();
+                  setParityTab("math");
+                  setParityOpen(true);
                 }}
               />
             </div>
@@ -4968,9 +5103,53 @@ export function WorkspaceShell() {
         </div>
       )}
 
+      {/* Live Speech & Audio-Cue Caption Bar (visual dual-sensory support; aria-live="off" avoids double-speak) */}
+      <div
+        aria-live="off"
+        data-caption-bar="true"
+        className="shrink-0 border-t border-[var(--border-muted)] bg-[var(--bg-chrome)] px-3 sm:px-5 py-1.5 flex items-center justify-between gap-2 text-xs"
+      >
+        <div className="min-w-0 flex-1 flex items-center gap-2 truncate">
+          <span className="mono-data font-bold uppercase px-1.5 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shrink-0">
+            {lang === "hi" ? "कैप्शन" : "Caption"}
+          </span>
+          <span className="truncate text-[var(--ink-primary)]">
+            {statusMessage || (lang === "hi" ? "पढ़ने के लिए तैयार।" : "Ready to read.")}
+          </span>
+        </div>
+        <button
+          type="button"
+          aria-pressed={voiceCmdsOn}
+          onClick={() => setVoiceCmdsOn((v) => !v)}
+          className={`shrink-0 min-h-7 px-2 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold whitespace-nowrap transition-colors ${
+            voiceCmdsOn
+              ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+              : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+          }`}
+        >
+          {lang === "hi"
+            ? `वॉइस (V): ${voiceCmdsOn ? "चालू" : "बंद"}`
+            : `Voice (V): ${voiceCmdsOn ? "ON" : "OFF"}`}
+        </button>
+      </div>
+
       {/* Bottom Sticky Synchronized Playback Dock */}
       <ReaderDock
         lang={lang}
+        studyLang={studyLang}
+        onStudyLangChange={(next) => {
+          stopPlayback(true);
+          studyLangRef.current = next;
+          setStudyLang(next);
+          try {
+            window.localStorage.setItem("stemsense.study_lang.v1", next);
+          } catch {
+            // ignore
+          }
+          const nextVoice = getDefaultVoice(next, voicesRef.current);
+          voiceRef.current = nextVoice;
+          setSelectedVoice(nextVoice);
+        }}
         isPlaying={isPlaying}
         isPaused={isPaused}
         isSynthesizing={isSynthesizing}
@@ -5041,6 +5220,7 @@ export function WorkspaceShell() {
       <AskPageDialog
         open={askOpen}
         lang={lang}
+        studyLang={studyLang}
         pageKey={`${doc.session_id}:${currentPage?.page_number ?? 0}`}
         pageContext={pageContext}
         activeBlockText={
@@ -5113,6 +5293,7 @@ export function WorkspaceShell() {
       <QuizDialog
         open={quizOpen}
         lang={lang}
+        studyLang={studyLang}
         pageContext={pageContext}
         onClose={() => {
           const wasPageComplete = pageCompleteRef.current;

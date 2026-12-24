@@ -1,6 +1,6 @@
 import type {
-  LanguageCode,
   PageBlock,
+  StudyLanguageCode,
   TutorNarrationResponse,
 } from "@/types/stemsense";
 
@@ -29,7 +29,7 @@ function setTutorCache(key: string, value: TutorNarrationResponse): void {
 
 function makeBaseBlockCacheKey(
   blockId: string,
-  lang: LanguageCode,
+  lang: StudyLanguageCode,
   style: "teach" | "brief" | "deep"
 ): string {
   return `block|${blockId}|${lang}|${style}`;
@@ -68,7 +68,7 @@ export function buildPageContext(blocks: PageBlock[], maxChars = 2400): string {
 export interface FetchTutorOptions {
   block: PageBlock;
   pageContext: string;
-  lang: LanguageCode;
+  lang: StudyLanguageCode;
   style?: "teach" | "brief" | "deep";
   nodeLabel?: string;
   nodeDetail?: string;
@@ -164,7 +164,7 @@ export async function fetchTutorNarration(
         glossary: Array.isArray(data.glossary) ? data.glossary : [],
         tour_steps: Array.isArray(data.tour_steps) ? data.tour_steps : [],
         model: typeof data.model === "string" ? data.model : "",
-        lang: data.lang === "hi" ? "hi" : "en",
+        lang: data.lang === "hi" || data.lang === "ta" || data.lang === "te" || data.lang === "ml" || data.lang === "bn" || data.lang === "mr" || data.lang === "kn" ? data.lang : "en",
         style: data.style === "brief" || data.style === "deep" ? data.style : "teach",
         cached: Boolean(data.cached),
         fallback: Boolean(data.fallback),
@@ -190,7 +190,7 @@ export async function fetchTutorNarration(
 
 export async function fetchPageTutorNarrations(
   blocks: PageBlock[],
-  lang: LanguageCode,
+  lang: StudyLanguageCode,
   style: "teach" | "brief" | "deep" = "teach",
   signal?: AbortSignal
 ): Promise<Record<string, TutorNarrationResponse>> {
@@ -214,7 +214,10 @@ export async function fetchPageTutorNarrations(
       if (!data) continue;
       const narration = typeof data.narration === "string" ? data.narration.trim() : "";
       if (!narration) continue;
-      const resolvedLang: LanguageCode = data.lang === "hi" ? "hi" : "en";
+      const resolvedLang =
+        data.lang === "hi" || data.lang === "ta" || data.lang === "te" || data.lang === "ml" || data.lang === "bn" || data.lang === "mr" || data.lang === "kn"
+          ? data.lang
+          : "en";
       const resolvedStyle: "teach" | "brief" | "deep" =
         data.style === "brief" || data.style === "deep" ? data.style : style;
       const normalized: TutorNarrationResponse = {

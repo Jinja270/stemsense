@@ -387,18 +387,21 @@ export function ParitySuiteModal({
   };
 
   return (
-    <div
-      role="dialog"
+    <dialog
+      open
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--backdrop)] p-3"
-      onClick={onClose}
+      className="fixed inset-0 z-50 m-0 h-full w-full max-w-none max-h-none border-0 bg-transparent flex items-center justify-center p-3"
     >
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 bg-[var(--backdrop)]"
+      />
       <div
         ref={dialogRef}
         onKeyDown={(e) => trapTabKey(e, dialogRef.current)}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xl overflow-hidden"
+        className="relative z-10 w-full max-w-4xl max-h-[90vh] flex flex-col border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xl overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b-2 border-[var(--border-strong)] bg-[var(--bg-subtle)]">
           <div className="flex items-center gap-2">
@@ -1114,12 +1117,12 @@ export function ParitySuiteModal({
         </div>
 
         <div className="px-4 py-2 border-t border-[var(--border-muted)] bg-[var(--bg-subtle)] text-xs font-mono flex justify-between gap-2">
-          <span role="status" aria-live="polite" aria-atomic="true">
+          <output aria-live="polite" aria-atomic="true">
             {statusMsg || "Ready"}
-          </span>
+          </output>
           <span className="text-[var(--ink-secondary)] shrink-0">Esc to close</span>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

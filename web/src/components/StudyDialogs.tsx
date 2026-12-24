@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { playEarcon } from "@/lib/audioCues";
-import type { LanguageCode } from "@/types/stemsense";
+import type { LanguageCode, StudyLanguageCode } from "@/types/stemsense";
 
 export interface QuizQuestionItem {
   question: string;
@@ -33,6 +33,7 @@ export interface AskHistoryItem {
 interface AskPageDialogProps {
   open: boolean;
   lang: LanguageCode;
+  studyLang?: StudyLanguageCode;
   pageContext: string;
   pageKey?: string;
   activeBlockText: string;
@@ -159,6 +160,7 @@ function pickSupportedAudioMime(): { mimeType: string; ext: string } {
 export function AskPageDialog({
   open,
   lang,
+  studyLang,
   pageContext,
   pageKey,
   activeBlockText,
@@ -190,6 +192,8 @@ export function AskPageDialog({
   const historySeqRef = useRef(0);
 
   const langRef = useRef(lang);
+  const studyLangRef = useRef<StudyLanguageCode>(studyLang ?? lang);
+  studyLangRef.current = studyLang ?? lang;
   const pageContextRef = useRef(pageContext);
   const activeBlockTextRef = useRef(activeBlockText);
   const onSpeakTextRef = useRef(onSpeakText);
@@ -308,7 +312,7 @@ export function AskPageDialog({
             question: clean,
             page_context: curPageContext,
             active_block_text: curActiveBlockText,
-            lang: curLang,
+            lang: studyLangRef.current ?? curLang,
           }),
         });
         if (!res.ok) {
@@ -514,6 +518,7 @@ export function AskPageDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
       <div
         ref={dialogRef}
         role="dialog"
@@ -561,7 +566,7 @@ export function AskPageDialog({
               type="button"
               onClick={() => setShowHistory((v) => !v)}
               aria-expanded={showHistory}
-              aria-label={lang === "hi" ? "पिछले प्रश्न देखें (1)" : "Toggle question history (1)"}
+              aria-keyshortcuts="1"
               className={`min-h-8 h-8 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold whitespace-nowrap transition-colors ${
                 showHistory
                   ? "bg-[var(--accent)] text-[var(--accent-ink)]"
@@ -571,8 +576,8 @@ export function AskPageDialog({
               <History className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
                 {lang === "hi"
-                  ? `इतिहास ${history.length} (1)`
-                  : `History ${history.length} (1)`}
+                  ? `इतिहास (${history.length}) · कुंजी 1`
+                  : `History (${history.length}) · Key 1`}
               </span>
             </button>
             <button
@@ -653,6 +658,23 @@ export function AskPageDialog({
               )}
               <span>{lang === "hi" ? "पूछें" : "Ask"}</span>
             </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(lang === "hi"
+              ? ["सरल भाषा में समझाएँ", "दैनिक जीवन का उदाहरण", "संभावित परीक्षा प्रश्न"]
+              : ["Explain simpler", "Real-world analogy", "Likely exam question"]
+            ).map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={isLoading || isTranscribing}
+                onClick={() => void submitQuestion(chip)}
+                className="min-h-8 px-2.5 py-1 border border-[var(--border-muted)] bg-[var(--bg-plate)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] text-xs font-medium transition-colors disabled:opacity-40"
+              >
+                {chip}
+              </button>
+            ))}
           </div>
 
           {isRecording && (
@@ -757,6 +779,7 @@ export function AskPageDialog({
 interface QuizDialogProps {
   open: boolean;
   lang: LanguageCode;
+  studyLang?: StudyLanguageCode;
   pageContext: string;
   onClose: () => void;
   onSpeakText: (text: string) => void;
@@ -800,6 +823,7 @@ function formatQuizScoreSummary(score: number, total: number, lang: LanguageCode
 export function QuizDialog({
   open,
   lang,
+  studyLang,
   pageContext,
   onClose,
   onSpeakText,
@@ -841,7 +865,7 @@ export function QuizDialog({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({ page_context: pageContext, lang, count: 2 }),
+      body: JSON.stringify({ page_context: pageContext, lang: studyLang ?? lang, count: 2 }),
     })
       .then(async (r) => {
         if (!r.ok) {
@@ -949,6 +973,7 @@ export function QuizDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -1180,6 +1205,7 @@ export function JumpPageDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
       <form
         ref={dialogRef}
         role="dialog"

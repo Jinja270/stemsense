@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { useEffect } from "react";
 
@@ -53,12 +55,12 @@ export default function ErrorBoundary({ error, reset }: ErrorBoundaryProps) {
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
             Retry
           </button>
-          <a
+          <Link
             href="/"
             className="min-h-10 px-4 inline-flex items-center border-[1.5px] border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold text-sm hover:bg-[var(--bg-subtle)]"
           >
             Reload App
-          </a>
+          </Link>
         </div>
       </section>
     </main>

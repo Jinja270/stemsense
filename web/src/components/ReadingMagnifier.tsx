@@ -412,8 +412,7 @@ export function ReadingMagnifier({
 
   if (lensStyle === "band") {
     return (
-      <div
-        role="region"
+      <section
         aria-label={lang === "hi" ? "स्थिर बड़ा प्रिंट पठन पट्टी" : "Stationary large-print reading band"}
         className="shrink-0 w-full border-t-[3px] border-[var(--accent)] bg-[var(--bg-surface)] px-4 sm:px-6 py-2.5 z-40"
       >
@@ -485,15 +484,14 @@ export function ReadingMagnifier({
             </button>
           </div>
         </div>
-      </div>
+      </section>
     );
   }
 
   return (
     <>
       {/* Compact floating zoom pill anchored top-right (zero layout height consumed) */}
-      <div
-        role="region"
+      <section
         aria-label={lang === "hi" ? "मैग्निफायर नियंत्रण" : "Magnifying glass controls"}
         className="fixed top-[68px] right-4 z-[95] flex items-center gap-1 border-2 border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 py-1 text-[var(--ink-primary)]"
       >
@@ -535,7 +533,7 @@ export function ReadingMagnifier({
         >
           <X className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
-      </div>
+      </section>
 
       {/* Realistic Floating Optical Magnifying Glass (sits strictly between header and footer dock) */}
       <div

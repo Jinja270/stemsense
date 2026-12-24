@@ -324,3 +324,12 @@ input[type="range"].reader-progress:focus-visible::-moz-range-thumb {
   word-spacing: 0.14em;
   line-height: 1.85;
 }
+
+/* Dyslexia & ADHD Focus warm cream paper override (WCAG AAA >= 7:1 contrast) */
+[data-profile="dyslexia"] {
+  --bg-canvas: #F9F1DC;
+  --bg-surface: #FDF6E3;
+  --bg-subtle: #F3E8C8;
+  --ink-primary: #14191F;
+  --ink-secondary: #374151;
+}

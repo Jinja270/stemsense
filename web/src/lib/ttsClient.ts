@@ -1,11 +1,30 @@
 import { loadPronunciationMap } from "@/lib/studyTools";
 import type {
-  LanguageCode,
   SpeechRate,
+  StudyLanguageCode,
   TtsResponse,
   TtsVoiceInfo,
   TtsWordTiming,
 } from "@/types/stemsense";
+
+const STUDY_LANGS = new Set<StudyLanguageCode>(["en", "hi", "ta", "te", "ml", "bn", "mr", "kn"]);
+
+export function normalizeStudyLang(raw?: string | null): StudyLanguageCode {
+  if (!raw) return "en";
+  const prefix = raw.trim().toLowerCase().split("-")[0].split("_")[0] as StudyLanguageCode;
+  return STUDY_LANGS.has(prefix) ? prefix : "en";
+}
+
+export const REGIONAL_DEFAULT_VOICES: Record<StudyLanguageCode, string> = {
+  en: "kokoro:af_heart",
+  hi: "kokoro:hf_alpha",
+  ta: "ta-IN-PallaviNeural",
+  te: "te-IN-ShrutiNeural",
+  ml: "ml-IN-SobhanaNeural",
+  bn: "bn-IN-TanishaaNeural",
+  mr: "mr-IN-AarohiNeural",
+  kn: "kn-IN-SapnaNeural",
+};
 
 export const DEFAULT_VOICES: TtsVoiceInfo[] = [
   {
@@ -94,27 +113,42 @@ export const DEFAULT_VOICES: TtsVoiceInfo[] = [
     lang: "hi",
     gender: "male",
   },
+  { id: "ta-IN-PallaviNeural", label: "Pallavi (Tamil, Edge Neural)", short_label: "Pallavi (Tamil)", lang: "ta", gender: "female", default: true },
+  { id: "ta-IN-ValluvarNeural", label: "Valluvar (Tamil, Edge Neural)", short_label: "Valluvar (Tamil)", lang: "ta", gender: "male" },
+  { id: "te-IN-ShrutiNeural", label: "Shruti (Telugu, Edge Neural)", short_label: "Shruti (Telugu)", lang: "te", gender: "female", default: true },
+  { id: "te-IN-MohanNeural", label: "Mohan (Telugu, Edge Neural)", short_label: "Mohan (Telugu)", lang: "te", gender: "male" },
+  { id: "ml-IN-SobhanaNeural", label: "Sobhana (Malayalam, Edge Neural)", short_label: "Sobhana (Malayalam)", lang: "ml", gender: "female", default: true },
+  { id: "ml-IN-MidhunNeural", label: "Midhun (Malayalam, Edge Neural)", short_label: "Midhun (Malayalam)", lang: "ml", gender: "male" },
+  { id: "bn-IN-TanishaaNeural", label: "Tanishaa (Bengali, Edge Neural)", short_label: "Tanishaa (Bengali)", lang: "bn", gender: "female", default: true },
+  { id: "bn-IN-BashkarNeural", label: "Bashkar (Bengali, Edge Neural)", short_label: "Bashkar (Bengali)", lang: "bn", gender: "male" },
+  { id: "mr-IN-AarohiNeural", label: "Aarohi (Marathi, Edge Neural)", short_label: "Aarohi (Marathi)", lang: "mr", gender: "female", default: true },
+  { id: "mr-IN-ManoharNeural", label: "Manohar (Marathi, Edge Neural)", short_label: "Manohar (Marathi)", lang: "mr", gender: "male" },
+  { id: "kn-IN-SapnaNeural", label: "Sapna (Kannada, Edge Neural)", short_label: "Sapna (Kannada)", lang: "kn", gender: "female", default: true },
+  { id: "kn-IN-GaganNeural", label: "Gagan (Kannada, Edge Neural)", short_label: "Gagan (Kannada)", lang: "kn", gender: "male" },
 ];
 
-export function getDefaultVoice(lang: LanguageCode, voices: TtsVoiceInfo[] = DEFAULT_VOICES): string {
-  const pool = voices.filter((v) => v.lang === lang);
+export function getDefaultVoice(lang: StudyLanguageCode, voices: TtsVoiceInfo[] = DEFAULT_VOICES): string {
+  const norm = normalizeStudyLang(lang);
+  const pool = voices.filter((v) => v.lang === norm);
   const preferred = pool.find((v) => v.default);
   if (preferred) return preferred.id;
   if (pool[0]) return pool[0].id;
-  return lang === "hi" ? "kokoro:hf_alpha" : "kokoro:af_heart";
+  return REGIONAL_DEFAULT_VOICES[norm];
 }
 
 function normalizeVoiceEntry(raw: Record<string, unknown>): TtsVoiceInfo | null {
   const id = typeof raw.id === "string" ? raw.id : typeof raw.voice === "string" ? raw.voice : typeof raw.voice_id === "string" ? raw.voice_id : "";
   if (!id) return null;
-  const rawLang = typeof raw.lang === "string" ? raw.lang : typeof raw.language === "string" ? raw.language : id.startsWith("hi-") ? "hi" : "en";
-  const lang: LanguageCode = rawLang.toLowerCase().startsWith("hi") ? "hi" : "en";
+  const rawLang = typeof raw.lang === "string" ? raw.lang : typeof raw.language === "string" ? raw.language : id.split("-")[0];
+  const lang: StudyLanguageCode = normalizeStudyLang(rawLang);
   const label = typeof raw.label === "string" ? raw.label : typeof raw.name === "string" ? raw.name : id;
+  const short_label = typeof raw.short_label === "string" ? raw.short_label : undefined;
   const genderRaw = typeof raw.gender === "string" ? raw.gender.toLowerCase() : "";
   const gender: "female" | "male" = genderRaw.includes("male") && !genderRaw.includes("female") ? "male" : "female";
   return {
     id,
     label,
+    short_label,
     lang,
     gender,
     default: Boolean(raw.default),
@@ -147,7 +181,7 @@ export async function fetchTtsVoices(): Promise<TtsVoiceInfo[]> {
 
 export interface SynthesizeParams {
   text: string;
-  lang: LanguageCode;
+  lang: StudyLanguageCode;
   voice?: string;
   rate: SpeechRate;
   skipTimestamps?: boolean;
@@ -167,7 +201,7 @@ const inflightTtsRequests = new Map<string, InflightTtsEntry>();
 
 function makeCacheKey(
   text: string,
-  lang: LanguageCode,
+  lang: StudyLanguageCode,
   voice: string | undefined,
   rate: SpeechRate,
   skipTimestamps = false
@@ -362,7 +396,7 @@ export interface PlayCallbacks {
 
 export interface PlayRequest {
   text: string;
-  lang: LanguageCode;
+  lang: StudyLanguageCode;
   voice?: string;
   rate: SpeechRate;
   startWordIndex?: number;
@@ -393,6 +427,13 @@ function buildFallbackWords(text: string, rate: number): TtsWordTiming[] {
 export class UnifiedSpeechController {
   private audio: HTMLAudioElement | null = null;
   private audioStartTimerId: number | null = null;
+
+  public setPlaybackRate(rate: number): void {
+    const clamped = Math.max(0.5, Math.min(2.5, Number(rate) || 1.0));
+    if (this.audio) {
+      this.audio.playbackRate = clamped;
+    }
+  }
   private rafId: number | null = null;
   private fallbackTimerId: number | null = null;
   private abortController: AbortController | null = null;
@@ -691,7 +732,7 @@ export class UnifiedSpeechController {
 
   private playBrowserFallback(
     text: string,
-    lang: LanguageCode,
+    lang: StudyLanguageCode,
     rate: SpeechRate,
     token: number,
     callbacks: PlayCallbacks

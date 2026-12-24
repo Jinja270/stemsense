@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,6 +51,10 @@ class Settings(BaseSettings):
     TEMP_DIR: Path = Field(default_factory=_default_temp_dir)
     SESSION_TTL_SECONDS: int = Field(default=1800, ge=60)
     MAX_CONCURRENT_EXTRACTIONS: int = Field(default=1, ge=1, le=16)
+    TTS_PREFERRED_PROVIDER: Literal["auto", "kokoro", "groq", "edge"] = Field(
+        default="auto",
+        description="Preferred primary TTS provider determined by hardware probe or user override",
+    )
 
     @field_validator("TEMP_DIR", mode="before")
     @classmethod
