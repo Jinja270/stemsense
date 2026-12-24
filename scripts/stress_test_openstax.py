@@ -10,6 +10,7 @@ detailed report to reports/openstax_stress_test.md.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 from pathlib import Path
@@ -74,17 +75,26 @@ def _verification_counts(blocks: list[dict[str, Any]]) -> tuple[int, int, list[s
         v = b.get("verification") or {}
         if not isinstance(v, dict):
             continue
-        status = str(v.get("status") or "").lower()
-        t2 = v.get("tier2_status") or v.get("tier2")
-        t3 = v.get("tier3_status") or v.get("tier3")
+        tier_passed = int(v.get("tier_passed") or 0)
+        warnings_en = v.get("warnings_en") or []
+        valid_syntax = v.get("valid_syntax", True)
+        structural_valid = v.get("structural_valid", True)
+        valid_symbolic = v.get("valid_symbolic")
+        confidence = str(getattr(v.get("confidence"), "value", v.get("confidence")) or "").lower()
         bid = str(b.get("block_id") or "")
-        if status in {"verified", "pass", "passed", "ok"}:
-            passed += 1
-        elif status in {"flagged", "warn", "warning", "fail", "failed", "needs_review", "unverified"}:
+        btype = str(getattr(b.get("block_type"), "value", b.get("block_type")) or "")
+        has_flag = (
+            not valid_syntax
+            or not structural_valid
+            or valid_symbolic is False
+            or bool(warnings_en)
+            or confidence in {"low", "needs_review"}
+        )
+        if has_flag:
             flagged += 1
-            reason = str(v.get("summary") or v.get("message") or v.get("reason") or status)
-            notes.append(f"`{bid}` ({b.get('block_type')}): {reason[:160]}")
-        elif t2 or t3:
+            reason = "; ".join(str(w) for w in warnings_en[:2]) if warnings_en else f"tier_passed={tier_passed}, confidence={confidence or 'n/a'}"
+            notes.append(f"`{bid}` ({btype}, T{tier_passed}): {reason[:180]}")
+        elif tier_passed >= 1:
             passed += 1
     return passed, flagged, notes
 
@@ -117,8 +127,16 @@ async def _run_chapter(entry: dict[str, Any]) -> dict[str, Any]:
 
     page = doc_resp.pages[0] if doc_resp.pages else None
     blocks = [b.model_dump() for b in page.blocks] if page else []
-    diag_blocks = [b for b in blocks if b.get("block_type") in {"diagram", "figure", "chart", "image", "circuit"}]
-    eq_blocks = [b for b in blocks if b.get("block_type") in {"equation", "formula"}]
+    diag_blocks = [
+        b for b in blocks
+        if str(getattr(b.get("block_type"), "value", b.get("block_type")) or "").lower()
+        in {"diagram", "figure", "chart", "image", "circuit"}
+    ]
+    eq_blocks = [
+        b for b in blocks
+        if str(getattr(b.get("block_type"), "value", b.get("block_type")) or "").lower()
+        in {"equation", "formula"}
+    ]
     passed, flagged, ver_notes = _verification_counts(blocks)
 
     t1 = time.perf_counter()
@@ -140,7 +158,7 @@ async def _run_chapter(entry: dict[str, Any]) -> dict[str, Any]:
     if diag_blocks:
         target_block = max(
             diag_blocks,
-            key=lambda b: len(str(b.get("alt_text") or b.get("description") or "")),
+            key=lambda b: len(str((b.get("diagram") or {}).get("summary_en") or b.get("text_en") or "")),
         )
     elif blocks:
         target_block = blocks[0]
@@ -152,25 +170,28 @@ async def _run_chapter(entry: dict[str, Any]) -> dict[str, Any]:
     target_type = ""
     if target_block is not None:
         target_id = str(target_block.get("block_id") or "")
-        target_type = str(target_block.get("block_type") or "")
+        target_type = str(getattr(target_block.get("block_type"), "value", target_block.get("block_type")) or "")
         nar = narrations.get(target_id)
         if nar is not None:
-            teacher_text = str(getattr(nar, "text", "") or getattr(nar, "narration", "") or "").strip()
-            tour_overview = str(getattr(nar, "tour_overview", "") or "").strip()
+            teacher_text = str(getattr(nar, "narration", "") or "").strip()
+            tour_overview = str(getattr(nar, "key_concept", "") or "").strip()
+            if not tour_overview:
+                diag_summary = str((target_block.get("diagram") or {}).get("summary_en") or "").strip()
+                tour_overview = diag_summary
             raw_steps = getattr(nar, "tour_steps", None) or []
             for st in raw_steps[:3]:
                 if isinstance(st, dict):
                     tour_steps.append(
                         {
-                            "region": str(st.get("region") or st.get("label") or ""),
-                            "text": str(st.get("text") or st.get("description") or ""),
+                            "region": str(st.get("title") or st.get("region") or ""),
+                            "text": str(st.get("narration") or st.get("text") or ""),
                         }
                     )
                 else:
                     tour_steps.append(
                         {
-                            "region": str(getattr(st, "region", "") or getattr(st, "label", "")),
-                            "text": str(getattr(st, "text", "") or getattr(st, "description", "")),
+                            "region": str(getattr(st, "title", "") or getattr(st, "region", "")),
+                            "text": str(getattr(st, "narration", "") or getattr(st, "text", "")),
                         }
                     )
 
@@ -281,7 +302,7 @@ def _render_report(results: list[dict[str, Any]]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-async def main_async() -> int:
+async def main_async(cooldown_s: float = 4.0) -> int:
     if not MANIFEST_PATH.is_file():
         print(f"Manifest not found: {MANIFEST_PATH}. Run scripts/fetch_openstax_samples.py first.")
         return 1
@@ -296,7 +317,10 @@ async def main_async() -> int:
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     results: list[dict[str, Any]] = []
-    for entry in chapters:
+    for idx, entry in enumerate(chapters):
+        if idx > 0 and cooldown_s > 0:
+            print(f"[cooldown] sleeping {cooldown_s:.1f}s before next chapter...", flush=True)
+            await asyncio.sleep(cooldown_s)
         try:
             res = await _run_chapter(entry)
         except Exception as exc:
@@ -334,7 +358,15 @@ async def main_async() -> int:
 
 
 def main() -> int:
-    return asyncio.run(main_async())
+    parser = argparse.ArgumentParser(description="Stress test STEMSense on sliced OpenStax chapters")
+    parser.add_argument(
+        "--cooldown",
+        type=float,
+        default=4.0,
+        help="Seconds to pause between sequential chapters (default: 4.0)",
+    )
+    args = parser.parse_args()
+    return asyncio.run(main_async(cooldown_s=max(0.0, args.cooldown)))
 
 
 if __name__ == "__main__":

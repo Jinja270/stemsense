@@ -1,0 +1,206 @@
+{
+  "chapters": [
+    {
+      "sample_id": "openstax-wave-optics",
+      "title": "Wave Optics: Interference & Diffraction",
+      "book_title": "University Physics Vol. 3",
+      "slug": "university-physics-volume-3",
+      "subject": "Physics",
+      "grade": "OpenStax Vol. 3",
+      "language": "en",
+      "feature_tags": [
+        "Wave Optics",
+        "Plots",
+        "Equations"
+      ],
+      "highlight": "Ray/wavefront interference diagrams, double-slit geometry, and phase equations",
+      "pdf_path": "data/openstax_chapters/openstax-wave-optics.pdf",
+      "page_count": 7,
+      "source_page_start": 119,
+      "source_page_end": 125,
+      "hardest_page_index": 2,
+      "hardest_source_page": 121,
+      "size_kb": 961.2,
+      "total_images": 8,
+      "total_drawings": 608,
+      "hardest_images": 1,
+      "hardest_drawings": 36,
+      "matched_keywords": [
+        "diffraction",
+        "double-slit",
+        "figure",
+        "huygens",
+        "interference",
+        "young"
+      ]
+    },
+    {
+      "sample_id": "openstax-dc-circuits",
+      "title": "DC Circuits & Kirchhoff's Rules",
+      "book_title": "University Physics Vol. 2",
+      "slug": "university-physics-volume-2",
+      "subject": "Physics",
+      "grade": "OpenStax Vol. 2",
+      "language": "en",
+      "feature_tags": [
+        "Circuits",
+        "Tables",
+        "Equations"
+      ],
+      "highlight": "Multi-loop resistor/capacitor schematics, loop equations, and circuit tables",
+      "pdf_path": "data/openstax_chapters/openstax-dc-circuits.pdf",
+      "page_count": 7,
+      "source_page_start": 436,
+      "source_page_end": 442,
+      "hardest_page_index": 2,
+      "hardest_source_page": 438,
+      "size_kb": 644.9,
+      "total_images": 11,
+      "total_drawings": 483,
+      "hardest_images": 2,
+      "hardest_drawings": 14,
+      "matched_keywords": [
+        "circuit",
+        "figure",
+        "junction",
+        "kirchhoff",
+        "loop rule",
+        "resistor"
+      ]
+    },
+    {
+      "sample_id": "openstax-quantum-mechanics",
+      "title": "Quantum Mechanics & Wave Functions",
+      "book_title": "University Physics Vol. 3",
+      "slug": "university-physics-volume-3",
+      "subject": "Physics",
+      "grade": "OpenStax Vol. 3",
+      "language": "en",
+      "feature_tags": [
+        "Quantum",
+        "Plots",
+        "Equations"
+      ],
+      "highlight": "Probability-density plots, potential wells, and Schr\u00f6dinger integrals",
+      "pdf_path": "data/openstax_chapters/openstax-quantum-mechanics.pdf",
+      "page_count": 7,
+      "source_page_start": 313,
+      "source_page_end": 319,
+      "hardest_page_index": 5,
+      "hardest_source_page": 318,
+      "size_kb": 390.5,
+      "total_images": 4,
+      "total_drawings": 1509,
+      "hardest_images": 0,
+      "hardest_drawings": 379,
+      "matched_keywords": [
+        "figure",
+        "particle in a box",
+        "probability density",
+        "quantum",
+        "schr\u00f6dinger",
+        "wave function"
+      ]
+    },
+    {
+      "sample_id": "openstax-calculus-integrals",
+      "title": "Derivatives & Riemann Integrals",
+      "book_title": "Calculus Vol. 1",
+      "slug": "calculus-volume-1",
+      "subject": "Mathematics",
+      "grade": "OpenStax Vol. 1",
+      "language": "en",
+      "feature_tags": [
+        "Plots",
+        "Equations",
+        "Calculus"
+      ],
+      "highlight": "Function graphs, tangent/Riemann area plots, and multi-line integrals",
+      "pdf_path": "data/openstax_chapters/openstax-calculus-integrals.pdf",
+      "page_count": 7,
+      "source_page_start": 451,
+      "source_page_end": 457,
+      "hardest_page_index": 3,
+      "hardest_source_page": 454,
+      "size_kb": 603.7,
+      "total_images": 12,
+      "total_drawings": 2167,
+      "hardest_images": 3,
+      "hardest_drawings": 253,
+      "matched_keywords": [
+        "area under",
+        "figure",
+        "riemann"
+      ]
+    },
+    {
+      "sample_id": "openstax-chem-vsepr-phase",
+      "title": "VSEPR Geometry & Phase Diagrams",
+      "book_title": "Chemistry 2e",
+      "slug": "chemistry-2e",
+      "subject": "Chemistry",
+      "grade": "OpenStax 2e",
+      "language": "en",
+      "feature_tags": [
+        "Molecular",
+        "Plots",
+        "Tables"
+      ],
+      "highlight": "3D VSEPR molecular shapes, bond-angle tables, and phase boundary plots",
+      "pdf_path": "data/openstax_chapters/openstax-chem-vsepr-phase.pdf",
+      "page_count": 7,
+      "source_page_start": 351,
+      "source_page_end": 357,
+      "hardest_page_index": 2,
+      "hardest_source_page": 353,
+      "size_kb": 1161.4,
+      "total_images": 14,
+      "total_drawings": 168,
+      "hardest_images": 2,
+      "hardest_drawings": 111,
+      "matched_keywords": [
+        "bond angle",
+        "figure",
+        "molecular geometry",
+        "octahedral",
+        "tetrahedral",
+        "trigonal",
+        "vsepr"
+      ]
+    },
+    {
+      "sample_id": "openstax-bio-central-dogma",
+      "title": "DNA Replication & Transcription",
+      "book_title": "Biology 2e",
+      "slug": "biology-2e",
+      "subject": "Biology",
+      "grade": "OpenStax 2e",
+      "language": "en",
+      "feature_tags": [
+        "Pathways",
+        "Molecular",
+        "Biology"
+      ],
+      "highlight": "Dense multi-label DNA replication fork and transcription pathway diagrams",
+      "pdf_path": "data/openstax_chapters/openstax-bio-central-dogma.pdf",
+      "page_count": 7,
+      "source_page_start": 413,
+      "source_page_end": 419,
+      "hardest_page_index": 1,
+      "hardest_source_page": 414,
+      "size_kb": 664.0,
+      "total_images": 5,
+      "total_drawings": 42,
+      "hardest_images": 1,
+      "hardest_drawings": 7,
+      "matched_keywords": [
+        "dna replication",
+        "figure",
+        "mrna",
+        "polymerase",
+        "ribosome",
+        "transcription"
+      ]
+    }
+  ]
+}

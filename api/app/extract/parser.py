@@ -16,6 +16,7 @@ from api.app.extract.prompts import build_pass1_messages, build_pass2_audit_mess
 from api.app.schemas import (
     BlockType,
     DiagramData,
+    DiagramNode,
     EquationData,
     PageBlock,
     RegionCrop,
@@ -136,11 +137,109 @@ async def _parse_with_repair(
         return parse_and_validate(repaired_raw, model_cls)
 
 
-def _pass1_image_paths(page_clean_path: str | Path, crop: RegionCrop) -> list[str]:
+def _pass1_image_paths(
+    page_clean_path: str | Path,
+    crop: RegionCrop,
+    *,
+    page_is_large: bool = False,
+) -> list[str]:
+    # On real 300-DPI textbook pages, equation crops are self-contained; skipping the
+    # giant full-page context image cuts Vision ITPM tokens ~5-8x to avoid 429 breakers.
+    if crop.block_type == BlockType.equation and page_is_large:
+        return [crop.image_path]
     clean_str = str(page_clean_path) if page_clean_path else ""
     if clean_str:
         return [clean_str, crop.image_path]
     return [crop.image_path]
+
+
+def sanitize_diagram_data(diagram: DiagramData, caption_text: str | None = None) -> DiagramData:
+    """Repair dangling graph edges and synthesize a fallback summary when Vision omits it."""
+    nodes = list(diagram.nodes)
+    node_ids = {n.id.strip() for n in nodes if n.id and n.id.strip()}
+    comp_ids = {c.id.strip() for c in diagram.components if c.id and c.id.strip()}
+    valid_ids = node_ids | comp_ids
+
+    clean_edges = []
+    auto_added: list[str] = []
+    dropped_edges = 0
+    for edge in diagram.edges:
+        src = (edge.source or "").strip()
+        tgt = (edge.target or "").strip()
+        if not src or not tgt:
+            dropped_edges += 1
+            continue
+        for endpoint in (src, tgt):
+            if endpoint not in valid_ids:
+                if len(endpoint) <= 40:
+                    nodes.append(DiagramNode(id=endpoint, label=endpoint))
+                    valid_ids.add(endpoint)
+                    auto_added.append(endpoint)
+                else:
+                    dropped_edges += 1
+                    src = ""
+                    break
+        if src:
+            clean_edges.append(edge)
+
+    clean_conns = []
+    for conn in diagram.connections:
+        src = (conn.source or "").strip()
+        tgt = (conn.target or "").strip()
+        if not src or not tgt:
+            dropped_edges += 1
+            continue
+        for endpoint in (src, tgt):
+            if endpoint not in valid_ids and len(endpoint) <= 40:
+                nodes.append(DiagramNode(id=endpoint, label=endpoint))
+                valid_ids.add(endpoint)
+                auto_added.append(endpoint)
+        if src in valid_ids and tgt in valid_ids:
+            clean_conns.append(conn)
+        else:
+            dropped_edges += 1
+
+    if auto_added or dropped_edges:
+        logger.warning(
+            "Sanitized diagram graph: auto-added %d node(s) %s, dropped %d invalid edge(s).",
+            len(auto_added),
+            auto_added[:6],
+            dropped_edges,
+        )
+
+    summary_en = (diagram.summary_en or "").strip()
+    if not summary_en:
+        parts: list[str] = []
+        head = (caption_text or diagram.title or "").strip()
+        if head:
+            parts.append(head)
+        labels = [
+            str(item.label).strip()
+            for item in [*nodes, *diagram.components]
+            if getattr(item, "label", "").strip()
+        ]
+        if not labels and diagram.labels:
+            labels = [lbl.strip() for lbl in diagram.labels if lbl and lbl.strip()]
+        if labels:
+            deduped = list(dict.fromkeys(labels))[:6]
+            parts.append(f"Labeled elements: {', '.join(deduped)}.")
+        elif diagram.curves:
+            curve_names = [c.label.strip() for c in diagram.curves if c.label and c.label.strip()][:4]
+            if curve_names:
+                parts.append(f"Curves plotted: {', '.join(curve_names)}.")
+            else:
+                parts.append(f"Plot with {len(diagram.curves)} curve(s).")
+        if parts:
+            summary_en = " — ".join(parts) if len(parts) > 1 else parts[0]
+
+    return diagram.model_copy(
+        update={
+            "nodes": nodes,
+            "edges": clean_edges,
+            "connections": clean_conns,
+            "summary_en": summary_en,
+        }
+    )
 
 
 def _build_page_block(crop: RegionCrop, validated: BaseModel) -> PageBlock:
@@ -152,7 +251,7 @@ def _build_page_block(crop: RegionCrop, validated: BaseModel) -> PageBlock:
         "source_crop": crop,
     }
     if isinstance(validated, DiagramData):
-        return PageBlock(**common, diagram=validated)
+        return PageBlock(**common, diagram=sanitize_diagram_data(validated, crop.caption_text))
     if isinstance(validated, TableData):
         return PageBlock(**common, table=validated)
     if isinstance(validated, EquationData):
@@ -293,7 +392,11 @@ async def extract_region_block(
             )
             pass1_raw = await client.chat_vision_json(
                 messages=pass1_messages,
-                image_paths=_pass1_image_paths(page_clean_path, crop),
+                image_paths=_pass1_image_paths(
+                    page_clean_path,
+                    crop,
+                    page_is_large=bool(page_is_large),
+                ),
             )
             validated = await _parse_with_repair(pass1_raw, model_cls, client)
         except Exception as exc:  # noqa: BLE001
@@ -370,7 +473,7 @@ async def extract_page_blocks(
             repair_model=cfg.GROQ_REPAIR_MODEL,
         )
 
-    concurrency = max(1, max_concurrency or cfg.MAX_CONCURRENT_EXTRACTIONS)
+    concurrency = max(1, max_concurrency if max_concurrency is not None else min(2, cfg.MAX_CONCURRENT_EXTRACTIONS))
     semaphore = asyncio.Semaphore(concurrency)
     circuit_breaker: dict[str, Any] = {"open": False, "exc": None}
 

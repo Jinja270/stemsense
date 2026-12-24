@@ -1022,6 +1022,27 @@ async def narrate_block_async(
                 )
                 raw = response.choices[0].message.content or ""
                 parsed_dict = _extract_json_object(raw)
+                raw_nar = str(parsed_dict.get("narration") or "").strip() if isinstance(parsed_dict, dict) else ""
+                if not raw_nar:
+                    # One compact retry asking strictly for a non-empty spoken narration
+                    compact_messages = [
+                        {
+                            "role": "system",
+                            "content": "Return ONLY a JSON object with a non-empty 'narration' string (2-3 spoken sentences).",
+                        },
+                        {
+                            "role": "user",
+                            "content": f"Briefly explain this textbook block in plain spoken {norm_lang}:\n{block_json[:1200]}",
+                        },
+                    ]
+                    retry_kwargs = dict(create_kwargs)
+                    retry_kwargs["messages"] = compact_messages
+                    retry_resp = await asyncio.wait_for(
+                        client.chat.completions.create(**retry_kwargs),
+                        timeout=timeout_s,
+                    )
+                    retry_raw = retry_resp.choices[0].message.content or ""
+                    parsed_dict = _extract_json_object(retry_raw)
                 validated = _TutorPayload.model_validate(parsed_dict)
                 narration_text = _clean_spoken_text(validated.narration)
                 if not narration_text:

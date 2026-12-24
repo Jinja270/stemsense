@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from api.app.schemas import (
     BlockType,
     ConfidenceLevel,
@@ -21,6 +23,11 @@ _CONFIDENCE_RANK = {
 
 def _min_confidence(a: ConfidenceLevel, b: ConfidenceLevel) -> ConfidenceLevel:
     return a if _CONFIDENCE_RANK[a] <= _CONFIDENCE_RANK[b] else b
+
+
+_ADVANCED_PHYSICS_MACROS_RE = re.compile(
+    r"\\(?:hbar|langle|rangle|bra|ket|braket|psi|Psi|phi|Phi|nabla|partial|hat|vec|mathbf|mathcal|mathbb|dagger|otimes|oplus|propto|approx|equiv|sim)\b"
+)
 
 
 def verify_equation_block(block: PageBlock) -> VerificationResult:
@@ -50,6 +57,22 @@ def verify_equation_block(block: PageBlock) -> VerificationResult:
 
     symbolic_res = verify_equation_symbolic(block.equation)
     if symbolic_res.valid_symbolic is False or not symbolic_res.structural_valid:
+        # Do not falsely hard-flag syntactically valid university physics/Dirac LaTeX
+        # solely because SymPy's LaTeX parser lacks macros like \hbar, \langle, \psi.
+        is_sympy_parse_miss = bool(symbolic_res.warnings_en) and all(
+            "failed symbolic ast parse" in w.lower() or "failed symbolic parse" in w.lower()
+            for w in symbolic_res.warnings_en
+        )
+        if is_sympy_parse_miss and _ADVANCED_PHYSICS_MACROS_RE.search(block.equation.latex or ""):
+            return VerificationResult(
+                tier_passed=2,
+                valid_syntax=True,
+                valid_symbolic=None,
+                structural_valid=True,
+                confidence=ConfidenceLevel.medium,
+                warnings_en=[],
+                warnings_hi=[],
+            )
         return VerificationResult(
             tier_passed=1,
             valid_syntax=True,

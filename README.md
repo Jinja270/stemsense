@@ -1,19 +1,48 @@
 # STEMSense
 
-**Blind-first, bilingual (English & Hindi) accessible STEM textbook reader** built for AnitaB.org India GHCI 27 Hackathon (Problem Statement 2 — Accessible Learning).
+**Blind-first, multilingual accessible STEM textbook reader** built for AnitaB.org India GHCI 27 Hackathon (Problem Statement 2 — Accessible Learning).
 
-STEMSense converts real NCERT PDFs and textbook photos into a keyboard-controlled, voice-guided learning workspace with verified equations, clock-face spatial diagram tours, synchronized word highlighting, adaptive low-vision profiles, offline study-pack exports, and a smartphone swipe-tour remote companion.
+STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboard-controlled, voice-guided learning workspace with verified equations, clock-face spatial diagram tours, synchronized word highlighting, adaptive low-vision profiles, offline study-pack exports, and a smartphone swipe-tour remote companion.
+
+---
+
+## Verified Engineering Proof
+- **Backend tests:** `79/79` pytest tests **PASS** (`pytest -q`)
+- **Accessibility audit:** `5/5` Playwright `axe-core` WCAG 2.2 AA tests **PASS** (`0` violations, including Library Hub, 4+ vision profiles, modals, and 400% zoom reflow at `320×568`)
+- **Frontend quality:** `0` ESLint errors, `0` TypeScript errors (`tsc --noEmit`), clean production build (`next build`)
 
 ---
 
 ## Key Features
 - **300-DPI Ingestion & Layout Segmentation (`api/app/ingest/`)**: Extracts text, diagrams, equations, and tables from PDFs/images without dropping visual figures.
-- **Multimodal Extraction + 3-Tier Verification (`api/app/extract/`, `api/app/verify/`)**: Uses Groq vision extraction with deterministic syntax (`latex2mathml`), symbolic (`sympy` / `latex2sympy2`), and structural checks to flag low-confidence outputs instead of reading wrong formulas aloud.
-- **Bilingual Teacher Mode & Clock-Face Guided Tours (`api/app/tutor/`)**: Generates simplified English & Hindi narration leading with macro shape and clock-face positions (`center`, `12 o'clock`, `3 o'clock`, etc.), plus interactive **Equation Drill-Down** (overview → LHS → RHS/fraction → symbols → derivation steps).
-- **Neural TTS + Word-Level Highlighting (`api/app/tts/`)**: Default Orpheus Hannah (`orpheus:hannah`) / Edge Neural Hindi (`hi-IN-SwaraNeural`) with ALL-CAPS speech normalization, user **Pronunciation Dictionary**, Whisper word alignment, and downloadable **MP3 page audio**.
-- **Blind-First Keyboard & Numpad Controls**: Works completely mouse-free via `0–9` (top row or numpad), `Space`, `Esc`, `I` (*Where am I?*), `B` (*Bookmark*), `D` (*Glossary*), `R` (*Reading Ruler*), and `T` (*Study Tools*).
-- **6 Low-Vision Profiles + Eye-Condition Toggles**: `Standard (Paper)`, `Dark Anti-Glare` (auto-inverts diagrams), `Focus Column` (tunnel vision), `Steady Reader` (stationary reading band for nystagmus/macular degeneration), `Low-Acuity Max Print`, `Color-Blind Safe & Open` (blue/amber + wide spacing), plus `Screen-Reader First Mode`.
+- **Multimodal Extraction + 3-Tier Verification (`api/app/extract/`, `api/app/verify/`)**: Uses Groq vision extraction (with multi-key pool rotation, `Retry-After` backoff, and equation token optimization) plus deterministic syntax (`latex2mathml`), symbolic (`sympy` / `latex2sympy2` with Tier-2 support for physics/Dirac LaTeX macros), and structural checks (including automatic dangling graph-edge repair and summary synthesis).
+- **Bilingual Teacher Mode & Clock-Face Guided Tours (`api/app/tutor/`)**: Generates simplified narration leading with macro shape and clock-face positions (`center`, `12 o'clock`, `3 o'clock`, etc.), compact retry/fallback protection against empty LLM narration, plus interactive **Equation Drill-Down**.
+- **Hardware-Aware Adaptive TTS (`scripts/hardware_probe.py`, `api/app/tts/`)**:
+  - 2-stage hardware probe (`Stage 1` CPU/RAM/disk pre-check + `Stage 2` live Kokoro INT8 RTF calibration).
+  - Measured **`RTF = 0.392`** (~2.55× faster than real-time on Intel i9-13900H) for offline **Kokoro-82M INT8**.
+  - Automatic **Cloud Groq Orpheus + Edge Neural** failover for older school PCs.
+  - Up to **`2.0×` live playback** with 1-block-ahead TTS audio prefetch, ALL-CAPS speech normalization, user Pronunciation Dictionary, and downloadable MP3 page audio.
+- **Accessibility & Multilingual Delivery**:
+  - **8 Indian study/voice languages:** English, Hindi, Tamil, Telugu, Malayalam, Bengali, Marathi, and Kannada.
+  - **`Dyslexia & ADHD Focus` + 6 vision profiles:** `Standard (Paper)`, `Dark Anti-Glare` (auto-inverts diagrams), `Focus Column` (tunnel vision), `Steady Reader` (stationary reading band for nystagmus/macular degeneration), `Low-Acuity Max Print`, `Color-Blind Safe & Open`, plus **NVDA/JAWS Screen-Reader First Mode** (`Alt+Shift+<key>` shortcut fallbacks).
+  - **Blind-first keyboard controls:** Mouse-free via `0–9` (top row or numpad), `Space`, `Esc`, `I` (*Where am I?*), `B` (*Bookmark*), `D` (*Glossary*), `R` (*Reading Ruler*), `/` (*Search*), `M` (*Mic*), `U` (*Upload*), `S` (*Suite*).
 - **Offline Study Tools**: Bookmarks, reading-position resume, Book Shelf, `Dictate Math` (voice/text → LaTeX), offline accessible HTML Study Pack, tactile SVG outline, ASCII `.brf` export, and Teacher Review JSON ticket.
+
+---
+
+## Open-License STEM Collection (OpenStax)
+6 curated university-level STEM chapter excerpts (7 pages each, `0.38–1.13 MB`) in `data/openstax_chapters/`:
+1. **Wave Optics: Interference & Diffraction** (University Physics Vol. 3)
+2. **DC Circuits & Kirchhoff's Rules** (University Physics Vol. 2)
+3. **Quantum Mechanics & Wave Functions** (University Physics Vol. 3)
+4. **Derivatives & Riemann Integrals** (Calculus Vol. 1)
+5. **VSEPR Geometry & Phase Diagrams** (Chemistry 2e)
+6. **DNA Replication & Transcription** (Biology 2e)
+
+*Attribution: OpenStax STEM Collection · Access for free at openstax.org · CC BY-NC-SA 4.0.*
+
+- Re-fetch/slice excerpts: `.venv\Scripts\python.exe scripts/fetch_openstax_samples.py` (raw full PDFs are gitignored in `data/openstax_raw/`).
+- Run end-to-end stress test: `.venv\Scripts\python.exe scripts/stress_test_openstax.py --cooldown 4` → writes `reports/openstax_stress_test.md` and saves 300-DPI crops to `tmp/openstax_stress_crops/` (gitignored).
 
 ---
 
@@ -25,32 +54,41 @@ Generated by `scripts/benchmark_ncert.py` → `reports/ncert_benchmark.md`:
 
 ---
 
-## Local Setup
+## Local Setup & Delivery
 
-### Prerequisites
+### Desktop 1-Click Installer & Standalone Launcher (Windows)
+- **Install:** Double-click `Install_STEMSense.bat` (installs dependencies and runs `scripts/hardware_probe.py`).
+- **Launch:** Double-click `Launch_STEMSense.bat` to open STEMSense as a standalone **Chromium `--app` desktop window** with isolated profile and no terminal window (automatically shuts down `:8000` and `:3000` when the window closes). Use `Launch_STEMSense.bat --console` for terminal logs or `--print-browser` to check detected browser path.
+- **Windows Setup Package:** Inno Setup script at `installer/stemsense.iss`.
+
+### Manual Development Setup
+
+#### Prerequisites
 - Python **3.12** (`uv` or `venv`)
 - Node.js **20+**
 - **`ffmpeg`** on `PATH` (used by TTS chunk stitching)
 - Groq API key(s) in `.env` (`GROQ_API_KEY` or comma-separated `GROQ_API_KEYS`)
 
-### 1. Backend (`127.0.0.1:8000`)
+#### 1. Backend (`127.0.0.1:8000`)
 ```bash
 .venv\Scripts\python.exe -m uvicorn api.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 2. Frontend (`127.0.0.1:3000`)
+#### 2. Frontend (`127.0.0.1:3000`)
 ```bash
 cd web
 npm install
 npm run build
-npx next start -H 0.0.0.0 -p 3000
+npx next start -H 127.0.0.1 -p 3000
 ```
 
 Open `http://127.0.0.1:3000`.
 
-### 3. Tests
+#### 3. Verification
 ```bash
+.venv\Scripts\python.exe scripts/hardware_probe.py --benchmark
 .venv\Scripts\python.exe -m pytest -q
+cd web && npm run lint -- --quiet && npx tsc --noEmit && npm run test:a11y
 ```
 
 ---

@@ -17,7 +17,9 @@ web/node_modules/
 models/
 data/ncert/
 data/openstax_raw/
+data/hardware_profile.json
 tmp/openstax_stress_crops/
+reports/kokoro_*.wav
 data/backups/
 data/stemsense.db
 data/stemsense.db-wal

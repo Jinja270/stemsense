@@ -8,6 +8,7 @@ import copy
 import io
 import json
 import logging
+import random
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, TypeVar
@@ -314,38 +315,63 @@ class GroqClient:
             response = await self._call_with_retry(_request)
             return response.choices[0].message.content or ""
 
-        from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
+        from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error, parse_cooldown_seconds
 
-        keys = available_keys(self.vision_model, explicit_key=self.api_key or None)
-        if not keys:
-            raise RuntimeError(
-                f"All configured Groq API keys are cooling down or missing for model '{self.vision_model}'."
-            )
-
+        # Try all healthy keys in rotation; if every key hits a short transient 429,
+        # wait for the shortest Retry-After (with jitter, capped) once before giving up.
+        max_pool_rounds = 2
         last_exc: Exception | None = None
-        for key in keys:
-            temp_client = AsyncGroq(api_key=key, max_retries=0, timeout=30.0)
-            try:
-                response = await temp_client.chat.completions.create(
-                    model=self.vision_model,
-                    messages=prepared_messages,
-                    response_format={"type": "json_object"},
-                    temperature=temperature,
-                    max_completion_tokens=max_tokens,
-                    reasoning_effort="none",
-                )
-                return response.choices[0].message.content or ""
-            except Exception as exc:  # noqa: BLE001
-                last_exc = exc
-                if is_pool_rotation_error(exc):
-                    mark_key_error(key, self.vision_model, exc)
+        for pool_round in range(max_pool_rounds):
+            keys = available_keys(self.vision_model, explicit_key=self.api_key or None)
+            if not keys:
+                if pool_round + 1 < max_pool_rounds and last_exc is not None:
+                    wait_s = min(30.0, max(1.0, parse_cooldown_seconds(last_exc)))
+                    await asyncio.sleep(wait_s + random.uniform(0.15, 0.6))
                     continue
-                raise
-            finally:
+                raise RuntimeError(
+                    f"All configured Groq API keys are cooling down or missing for model '{self.vision_model}'."
+                )
+
+            min_retry_after: float | None = None
+            for key in keys:
+                temp_client = AsyncGroq(api_key=key, max_retries=0, timeout=30.0)
                 try:
-                    await temp_client.close()
-                except Exception:  # noqa: BLE001
-                    pass
+                    response = await temp_client.chat.completions.create(
+                        model=self.vision_model,
+                        messages=prepared_messages,
+                        response_format={"type": "json_object"},
+                        temperature=temperature,
+                        max_completion_tokens=max_tokens,
+                        reasoning_effort="none",
+                    )
+                    return response.choices[0].message.content or ""
+                except Exception as exc:  # noqa: BLE001
+                    last_exc = exc
+                    if is_pool_rotation_error(exc):
+                        cd = mark_key_error(key, self.vision_model, exc)
+                        if cd > 0:
+                            min_retry_after = cd if min_retry_after is None else min(min_retry_after, cd)
+                        continue
+                    raise
+                finally:
+                    try:
+                        await temp_client.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+            # Only sleep and retry if the shortest cooldown is reasonably short
+            if pool_round + 1 < max_pool_rounds and min_retry_after is not None and min_retry_after <= 20.0:
+                delay = min_retry_after + random.uniform(0.25, 0.75)
+                logger.warning(
+                    "All Groq Vision keys hit 429; waiting %.2fs (Retry-After) before retry round %d/%d.",
+                    delay,
+                    pool_round + 2,
+                    max_pool_rounds,
+                )
+                await asyncio.sleep(delay)
+                continue
+            break
+
         assert last_exc is not None
         raise last_exc
 
