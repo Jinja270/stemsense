@@ -1062,6 +1062,7 @@ export function WorkspaceShell() {
                 : "start"
         );
         setIsGeneratingTutor(false);
+        setIsPlaying(false);
         setIsSynthesizing(true);
         setActiveWordIndex(wordOffset);
         setActiveSentenceIndex(0);
@@ -2080,7 +2081,7 @@ export function WorkspaceShell() {
     const activeRate = rate;
 
     const waitWhileBusy = async () => {
-      while (!cancelled && isSynthesizingRef.current) {
+      while (!cancelled && (isSynthesizingRef.current || isPlayingRef.current)) {
         await new Promise((r) => window.setTimeout(r, 400));
       }
     };
