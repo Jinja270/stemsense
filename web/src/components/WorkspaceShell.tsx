@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnalysisProgressCard } from "@/components/AnalysisProgressCard";
 import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
 import { DiagramInspectorPanel } from "@/components/DiagramInspectorPanel";
 import { ReaderDock } from "@/components/ReaderDock";
@@ -96,6 +97,7 @@ import {
   DEFAULT_VOICES,
   fetchTtsVoices,
   getDefaultVoice,
+  getFirstSpeechChunk,
   synthesizeSpeech,
   UnifiedSpeechController,
 } from "@/lib/ttsClient";
@@ -344,6 +346,7 @@ export function WorkspaceShell() {
   } | null>(null);
   const [samplesOpen, setSamplesOpen] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [pendingDocTitle, setPendingDocTitle] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [paletteMode, setPaletteMode] = useState<"closed" | "commands" | "help">("closed");
   const [askOpen, setAskOpen] = useState(false);
@@ -1066,7 +1069,7 @@ export function WorkspaceShell() {
         const displayTokens = tokenizeForHighlight(highlightText);
         const wordsOnly = displayTokens.filter((t) => t.wordIndex >= 0);
         let lastMatchedWord = wordOffset;
-        let totalTimingsCount = 0;
+        let totalTimingsCount = Math.max(1, wordsOnly.length - wordOffset);
 
         setStatusMessage(
           willAutoPauseHere
@@ -1093,50 +1096,96 @@ export function WorkspaceShell() {
           continuous &&
           !willAutoPauseHere;
 
-        if (block.block_type === "diagram" && tourStepsForIntro.length > 0 && continuous) {
-          void synthesizeSpeech({
-            text: speechText,
-            lang: curLang,
-            voice: voiceRef.current,
-            rate: rateRef.current,
-          }).catch(() => {});
-          void synthesizeSpeech({
-            text: tourStepsForIntro[0].narration,
-            lang: curLang,
-            voice: voiceRef.current,
-            rate: rateRef.current,
-            skipTimestamps: true,
-          }).catch(() => {});
-        }
-
-        // 1-block-ahead TTS audio prefetch (skipped in screenReaderMode)
-        if (!visionSettings.screenReaderMode && continuous) {
+        const prefetchUpcomingForTransition = (mode: "neural" | "browser") => {
+          if (visionSettings.screenReaderMode || !continuous || willAutoPauseHere) return;
           try {
             const curIdx = blocksRef.current.findIndex((b) => b.block_id === block.block_id);
-            const nextBlk = curIdx >= 0 ? blocksRef.current[curIdx + 1] : undefined;
-            if (nextBlk) {
-              const pKey = `${nextBlk.block_id}|${studyLangRef.current}|${voiceRef.current}|${rateRef.current}`;
-              if (prefetchedBlockKeyRef.current !== pKey) {
-                const nextText = buildSpeechTextForBlock(nextBlk, studyLangRef.current === "hi" ? "hi" : "en");
-                if (nextText.trim()) {
-                  prefetchedBlockKeyRef.current = pKey;
-                  void synthesizeSpeech({
-                    text: nextText,
-                    lang: studyLangRef.current,
-                    voice: voiceRef.current,
-                    rate: rateRef.current,
-                    skipTimestamps: true,
-                  }).catch(() => {});
-                }
+            if (curIdx < 0) return;
+
+            if (block.block_type === "diagram" && tourStepsForIntro.length > 0 && mode === "neural") {
+              void synthesizeSpeech({
+                text: getFirstSpeechChunk(tourStepsForIntro[0].narration),
+                lang: curLang,
+                voice: voiceRef.current,
+                rate: rateRef.current,
+                skipTimestamps: true,
+              }).catch(() => {});
+            }
+
+            if (curIdx === blocksRef.current.length - 1 && mode === "neural") {
+              const bs = bookSessionRef.current;
+              const curDoc = docRef.current;
+              const curPageNum = bs
+                ? bs.currentPage
+                : (curDoc.pages[pageIdxRef.current]?.page_number ?? pageIdxRef.current + 1);
+              const hasNext = bs
+                ? bs.currentPage < bs.totalPages
+                : pageIdxRef.current + 1 < curDoc.pages.length;
+              const endMsg = buildPageEndMessage(curPageNum, hasNext, curLang);
+              void synthesizeSpeech({
+                text: endMsg,
+                lang: curLang,
+                voice: voiceRef.current,
+                rate: rateRef.current,
+                skipTimestamps: true,
+              }).catch(() => {});
+              return;
+            }
+
+            const nextBlk = blocksRef.current[curIdx + 1];
+            if (!nextBlk) return;
+            const pKey = `${nextBlk.block_id}|${studyLangRef.current}|${narrationModeRef.current}|${voiceRef.current}|${rateRef.current}`;
+            if (prefetchedBlockKeyRef.current === pKey) return;
+            const nextFallback = buildSpeechTextForBlock(nextBlk, curLang, 0);
+            if (!nextFallback.trim()) return;
+            prefetchedBlockKeyRef.current = pKey;
+
+            const cachedNote = tutorNotesRef.current[nextBlk.block_id];
+            if (narrationModeRef.current === "teach" && cachedNote?.narration) {
+              if (mode === "neural") {
+                void synthesizeSpeech({
+                  text: getFirstSpeechChunk(cachedNote.narration),
+                  lang: curLang,
+                  voice: voiceRef.current,
+                  rate: rateRef.current,
+                }).catch(() => {});
               }
+            } else if (narrationModeRef.current === "teach") {
+              void fetchTutorNarration({
+                block: nextBlk,
+                pageContext: pageContextRef.current,
+                lang: curLang,
+                style: "teach",
+                fallbackText: nextFallback,
+              })
+                .then((note) => {
+                  if (mode === "neural" && note.narration) {
+                    return synthesizeSpeech({
+                      text: getFirstSpeechChunk(note.narration),
+                      lang: curLang,
+                      voice: voiceRef.current,
+                      rate: rateRef.current,
+                    });
+                  }
+                  return undefined;
+                })
+                .catch(() => {});
+            } else if (mode === "neural") {
+              void synthesizeSpeech({
+                text: getFirstSpeechChunk(nextFallback),
+                lang: curLang,
+                voice: voiceRef.current,
+                rate: rateRef.current,
+              }).catch(() => {});
             }
           } catch {
             // Best-effort prefetch only
           }
-        }
+        };
 
         const beginMainBlockSpeech = () => {
           if (requestId !== playRequestIdRef.current) return;
+          let activeMode: "neural" | "browser" = "neural";
           void controller.play(
             {
               text: speechText,
@@ -1148,7 +1197,8 @@ export function WorkspaceShell() {
             {
               onStart: ({ mode, wordTimings }) => {
                 if (requestId !== playRequestIdRef.current) return;
-                totalTimingsCount = wordTimings.length;
+                activeMode = mode;
+                totalTimingsCount = Math.max(wordsOnly.length - wordOffset, wordTimings.length);
                 setIsSynthesizing(false);
                 setIsPlaying(true);
                 setAudioMode(mode);
@@ -1165,81 +1215,29 @@ export function WorkspaceShell() {
                         ? `पढ़ा जा रहा है: ${headline}`
                         : `Reading: ${headline}`
                 );
-
-                // Silently prefetch next 2 sections (or end-of-page prompt)
-                if (continuous && !willAutoPauseHere) {
-                  const curIdx = blocksRef.current.findIndex((b) => b.block_id === block.block_id);
-                  if (curIdx >= 0 && curIdx === blocksRef.current.length - 1) {
-                    const bs = bookSessionRef.current;
-                    const curDoc = docRef.current;
-                    const curPageNum = bs
-                      ? bs.currentPage
-                      : (curDoc.pages[pageIdxRef.current]?.page_number ?? pageIdxRef.current + 1);
-                    const hasNext = bs
-                      ? bs.currentPage < bs.totalPages
-                      : pageIdxRef.current + 1 < curDoc.pages.length;
-                    const endMsg = buildPageEndMessage(curPageNum, hasNext, curLang);
-                    void synthesizeSpeech({
-                      text: endMsg,
-                      lang: curLang,
-                      voice: voiceRef.current,
-                      rate: rateRef.current,
-                      skipTimestamps: true,
-                    }).catch(() => {});
-                  }
-                  for (const offset of [1, 2]) {
-                    const upcoming = curIdx >= 0 ? blocksRef.current[curIdx + offset] : undefined;
-                    if (!upcoming) continue;
-                    const nextFallback = buildSpeechTextForBlock(upcoming, curLang, 0);
-                    if (!nextFallback.trim()) continue;
-                    const cachedNote = tutorNotesRef.current[upcoming.block_id];
-                    if (narrationModeRef.current === "teach" && cachedNote?.narration) {
-                      if (mode === "neural") {
-                        void synthesizeSpeech({
-                          text: cachedNote.narration,
-                          lang: curLang,
-                          voice: voiceRef.current,
-                          rate: rateRef.current,
-                        }).catch(() => {});
-                      }
-                    } else if (narrationModeRef.current === "teach") {
-                      void fetchTutorNarration({
-                        block: upcoming,
-                        pageContext: pageContextRef.current,
-                        lang: curLang,
-                        style: "teach",
-                        fallbackText: nextFallback,
-                      })
-                        .then((note) => {
-                          if (mode === "neural" && note.narration) {
-                            return synthesizeSpeech({
-                              text: note.narration,
-                              lang: curLang,
-                              voice: voiceRef.current,
-                              rate: rateRef.current,
-                            });
-                          }
-                          return undefined;
-                        })
-                        .catch(() => {});
-                    } else if (mode === "neural") {
-                      void synthesizeSpeech({
-                        text: nextFallback,
-                        lang: curLang,
-                        voice: voiceRef.current,
-                        rate: rateRef.current,
-                      }).catch(() => {});
-                    }
-                  }
-                }
+              },
+              onBuffering: () => {
+                if (requestId !== playRequestIdRef.current) return;
+                setIsSynthesizing(true);
+                setStatusMessage(
+                  curLang === "hi"
+                    ? "ऑडियो तैयार किया जा रहा है…"
+                    : "Preparing audio…"
+                );
+              },
+              onNearEnd: () => {
+                if (requestId !== playRequestIdRef.current) return;
+                prefetchUpcomingForTransition(activeMode);
               },
               onFallback: () => {
                 if (requestId !== playRequestIdRef.current) return;
+                activeMode = "browser";
                 setAudioMode("browser");
                 setStatusMessage(buildFallbackStatusMessage(curLang));
               },
               onHighlight: (hl) => {
                 if (requestId !== playRequestIdRef.current) return;
+                setIsSynthesizing(false);
                 const mapped = mapTimingToDisplayWordIndex(
                   displayTokens,
                   {
@@ -1904,6 +1902,7 @@ export function WorkspaceShell() {
       const activeLang = targetLang ?? langRef.current;
       stopPlayback(true);
       setDoc(nextDoc);
+      setPendingDocTitle(null);
       setPageIdx(0);
       setErrorMessage(null);
       const firstBlocks = (nextDoc.pages[0]?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
@@ -2614,6 +2613,7 @@ export function WorkspaceShell() {
         abort.abort();
       }, 90000);
 
+      setPendingDocTitle(filename);
       setIsAnalyzing(true);
       setStatusMessage(
         curLang === "hi"
@@ -2690,6 +2690,7 @@ export function WorkspaceShell() {
     setUploadOpen(false);
     setErrorMessage(null);
     setFailedPageRequest(null);
+    setPendingDocTitle(file.name);
     setIsAnalyzing(true);
     stopPlayback(true);
     cancelPrefetch();
@@ -2781,6 +2782,7 @@ export function WorkspaceShell() {
     pageLoadAbortRef.current = abort;
 
     setErrorMessage(null);
+    setPendingDocTitle(sample.title);
     setIsAnalyzing(true);
     stopPlayback(true);
     setStatusMessage(
@@ -4105,6 +4107,7 @@ export function WorkspaceShell() {
           }
         }}
         onOpenLibraryPdf={(docId, pgNum) => {
+          setPendingDocTitle(docId);
           setAppScreen("reader");
           setStatusMessage(`Opening ${docId}, page ${pgNum}...`);
           void openLibraryPdfSession(docId, pgNum)
@@ -4215,7 +4218,7 @@ export function WorkspaceShell() {
               lang="en"
               className="hidden xl:inline-block mono-data text-xs font-bold px-2 py-1 border border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] truncate max-w-[220px] 2xl:max-w-[280px]"
             >
-              {doc.filename}
+              {pendingDocTitle || doc.filename}
             </span>
           </div>
 
@@ -4856,65 +4859,33 @@ export function WorkspaceShell() {
         className="flex-1 lg:min-h-0 w-full max-w-[1600px] mx-auto px-3 sm:px-5 py-3 lg:py-4 lg:overflow-hidden"
       >
         {isAnalyzing ? (
-          <div
-            aria-busy="true"
-            aria-label={lang === "hi" ? "पाठ्यपुस्तक पृष्ठ तैयार हो रहा है" : "Analyzing textbook page"}
-            className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,38%)] gap-5 h-full"
-          >
-            <div className="border-2 border-[var(--border-strong)] bg-[var(--bg-plate)] p-6 flex flex-col gap-4 lg:min-h-0">
-              <div className="flex flex-wrap items-center justify-between gap-2.5 text-sm font-bold text-[var(--ink-primary)]">
-                <div className="flex items-center gap-2.5">
-                  <Loader2
-                    className="w-5 h-5 motion-safe:animate-spin text-[var(--accent)]"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {lang === "hi"
-                      ? "पृष्ठ पढ़ा और सरल व्याख्या तैयार की जा रही है…"
-                      : "Reading textbook page and preparing clear explanations…"}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    pageLoadSeqRef.current += 1;
-                    if (pageLoadAbortRef.current) {
-                      pageLoadAbortRef.current.abort();
-                      pageLoadAbortRef.current = null;
-                    }
-                    setIsAnalyzing(false);
-                    if (bookSession) {
-                      setPageJumpInput(String(bookSession.currentPage));
-                      setStatusMessage(
-                        lang === "hi"
-                          ? `पृष्ठ लोड रद्द किया गया। पृष्ठ ${bookSession.currentPage} दिखाया जा रहा है।`
-                          : `Cancelled page load. Showing page ${bookSession.currentPage}.`
-                      );
-                    } else {
-                      setStatusMessage(
-                        lang === "hi"
-                          ? "अपलोड रद्द किया गया।"
-                          : "Cancelled upload."
-                      );
-                    }
-                  }}
-                  className="h-8 px-2.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)]"
-                >
-                  {lang === "hi" ? "रद्द करें" : "Cancel"}
-                </button>
-              </div>
-              <div className="h-8 w-2/3 bg-[var(--border-muted)]/50 motion-safe:animate-pulse" />
-              <div className="h-24 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
-              <div className="h-44 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
-              <div className="h-16 w-5/6 bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
-            </div>
-            <div className="border-2 border-[var(--border-strong)] bg-[var(--bg-plate)] p-5 flex flex-col gap-3 lg:min-h-0">
-              <div className="h-6 w-1/2 bg-[var(--border-muted)]/50 motion-safe:animate-pulse" />
-              <div className="h-36 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
-              <div className="h-9 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
-              <div className="h-9 w-full bg-[var(--border-muted)]/40 motion-safe:animate-pulse" />
-            </div>
-          </div>
+          <AnalysisProgressCard
+            docTitle={pendingDocTitle}
+            lang={lang}
+            onCancel={() => {
+              pageLoadSeqRef.current += 1;
+              if (pageLoadAbortRef.current) {
+                pageLoadAbortRef.current.abort();
+                pageLoadAbortRef.current = null;
+              }
+              setPendingDocTitle(null);
+              setIsAnalyzing(false);
+              if (bookSession) {
+                setPageJumpInput(String(bookSession.currentPage));
+                setStatusMessage(
+                  lang === "hi"
+                    ? `पृष्ठ लोड रद्द किया गया। पृष्ठ ${bookSession.currentPage} दिखाया जा रहा है।`
+                    : `Cancelled page load. Showing page ${bookSession.currentPage}.`
+                );
+              } else {
+                setStatusMessage(
+                  lang === "hi"
+                    ? "अपलोड रद्द किया गया।"
+                    : "Cancelled upload."
+                );
+              }
+            }}
+          />
         ) : (
           <div
             className={`grid gap-4 lg:gap-5 lg:h-full lg:min-h-0 ${

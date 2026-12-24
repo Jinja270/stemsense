@@ -386,9 +386,133 @@ export interface PlaybackHighlight {
   durationMs: number;
 }
 
+export interface SpeechChunk {
+  text: string;
+  wordOffset: number;
+  sentenceOffset: number;
+  wordCount: number;
+}
+
+const SPEECH_ABBREVIATIONS = new Set([
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+  "prof",
+  "sr",
+  "jr",
+  "st",
+  "vs",
+  "etc",
+  "fig",
+  "eq",
+  "sec",
+  "ch",
+  "no",
+  "vol",
+  "p",
+  "pp",
+  "e.g",
+  "i.e",
+  "cf",
+  "al",
+]);
+
+/**
+ * Split spoken block text into sentence chunks (~10-25 words each) while
+ * preserving exact cumulative word and sentence offsets for word highlighting.
+ */
+export function splitIntoSpeechChunks(text: string): SpeechChunk[] {
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+  if (tokens.length <= 26) {
+    return [{ text: tokens.join(" "), wordOffset: 0, sentenceOffset: 0, wordCount: tokens.length }];
+  }
+
+  // First pass: split into raw sentences respecting abbreviations, decimals, initials, and danda.
+  const rawSentences: { tokens: string[]; wordOffset: number; sentenceIndex: number }[] = [];
+  let start = 0;
+  let sentenceIdx = 0;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    const endsSentence = /[.!?।॥]["')\]”’]*$/.test(tok);
+    if (!endsSentence) continue;
+    const bare = tok.replace(/["'()\[\]“”‘’.,!?।॥]+$/g, "").toLowerCase();
+    const isDecimal = /\d+\.\d+$/.test(tok.replace(/["')\]”’]+$/g, ""));
+    const isSingleInitial = /^[a-z]\.$/i.test(tok);
+    const isAbbrev = SPEECH_ABBREVIATIONS.has(bare);
+    if (isDecimal || isSingleInitial || isAbbrev) continue;
+
+    rawSentences.push({
+      tokens: tokens.slice(start, i + 1),
+      wordOffset: start,
+      sentenceIndex: sentenceIdx,
+    });
+    start = i + 1;
+    sentenceIdx += 1;
+  }
+  if (start < tokens.length) {
+    rawSentences.push({
+      tokens: tokens.slice(start),
+      wordOffset: start,
+      sentenceIndex: sentenceIdx,
+    });
+  }
+
+  if (rawSentences.length <= 1) {
+    // Fallback for long unpunctuated text: split gently on commas/semicolons around ~20 words.
+    const chunks: SpeechChunk[] = [];
+    let cursor = 0;
+    while (cursor < tokens.length) {
+      let end = Math.min(tokens.length, cursor + 22);
+      if (end < tokens.length) {
+        for (let k = end; k >= cursor + 10; k -= 1) {
+          if (/[,;:—–]$/.test(tokens[k - 1])) {
+            end = k;
+            break;
+          }
+        }
+      }
+      chunks.push({
+        text: tokens.slice(cursor, end).join(" "),
+        wordOffset: cursor,
+        sentenceOffset: 0,
+        wordCount: end - cursor,
+      });
+      cursor = end;
+    }
+    return chunks;
+  }
+
+  // Second pass: merge very short fragments (< 8 words) so playback stays natural.
+  const merged: SpeechChunk[] = [];
+  for (const s of rawSentences) {
+    const prev = merged[merged.length - 1];
+    if (prev && (prev.wordCount < 8 || (s.tokens.length < 7 && prev.wordCount + s.tokens.length <= 28))) {
+      prev.text = `${prev.text} ${s.tokens.join(" ")}`;
+      prev.wordCount += s.tokens.length;
+    } else {
+      merged.push({
+        text: s.tokens.join(" "),
+        wordOffset: s.wordOffset,
+        sentenceOffset: s.sentenceIndex,
+        wordCount: s.tokens.length,
+      });
+    }
+  }
+  return merged;
+}
+
+export function getFirstSpeechChunk(text: string): string {
+  const chunks = splitIntoSpeechChunks(text);
+  return chunks.length > 0 ? chunks[0].text : text.trim();
+}
+
 export interface PlayCallbacks {
   onStart?: (meta: { mode: "neural" | "browser"; voice: string; durationMs: number; wordTimings: TtsWordTiming[] }) => void;
   onHighlight?: (hl: PlaybackHighlight) => void;
+  onBuffering?: (chunkIndex: number, totalChunks: number) => void;
+  onNearEnd?: () => void;
   onEnd?: () => void;
   onError?: (err: string) => void;
   onFallback?: () => void;
@@ -426,10 +550,13 @@ function buildFallbackWords(text: string, rate: number): TtsWordTiming[] {
 
 export class UnifiedSpeechController {
   private audio: HTMLAudioElement | null = null;
+  private preloadedAudio: Map<string, HTMLAudioElement> = new Map();
   private audioStartTimerId: number | null = null;
+  private currentRate = 1.0;
 
   public setPlaybackRate(rate: number): void {
     const clamped = Math.max(0.5, Math.min(2.5, Number(rate) || 1.0));
+    this.currentRate = clamped;
     if (this.audio) {
       this.audio.playbackRate = clamped;
     }
@@ -437,15 +564,31 @@ export class UnifiedSpeechController {
   private rafId: number | null = null;
   private fallbackTimerId: number | null = null;
   private abortController: AbortController | null = null;
+  private prefetchAbortControllers: Set<AbortController> = new Set();
   private sessionToken = 0;
   private mode: "idle" | "neural" | "browser" = "idle";
   private paused = false;
   private currentTimings: TtsWordTiming[] = [];
   private currentDurationMs = 0;
+  private currentWordOffset = 0;
+  private currentSentenceOffset = 0;
   private lastTimingIndex = -1;
   private activeCallbacks: PlayCallbacks = {};
   private fallbackStartTs = 0;
   private fallbackPausedOffsetMs = 0;
+
+  private clearPreloadedAudio() {
+    for (const a of this.preloadedAudio.values()) {
+      try {
+        a.pause();
+        a.removeAttribute("src");
+        a.load();
+      } catch {
+        // ignore
+      }
+    }
+    this.preloadedAudio.clear();
+  }
 
   private destroyAudio() {
     if (this.audioStartTimerId !== null) {
@@ -490,13 +633,20 @@ export class UnifiedSpeechController {
     this.paused = false;
     this.mode = "idle";
     this.lastTimingIndex = -1;
+    this.currentWordOffset = 0;
+    this.currentSentenceOffset = 0;
 
     if (this.abortController) {
       this.abortController.abort();
       this.abortController = null;
     }
+    for (const c of this.prefetchAbortControllers) {
+      c.abort();
+    }
+    this.prefetchAbortControllers.clear();
 
     this.destroyAudio();
+    this.clearPreloadedAudio();
     this.cancelBrowserSpeech();
   }
 
@@ -548,6 +698,7 @@ export class UnifiedSpeechController {
     this.stop();
     const token = this.sessionToken;
     this.activeCallbacks = callbacks;
+    this.currentRate = Math.max(0.5, Math.min(2.5, Number(req.rate) || 1.0));
 
     const text = req.text.trim();
     if (!text) {
@@ -555,132 +706,237 @@ export class UnifiedSpeechController {
       return;
     }
 
-    const abort = new AbortController();
-    this.abortController = abort;
+    const chunks = req.skipTimestamps ? [{ text, wordOffset: 0, sentenceOffset: 0, wordCount: text.split(/\s+/).length }] : splitIntoSpeechChunks(text);
+    const totalChunks = chunks.length;
+    const chunkPromises = new Map<number, Promise<TtsResponse>>();
+    let nearEndFired = false;
+    let startedFired = false;
 
-    let tts: TtsResponse;
-    try {
-      tts = await synthesizeSpeech({
-        text,
+    const preloadUrl = (audioUrl: string) => {
+      if (typeof window === "undefined" || this.preloadedAudio.has(audioUrl)) return;
+      try {
+        const a = new Audio(audioUrl);
+        a.preload = "auto";
+        a.playbackRate = this.currentRate;
+        this.preloadedAudio.set(audioUrl, a);
+      } catch {
+        // ignore preload failures
+      }
+    };
+
+    const fetchChunk = (idx: number, signal?: AbortSignal): Promise<TtsResponse> => {
+      const existing = chunkPromises.get(idx);
+      if (existing) return existing;
+      const chunk = chunks[idx];
+      const p = synthesizeSpeech({
+        text: chunk.text,
         lang: req.lang,
         voice: req.voice,
         rate: req.rate,
         skipTimestamps: req.skipTimestamps,
-        signal: abort.signal,
+        signal,
+      }).then((res) => {
+        if (token === this.sessionToken) {
+          preloadUrl(res.audio_url);
+        }
+        return res;
       });
-    } catch (firstErr) {
-      if (token !== this.sessionToken) return;
-      if (firstErr instanceof DOMException && firstErr.name === "AbortError") {
-        callbacks.onError?.("Playback cancelled.");
-        return;
-      }
-      if (isTimeoutError(firstErr)) {
-        this.playBrowserFallback(text, req.lang, req.rate, token, callbacks);
-        return;
-      }
-      // Retry once before ever touching browser fallback.
-      try {
-        tts = await synthesizeSpeech({
-          text,
-          lang: req.lang,
-          voice: req.voice,
-          rate: req.rate,
-          skipTimestamps: req.skipTimestamps,
-          signal: abort.signal,
+      chunkPromises.set(idx, p);
+      return p;
+    };
+
+    // Sequential 2-chunk lookahead prefetch so Kokoro's single worker never starves chunk[0]
+    let prefetchCursor = 1;
+    let prefetchInFlight = false;
+    const pumpLookahead = (currentIdx: number) => {
+      if (prefetchInFlight || token !== this.sessionToken) return;
+      const targetMax = Math.min(totalChunks - 1, currentIdx + 2);
+      if (prefetchCursor <= currentIdx) prefetchCursor = currentIdx + 1;
+      if (prefetchCursor > targetMax) return;
+
+      const nextIdx = prefetchCursor;
+      prefetchCursor += 1;
+      prefetchInFlight = true;
+      const pfAbort = new AbortController();
+      this.prefetchAbortControllers.add(pfAbort);
+      void fetchChunk(nextIdx, pfAbort.signal)
+        .catch(() => {
+          chunkPromises.delete(nextIdx);
+        })
+        .finally(() => {
+          this.prefetchAbortControllers.delete(pfAbort);
+          prefetchInFlight = false;
+          if (token === this.sessionToken) {
+            pumpLookahead(currentIdx);
+          }
         });
-      } catch (retryErr) {
+    };
+
+    for (let i = 0; i < totalChunks; i += 1) {
+      if (token !== this.sessionToken) return;
+      const chunk = chunks[i];
+      const abort = new AbortController();
+      this.abortController = abort;
+
+      // Notify UI if this chunk is still cold-synthesizing
+      if (i > 0 && !chunkPromises.has(i)) {
+        callbacks.onBuffering?.(i, totalChunks);
+      }
+
+      let tts: TtsResponse;
+      try {
+        tts = await fetchChunk(i, abort.signal);
+      } catch (firstErr) {
         if (token !== this.sessionToken) return;
-        if (retryErr instanceof DOMException && retryErr.name === "AbortError") {
+        chunkPromises.delete(i);
+        if (firstErr instanceof DOMException && firstErr.name === "AbortError") {
           callbacks.onError?.("Playback cancelled.");
           return;
         }
-        this.playBrowserFallback(text, req.lang, req.rate, token, callbacks);
-        return;
+        if (isTimeoutError(firstErr)) {
+          this.playBrowserFallback(chunks.slice(i).map((c) => c.text).join(" "), req.lang, req.rate, token, callbacks);
+          return;
+        }
+        // Retry once before touching browser fallback
+        try {
+          tts = await fetchChunk(i, abort.signal);
+        } catch (retryErr) {
+          if (token !== this.sessionToken) return;
+          chunkPromises.delete(i);
+          if (retryErr instanceof DOMException && retryErr.name === "AbortError") {
+            callbacks.onError?.("Playback cancelled.");
+            return;
+          }
+          this.playBrowserFallback(chunks.slice(i).map((c) => c.text).join(" "), req.lang, req.rate, token, callbacks);
+          return;
+        }
       }
-    }
 
-    try {
       if (token !== this.sessionToken) return;
 
-      // Guarantee zero overlap before starting a new neural audio element.
+      // Kick off lookahead prefetch for the next 2 sentences immediately
+      pumpLookahead(i);
+
+      // Fire onNearEnd once when entering the last 1-2 chunks for seamless next-block prefetch
+      if (!nearEndFired && i >= Math.max(0, totalChunks - 2)) {
+        nearEndFired = true;
+        callbacks.onNearEnd?.();
+      }
+
+      // Guarantee zero overlap before starting this chunk's audio element
       this.destroyAudio();
       this.cancelBrowserSpeech();
 
-      const audio = new Audio(tts.audio_url);
+      const pre = this.preloadedAudio.get(tts.audio_url);
+      if (pre) this.preloadedAudio.delete(tts.audio_url);
+      const audio = pre || new Audio(tts.audio_url);
       audio.preload = "auto";
+      audio.playbackRate = this.currentRate;
       this.audio = audio;
       this.mode = "neural";
       this.paused = false;
       this.currentTimings = Array.isArray(tts.word_timings) ? tts.word_timings : [];
       this.currentDurationMs = tts.duration_ms || 0;
+      this.currentWordOffset = chunk.wordOffset;
+      this.currentSentenceOffset = chunk.sentenceOffset;
       this.lastTimingIndex = -1;
 
-      audio.onended = () => {
-        if (token !== this.sessionToken) return;
-        this.destroyAudio();
-        this.mode = "idle";
-        callbacks.onEnd?.();
-      };
-
-      audio.onerror = () => {
-        if (token !== this.sessionToken) return;
-        this.destroyAudio();
-        this.playBrowserFallback(text, req.lang, req.rate, token, callbacks);
-      };
-
-      const playPromise = audio.play();
-      if (playPromise) {
-        try {
-          await Promise.race([
-            playPromise,
-            new Promise<never>((_, reject) => {
-              this.audioStartTimerId = window.setTimeout(
-                () => reject(new Error("Audio playback start timed out")),
-                25000
-              );
-            }),
-          ]);
-        } finally {
-          if (this.audioStartTimerId !== null) {
-            window.clearTimeout(this.audioStartTimerId);
-            this.audioStartTimerId = null;
+      const chunkCompleted = await new Promise<"ended" | "error" | "cancelled">((resolve) => {
+        audio.onended = () => {
+          if (token !== this.sessionToken) {
+            resolve("cancelled");
+            return;
           }
-        }
-      }
-      if (token !== this.sessionToken || this.audio !== audio) {
-        try {
-          audio.onended = null;
-          audio.onerror = null;
-          audio.pause();
-          audio.removeAttribute("src");
-          audio.load();
-        } catch {
-          // ignore
-        }
-        return;
-      }
+          this.destroyAudio();
+          resolve("ended");
+        };
+        audio.onerror = () => {
+          if (token !== this.sessionToken) {
+            resolve("cancelled");
+            return;
+          }
+          this.destroyAudio();
+          resolve("error");
+        };
 
-      callbacks.onStart?.({
-        mode: "neural",
-        voice: tts.voice || req.voice || getDefaultVoice(req.lang),
-        durationMs: this.currentDurationMs,
-        wordTimings: this.currentTimings,
+        const playPromise = audio.play();
+        const startCheck = playPromise
+          ? Promise.race([
+              playPromise,
+              new Promise<never>((_, reject) => {
+                this.audioStartTimerId = window.setTimeout(
+                  () => reject(new Error("Audio playback start timed out")),
+                  25000
+                );
+              }),
+            ])
+          : Promise.resolve();
+
+        startCheck
+          .then(() => {
+            if (this.audioStartTimerId !== null) {
+              window.clearTimeout(this.audioStartTimerId);
+              this.audioStartTimerId = null;
+            }
+            if (token !== this.sessionToken || this.audio !== audio) {
+              try {
+                audio.onended = null;
+                audio.onerror = null;
+                audio.pause();
+                audio.removeAttribute("src");
+                audio.load();
+              } catch {
+                // ignore
+              }
+              resolve("cancelled");
+              return;
+            }
+            if (!startedFired) {
+              startedFired = true;
+              callbacks.onStart?.({
+                mode: "neural",
+                voice: tts.voice || req.voice || getDefaultVoice(req.lang),
+                durationMs: this.currentDurationMs,
+                wordTimings: this.currentTimings,
+              });
+            }
+            this.startNeuralRaf(token);
+          })
+          .catch((err) => {
+            if (this.audioStartTimerId !== null) {
+              window.clearTimeout(this.audioStartTimerId);
+              this.audioStartTimerId = null;
+            }
+            if (token !== this.sessionToken) {
+              resolve("cancelled");
+              return;
+            }
+            this.destroyAudio();
+            if (err instanceof DOMException && err.name === "AbortError") {
+              callbacks.onError?.("Playback cancelled.");
+              resolve("cancelled");
+              return;
+            }
+            if (err instanceof DOMException && err.name === "NotAllowedError") {
+              callbacks.onError?.("Neural audio is ready — click Read Page again to start playback.");
+              resolve("cancelled");
+              return;
+            }
+            resolve("error");
+          });
       });
 
-      this.startNeuralRaf(token);
-    } catch (err) {
-      if (token !== this.sessionToken) return;
-      this.destroyAudio();
-      if (err instanceof DOMException && err.name === "AbortError") {
-        callbacks.onError?.("Playback cancelled.");
+      if (chunkCompleted === "cancelled") return;
+      if (chunkCompleted === "error") {
+        this.playBrowserFallback(chunks.slice(i).map((c) => c.text).join(" "), req.lang, req.rate, token, callbacks);
         return;
       }
-      if (err instanceof DOMException && err.name === "NotAllowedError") {
-        callbacks.onError?.("Neural audio is ready — click Read Page again to start playback.");
-        return;
-      }
-      this.playBrowserFallback(text, req.lang, req.rate, token, callbacks);
     }
+
+    if (token !== this.sessionToken) return;
+    this.mode = "idle";
+    this.clearPreloadedAudio();
+    callbacks.onEnd?.();
   }
 
   private startNeuralRaf(token: number) {
@@ -696,7 +952,6 @@ export class UnifiedSpeechController {
 
       if (this.currentTimings.length > 0) {
         let activeIdx = -1;
-        // Find active word whose [start_ms, end_ms] spans ms, or latest started word
         for (let i = 0; i < this.currentTimings.length; i += 1) {
           const wt = this.currentTimings[i];
           if (ms >= wt.start_ms - 18) {
@@ -708,16 +963,18 @@ export class UnifiedSpeechController {
         if (activeIdx >= 0 && activeIdx !== this.lastTimingIndex) {
           this.lastTimingIndex = activeIdx;
           const wt = this.currentTimings[activeIdx];
+          const rawDispIdx =
+            typeof wt.display_token_index === "number"
+              ? wt.display_token_index
+              : typeof wt.token_index === "number"
+                ? wt.token_index
+                : null;
           this.activeCallbacks.onHighlight?.({
-            wordTimingIndex: activeIdx,
+            wordTimingIndex: this.currentWordOffset + activeIdx,
             word: wt.display_word || wt.word,
-            sentenceIndex: wt.sentence_index ?? 0,
+            sentenceIndex: this.currentSentenceOffset + (wt.sentence_index ?? 0),
             displayTokenIndex:
-              typeof wt.display_token_index === "number"
-                ? wt.display_token_index
-                : typeof wt.token_index === "number"
-                  ? wt.token_index
-                  : null,
+              rawDispIdx !== null ? this.currentWordOffset + rawDispIdx : null,
             currentTimeMs: ms,
             durationMs,
           });

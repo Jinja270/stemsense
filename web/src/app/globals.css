@@ -333,3 +333,85 @@ input[type="range"].reader-progress:focus-visible::-moz-range-thumb {
   --ink-primary: #14191F;
   --ink-secondary: #374151;
 }
+
+/* Staged Analysis Progress Bar & Skeleton Shimmer (motion-safe only) */
+@keyframes stemsense-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.progress-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent) 35%,
+    rgba(255, 255, 255, 0.28) 50%,
+    var(--accent) 65%,
+    var(--accent) 100%
+  );
+  background-size: 200% 100%;
+  animation: stemsense-shimmer 1.8s linear infinite;
+}
+
+.skeleton-shimmer {
+  background-color: var(--bg-subtle);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: stemsense-shimmer 1.6s ease-in-out infinite;
+}
+
+.stemsense-progress {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg-subtle);
+}
+
+.stemsense-progress::-webkit-progress-bar {
+  background-color: var(--bg-subtle);
+}
+
+.stemsense-progress::-webkit-progress-value {
+  background-color: var(--accent);
+  background-image: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent) 35%,
+    rgba(255, 255, 255, 0.28) 50%,
+    var(--accent) 65%,
+    var(--accent) 100%
+  );
+  background-size: 200% 100%;
+  animation: stemsense-shimmer 1.8s linear infinite;
+  transition: width 300ms ease-out;
+}
+
+.stemsense-progress::-moz-progress-bar {
+  background-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-shimmer,
+  .skeleton-shimmer,
+  .stemsense-progress::-webkit-progress-value {
+    animation: none !important;
+    background-image: none !important;
+    transition: none !important;
+  }
+}
+
+[data-reduced-motion="true"] .progress-shimmer,
+[data-reduced-motion="true"] .skeleton-shimmer,
+[data-reduced-motion="true"] .stemsense-progress::-webkit-progress-value {
+  animation: none !important;
+  background-image: none !important;
+  transition: none !important;
+}
