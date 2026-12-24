@@ -80,7 +80,7 @@ export function AnalysisProgressCard({
       className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,38%)] gap-5 h-full"
     >
       {/* Left / Primary: Staged Progress Card + lightweight layout skeletons */}
-      <div className="border-2 border-[var(--border-strong)] bg-[var(--bg-plate)] p-6 flex flex-col gap-5 lg:min-h-0">
+      <div className="border-2 border-[var(--border-strong)] bg-[var(--bg-plate)] p-6 flex flex-col gap-5 lg:min-h-0 overflow-hidden">
         <div className="border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 flex flex-col gap-4 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex flex-col gap-1">
@@ -181,7 +181,7 @@ export function AnalysisProgressCard({
 
       {/* Right / Diagram Inspector Skeleton */}
       <div
-        className="border-2 border-[var(--border-strong)] bg-[var(--bg-plate)] p-5 flex flex-col gap-3 lg:min-h-0"
+        className="border-2 border-[var(--border-strong)] bg-[var(--bg-plate)] p-5 flex flex-col gap-3 lg:min-h-0 overflow-hidden"
         aria-hidden="true"
       >
         <div className="h-6 w-1/2 border border-[var(--border-muted)]/40 skeleton-shimmer" />

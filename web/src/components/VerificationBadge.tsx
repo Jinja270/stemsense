@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { LanguageCode, VerificationResult } from "@/types/stemsense";
 
@@ -16,6 +16,7 @@ export function VerificationBadge({
   showWarnings = true,
 }: VerificationBadgeProps) {
   const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
 
   if (!verification) {
     return (
@@ -68,10 +69,12 @@ export function VerificationBadge({
         if (e.key === "Escape" && open) {
           e.stopPropagation();
           setOpen(false);
+          btnRef.current?.focus();
         }
       }}
     >
       <button
+        ref={btnRef}
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}

@@ -702,7 +702,7 @@ export function LibraryHub({
         </div>
       </header>
 
-      <main id="reader-main" className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-6">
+      <main id="reader-main" tabIndex={-1} className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-6">
         {/* Aligned Search & Upload Toolbar */}
         <section
           aria-label={isHi ? "खोज और अपलोड" : "Search and upload"}

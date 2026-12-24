@@ -3740,6 +3740,48 @@ export function WorkspaceShell() {
         return;
       }
       if (e.metaKey || e.ctrlKey) return;
+      // F6 / Shift+F6 landmark region cycling (Header -> Reading Pane -> Diagram/Tour Pane -> Audio Bar)
+      if (e.key === "F6") {
+        e.preventDefault();
+        const headerEl = Array.from(document.querySelectorAll<HTMLElement>("header")).find(
+          (el) => !el.closest("#reader-main")
+        ) ?? null;
+        const asideEl = document.querySelector<HTMLElement>("aside");
+        const mainEl = document.querySelector<HTMLElement>("#reader-main");
+        const footerEl = document.querySelector<HTMLElement>("footer");
+        const regions = [headerEl, mainEl, asideEl, footerEl].filter(
+          (el): el is HTMLElement => el instanceof HTMLElement
+        );
+        if (regions.length === 0) return;
+        const active = document.activeElement as HTMLElement | null;
+        // Check more-specific aside before containing #reader-main
+        let idx = -1;
+        if (active) {
+          if (headerEl && headerEl.contains(active)) idx = regions.indexOf(headerEl);
+          else if (asideEl && asideEl.contains(active)) idx = regions.indexOf(asideEl);
+          else if (footerEl && footerEl.contains(active)) idx = regions.indexOf(footerEl);
+          else if (mainEl && mainEl.contains(active)) idx = regions.indexOf(mainEl);
+        }
+        const delta = e.shiftKey ? -1 : 1;
+        idx = idx < 0 ? 0 : (idx + delta + regions.length) % regions.length;
+        const targetRegion = regions[idx];
+        const candidates = Array.from(
+          targetRegion.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        const firstFocusable =
+          targetRegion === mainEl && asideEl
+            ? candidates.find((el) => !asideEl.contains(el))
+            : candidates[0];
+        if (firstFocusable) {
+          firstFocusable.focus();
+        } else {
+          if (!targetRegion.hasAttribute("tabindex")) targetRegion.setAttribute("tabindex", "-1");
+          targetRegion.focus();
+        }
+        return;
+      }
       // In screenReaderMode (NVDA/JAWS Browse Mode), require Alt+Shift+<key> so bare single keys never collide.
       if (visionSettings.screenReaderMode) {
         if (!(e.altKey && e.shiftKey)) return;
@@ -4745,8 +4787,8 @@ export function WorkspaceShell() {
               </div>
             )}
 
-            {/* Quick Figure / Table / Equation Jumps */}
-            {inspectableBlocks.length > 0 && (
+            {/* Quick Figure / Table / Equation Jumps (hidden while analyzing incoming document) */}
+            {!isAnalyzing && inspectableBlocks.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="hidden sm:inline mono-data text-xs text-[var(--ink-secondary)] pl-1">
                   <Layers className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />
@@ -5128,8 +5170,8 @@ export function WorkspaceShell() {
         audioMode={audioMode}
         narrationMode={narrationMode}
         statusMessage={errorMessage && statusMessage === errorMessage ? "" : statusMessage}
-        currentBlockIndex={activeBlockIndex}
-        totalBlocks={blocks.length}
+        currentBlockIndex={isAnalyzing ? 0 : activeBlockIndex}
+        totalBlocks={isAnalyzing ? 0 : blocks.length}
         canPrev={canPrevDock}
         canNext={canNextDock}
         voices={voices}

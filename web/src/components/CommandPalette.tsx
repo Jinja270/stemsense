@@ -99,6 +99,11 @@ export function CommandPalette({
     if (!open) return;
     setQuery("");
     setActiveIndex(0);
+    if (mode === "commands") {
+      inputRef.current?.focus();
+    } else {
+      closeRef.current?.focus();
+    }
     const t = window.setTimeout(() => {
       if (mode === "commands") {
         inputRef.current?.focus();
@@ -106,8 +111,19 @@ export function CommandPalette({
         closeRef.current?.focus();
       }
     }, 30);
-    return () => window.clearTimeout(t);
-  }, [open, mode]);
+    const onWinEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onWinEscape, true);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("keydown", onWinEscape, true);
+    };
+  }, [open, mode, onClose]);
 
   useEffect(() => {
     if (activeIndex >= filtered.length) {

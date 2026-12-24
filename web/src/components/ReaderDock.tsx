@@ -150,7 +150,17 @@ export function ReaderDock({
               onClick={pausedAtDiagram ? onContinueAfterDiagram : onTogglePlay}
               disabled={totalBlocks === 0}
               className={`inline-flex items-center gap-1.5 min-h-9 h-9 px-3.5 border-[1.5px] border-[var(--footer-ink)] bg-[var(--footer-btn-bg)] text-[var(--footer-btn-ink)] font-bold text-xs mono-data hover:opacity-90 disabled:opacity-40 transition-opacity whitespace-nowrap ${FOCUS_RING_CLS}`}
-              aria-label={playLabel}
+              aria-label={
+                isGeneratingTutor
+                  ? lang === "hi"
+                    ? "सोच…"
+                    : "Thinking…"
+                  : isSynthesizing
+                    ? lang === "hi"
+                      ? "लोड…"
+                      : "Loading…"
+                    : playLabel
+              }
             >
               {isPlaying && !isPaused && !pausedAtDiagram ? (
                 <Pause className="w-4 h-4" aria-hidden="true" />
@@ -219,7 +229,6 @@ export function ReaderDock({
               disabled={totalBlocks === 0}
               onChange={(e) => {
                 onSeekBlock(Number(e.target.value));
-                e.currentTarget.blur();
               }}
               aria-label={lang === "hi" ? "पृष्ठ अनुभाग प्रगति" : "Reading block progress"}
               className={`reader-progress flex-1 min-w-[90px] ${FOCUS_RING_CLS}`}

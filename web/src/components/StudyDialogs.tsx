@@ -270,19 +270,29 @@ export function AskPageDialog({
     skipUploadRef.current = false;
     setError(null);
     playEarcon("askOpen");
+    inputRef.current?.focus();
     const t = window.setTimeout(() => {
       inputRef.current?.focus();
     }, 40);
+    const onWinEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onWinEscape, true);
     return () => {
       openRef.current = false;
       window.clearTimeout(t);
+      window.removeEventListener("keydown", onWinEscape, true);
       abortInFlight();
       stopActiveMedia(true);
       setIsRecording(false);
       setIsTranscribing(false);
       setIsLoading(false);
     };
-  }, [open, abortInFlight, stopActiveMedia]);
+  }, [open, abortInFlight, stopActiveMedia, onClose]);
 
   const submitQuestion = useCallback(
     async (rawQ: string) => {
@@ -536,6 +546,14 @@ export function AskPageDialog({
             onClose();
             return;
           }
+          // Single-key blind-friendly stop/ask while recording (no Ctrl combo needed!)
+          if (isRecording && !question.trim() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (e.key === " " || e.code === "Space" || e.key === "Enter") {
+              e.preventDefault();
+              void toggleRecording();
+              return;
+            }
+          }
           if (e.ctrlKey && (e.key === "m" || e.key === "M")) {
             e.preventDefault();
             void toggleRecording();
@@ -600,8 +618,8 @@ export function AskPageDialog({
         >
           <p className="text-xs text-[var(--ink-secondary)]">
             {lang === "hi"
-              ? "अपना प्रश्न टाइप करें या बोलें (Ctrl+M)। उत्तर तुरंत पढ़कर सुनाया जाएगा।"
-              : "Type your question or press Speak (Ctrl+M) to ask by voice. The answer is read aloud immediately."}
+              ? "अपना प्रश्न बोलें (रोकने और पूछने के लिए Space या Enter दबाएँ) या नीचे टाइप करें।"
+              : "Ask by voice (press Space or Enter to stop & ask) or type your question below. The answer is read aloud immediately."}
           </p>
 
           <div className="flex gap-2">
@@ -683,14 +701,25 @@ export function AskPageDialog({
               className="text-xs font-bold text-[var(--danger-ink)] bg-[var(--danger-bg)] border border-[var(--danger-border)] px-2.5 py-1.5"
             >
               {lang === "hi"
-                ? "माइक्रोफ़ोन चालू है — अपना प्रश्न बोलें और रोकने के लिए Stop (या Ctrl+M) दबाएँ।"
-                : "Microphone active — speak your question, then press Stop (or Ctrl+M)."}
+                ? "माइक्रोफ़ोन चालू है — अपना प्रश्न बोलें, फिर रोकने और पूछने के लिए Space या Enter दबाएँ।"
+                : "Listening — speak your question, then press Space or Enter to stop & ask."}
             </p>
           )}
 
           {isTranscribing && (
             <p aria-live="polite" className="text-xs font-bold text-[var(--ink-secondary)]">
               {lang === "hi" ? "आपकी आवाज़ को टेक्स्ट में बदला जा रहा है…" : "Transcribing your voice question…"}
+            </p>
+          )}
+
+          {isLoading && lastQuestion && !isRecording && !isTranscribing && (
+            <p
+              aria-live="polite"
+              className="text-xs font-bold text-[var(--ink-primary)] bg-[var(--accent-soft)] border border-[var(--accent)] px-2.5 py-1.5"
+            >
+              {lang === "hi"
+                ? `सुना गया: “${lastQuestion}” — उत्तर तैयार किया जा रहा है…`
+                : `Heard: “${lastQuestion}” — thinking…`}
             </p>
           )}
 
@@ -741,7 +770,7 @@ export function AskPageDialog({
               >
                 {lastQuestion && (
                   <p className="mb-1.5 text-xs font-bold text-[var(--ink-secondary)]">
-                    {lastQuestion}
+                    {lang === "hi" ? `आपने पूछा: “${lastQuestion}”` : `You asked: “${lastQuestion}”`}
                   </p>
                 )}
                 <p className="text-base leading-relaxed text-[var(--ink-primary)]">{answer}</p>
@@ -859,7 +888,16 @@ export function QuizDialog({
     setError(null);
     setIsLoading(true);
     playEarcon("askOpen");
+    dialogRef.current?.focus();
     const focusTimer = window.setTimeout(() => dialogRef.current?.focus(), 30);
+    const onWinEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onWinEscape, true);
 
     void fetch("/api/v1/tutor/quiz", {
       method: "POST",
@@ -916,9 +954,10 @@ export function QuizDialog({
 
     return () => {
       window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onWinEscape, true);
       controller.abort();
     };
-  }, [open, pageContext, lang, retryCount]);
+  }, [open, pageContext, lang, retryCount, onClose]);
 
   if (!open) return null;
 
@@ -1189,12 +1228,25 @@ export function JumpPageDialog({
   useEffect(() => {
     if (!open) return;
     setVal(String(currentPage));
+    inputRef.current?.focus();
+    inputRef.current?.select();
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     }, 20);
-    return () => window.clearTimeout(timer);
-  }, [open, currentPage]);
+    const onWinEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onWinEscape, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onWinEscape, true);
+    };
+  }, [open, currentPage, onClose]);
 
   if (!open) return null;
 

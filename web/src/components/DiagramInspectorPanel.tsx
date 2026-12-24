@@ -592,27 +592,12 @@ export function DiagramInspectorPanel({
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0"
                   >
-                    <svg
-                      viewBox="0 0 100 100"
-                      preserveAspectRatio="none"
-                      className="w-full h-full"
+                    <span
+                      style={{ left: `${anchor.x}%`, top: `${anchor.y}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full border-2 border-[var(--accent)] bg-[var(--accent)]/20 flex items-center justify-center shadow-sm"
                     >
-                      <circle
-                        cx={anchor.x}
-                        cy={anchor.y}
-                        r="5.5"
-                        fill="var(--accent)"
-                        fillOpacity="0.22"
-                        stroke="var(--accent)"
-                        strokeWidth="1.5"
-                      />
-                      <circle
-                        cx={anchor.x}
-                        cy={anchor.y}
-                        r="2"
-                        fill="var(--accent)"
-                      />
-                    </svg>
+                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent)]" />
+                    </span>
                     <span className="absolute bottom-2 left-2 px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-[10px] font-bold">
                       {lang === "hi"
                         ? `चरण ${activeTourStepIndex + 1}/${tourSteps.length} · ${anchor.label}`

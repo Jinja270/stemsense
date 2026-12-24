@@ -375,11 +375,37 @@ export function ReadingMagnifier({
       if (activeWordIndex < 0) parkToSide();
     };
 
+    const onKeyMove = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const step = e.shiftKey ? 72 : 36;
+      let dx = 0;
+      let dy = 0;
+      if (e.key === "ArrowLeft") dx = -step;
+      else if (e.key === "ArrowRight") dx = step;
+      else if (e.key === "ArrowUp") dy = -step;
+      else if (e.key === "ArrowDown") dy = step;
+      else return;
+      e.preventDefault();
+      const glass = glassRef.current;
+      const curX = glass
+        ? glass.getBoundingClientRect().left + GLASS_HALF
+        : window.innerWidth / 2;
+      const curY = glass
+        ? glass.getBoundingClientRect().top + GLASS_HALF
+        : window.innerHeight / 2;
+      moveGlassTo(
+        Math.max(GLASS_HALF, Math.min(window.innerWidth - GLASS_HALF, curX + dx)),
+        Math.max(GLASS_HALF, Math.min(window.innerHeight - GLASS_HALF, curY + dy))
+      );
+    };
+
     window.addEventListener("mousemove", onMove, { passive: true });
     document.addEventListener("mouseleave", onLeave);
+    window.addEventListener("keydown", onKeyMove);
     return () => {
       window.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseleave", onLeave);
+      window.removeEventListener("keydown", onKeyMove);
       if (imgRaf !== null) cancelAnimationFrame(imgRaf);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
