@@ -1,0 +1,65 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          $isccPath = "C:\Program Files (x86)\Inno Setup 6"
+          if (Test-Path "$isccPath\ISCC.exe") {
+            echo $isccPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Verify Inno Setup compiler
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after installation." }
+          Write-Host "Using Inno Setup compiler: $iscc"
+
+      - name: Compile STEMSense-Setup.exe
+        shell: pwsh
+        run: |
+          iscc packaging\stemsense.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $exe = "dist\STEMSense-Setup.exe"
+          if (-not (Test-Path $exe)) { throw "Expected installer not found at $exe" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  STEMSense-Setup.exe" | Set-Content -Path "dist\STEMSense-Setup.exe.sha256" -Encoding ascii -NoNewline
+          $sizeMb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+          Write-Host "Built $exe ($sizeMb MB) SHA256=$hash"
+
+      - name: Upload installer workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: STEMSense-Windows-Installer
+          path: |
+            dist/STEMSense-Setup.exe
+            dist/STEMSense-Setup.exe.sha256
+
+      - name: Attach installer to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/STEMSense-Setup.exe
+            dist/STEMSense-Setup.exe.sha256
+          generate_release_notes: true
