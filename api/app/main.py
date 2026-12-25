@@ -24,6 +24,11 @@ from api.app.pipeline import (
     schedule_session_page_prefetch,
     stream_session_page,
 )
+from api.app.rooms import (
+    LAN_CORS_ORIGIN_REGEX,
+    is_lan_hosting_enabled,
+    router as rooms_router,
+)
 from api.app.routes_parity import router as parity_router
 from api.app.samples import list_available_samples, load_sample_pdf_bytes
 from api.app.schemas import DocumentAnalysisResponse
@@ -52,17 +57,21 @@ app = FastAPI(
 )
 
 app.include_router(parity_router)
+app.include_router(rooms_router)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+_cors_kwargs: dict[str, Any] = {
+    "allow_origins": [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    "allow_credentials": True,
+    "allow_methods": ["*"],
+    "allow_headers": ["*"],
+}
+if is_lan_hosting_enabled():
+    _cors_kwargs["allow_origin_regex"] = LAN_CORS_ORIGIN_REGEX
+
+app.add_middleware(CORSMiddleware, **_cors_kwargs)
 
 
 @app.exception_handler(Exception)

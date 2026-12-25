@@ -11,6 +11,7 @@ import {
   Play,
   Search,
   Sparkles,
+  Users,
   Volume2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -70,6 +71,9 @@ interface LibraryHubProps {
   onUploadPdf: (file: File) => void;
   onOpenImportedDoc: (doc: Record<string, unknown>) => void;
   onOpenParitySuite: () => void;
+  onOpenClassroom?: () => void;
+  classroomActive?: boolean;
+  classroomCode?: string | null;
   onOpenSearchPage: (pageNumber: number) => void;
   onOpenLibraryPdf: (docId: string, pageNumber: number) => void;
   onSpeak: (text: string) => void;
@@ -209,6 +213,9 @@ export function LibraryHub({
   onUploadPdf,
   onOpenImportedDoc,
   onOpenParitySuite,
+  onOpenClassroom,
+  classroomActive = false,
+  classroomCode = null,
   onOpenSearchPage,
   onOpenLibraryPdf,
   onSpeak,
@@ -768,6 +775,38 @@ export function LibraryHub({
               </div>
             )}
 
+            {onOpenClassroom && (
+              <button
+                type="button"
+                onClick={onOpenClassroom}
+                aria-label={
+                  classroomCode
+                    ? isHi
+                      ? `कक्षा सिंक — कमरा ${classroomCode} खोलें`
+                      : `Classroom Sync — Room ${classroomCode}`
+                    : isHi
+                      ? "कक्षा सिंक खोलें — शिक्षक या छात्र के रूप में जुड़ें"
+                      : "Open Classroom Sync — Host as teacher or join as student"
+                }
+                aria-haspopup="dialog"
+                className={`h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] text-xs font-bold mono-data transition-colors whitespace-nowrap ${
+                  classroomActive
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {classroomCode
+                    ? isHi
+                      ? `कमरा ${classroomCode}`
+                      : `Room ${classroomCode}`
+                    : isHi
+                      ? "कक्षा"
+                      : "Classroom"}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenParitySuite}

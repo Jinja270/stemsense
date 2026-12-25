@@ -17,10 +17,13 @@ import {
   Sun,
   Type,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnalysisProgressCard } from "@/components/AnalysisProgressCard";
+import { ClassroomModal } from "@/components/ClassroomModal";
+import { ClassroomStudentBar } from "@/components/ClassroomStudentBar";
 import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
 import { DiagramInspectorPanel } from "@/components/DiagramInspectorPanel";
 import { ReaderDock } from "@/components/ReaderDock";
@@ -30,6 +33,12 @@ import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnou
 import { AskPageDialog, JumpPageDialog, QuizDialog } from "@/components/StudyDialogs";
 import { LibraryHub } from "@/components/LibraryHub";
 import { ParitySuiteModal, type ParityTab } from "@/components/ParitySuiteModal";
+import {
+  type PushedQuiz,
+  type RoomState,
+  normalizeNodePath,
+} from "@/lib/classroomSync";
+import { useClassroomSync } from "@/lib/useClassroomSync";
 import { openLibraryPdfSession } from "@/lib/parityClient";
 import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
 import { TextbookPageView } from "@/components/TextbookPageView";
@@ -279,6 +288,22 @@ export function WorkspaceShell() {
 
   const [studyToolsOpen, setStudyToolsOpen] = useState(false);
   const [appScreen, setAppScreen] = useState<"library" | "reader">("library");
+  const [syncDocKey, setSyncDocKey] = useState<string>("demo");
+  const syncDocKeyRef = useRef<string>("demo");
+  syncDocKeyRef.current = syncDocKey;
+  const [mathTreeState, setMathTreeState] = useState<{
+    equationId: string | null;
+    nodePath: string | null;
+  }>({ equationId: null, nodePath: null });
+  const [externalMathSync, setExternalMathSync] = useState<{
+    equationId: string | null;
+    nodePath: string | null;
+    tick: number;
+  }>({ equationId: null, nodePath: null, tick: 0 });
+  const [pushedQuizForDialog, setPushedQuizForDialog] = useState<PushedQuiz | null>(null);
+  const pendingSyncedPageRef = useRef<number | null>(null);
+  const pendingSyncedFigureRef = useRef<string | null>(null);
+  const pendingSyncedTourStepRef = useRef<number | null>(null);
   const [parityOpen, setParityOpen] = useState(false);
   const [parityTab, setParityTab] = useState<ParityTab>("math");
   const [studyToolsTab, setStudyToolsTab] = useState<StudyToolsTab>("bookmarks");
@@ -2840,6 +2865,7 @@ export function WorkspaceShell() {
     setErrorMessage(null);
     setFailedPageRequest(null);
     setPendingDocTitle(file.name);
+    setSyncDocKey(file.name);
     setIsAnalyzing(true);
     stopPlayback(true);
     cancelPrefetch();
@@ -2913,7 +2939,10 @@ export function WorkspaceShell() {
     }
   };
 
-  const handleSampleSelect = async (sample: NcertSampleInfo) => {
+  const handleSampleSelect = async (
+    sample: NcertSampleInfo,
+    options?: { preserveLanguage?: boolean }
+  ) => {
     const seq = ++pageLoadSeqRef.current;
     const curLang = langRef.current;
     setSamplesOpen(false);
@@ -2932,6 +2961,7 @@ export function WorkspaceShell() {
 
     setErrorMessage(null);
     setPendingDocTitle(sample.title);
+    setSyncDocKey(`sample:${sample.sample_id}`);
     setIsAnalyzing(true);
     stopPlayback(true);
     setStatusMessage(
@@ -2955,20 +2985,26 @@ export function WorkspaceShell() {
       prefetchedTutorNotesRef.current.clear();
       setBookSession(null);
 
-      // Update language and voice BEFORE applyNewDocument so the status announcement uses the sample language
-      const nextLang: LanguageCode = sample.language.toLowerCase().startsWith("hi") ? "hi" : "en";
-      langRef.current = nextLang;
-      setLang(nextLang);
-      studyLangRef.current = nextLang;
-      setStudyLang(nextLang);
-      try {
-        window.localStorage.setItem("stemsense.study_lang.v1", nextLang);
-      } catch {
-        // ignore
+      // Update language and voice BEFORE applyNewDocument unless student sync preserves local prefs
+      const nextLang: LanguageCode = options?.preserveLanguage
+        ? langRef.current
+        : sample.language.toLowerCase().startsWith("hi")
+          ? "hi"
+          : "en";
+      if (!options?.preserveLanguage) {
+        langRef.current = nextLang;
+        setLang(nextLang);
+        studyLangRef.current = nextLang;
+        setStudyLang(nextLang);
+        try {
+          window.localStorage.setItem("stemsense.study_lang.v1", nextLang);
+        } catch {
+          // ignore
+        }
+        const nextVoice = getDefaultVoice(nextLang, voicesRef.current);
+        voiceRef.current = nextVoice;
+        setSelectedVoice(nextVoice);
       }
-      const nextVoice = getDefaultVoice(nextLang, voicesRef.current);
-      voiceRef.current = nextVoice;
-      setSelectedVoice(nextVoice);
 
       applyNewDocument(parsed, nextLang);
     } catch (err) {
@@ -4202,8 +4238,256 @@ export function WorkspaceShell() {
     );
   }, [speakAnnouncement, stopPlayback]);
 
+  const currentPageNumberForSync =
+    bookSession?.currentPage ?? currentPage?.page_number ?? pageIdx + 1;
+
+  const teacherSnapshot = useMemo(
+    () => ({
+      doc_id: syncDocKey || doc.filename || "demo",
+      page: currentPageNumberForSync,
+      active_figure_id: inspectedBlockId ?? null,
+      tour_step:
+        activeTourBlockId && activeTourStepIndex >= 0 ? activeTourStepIndex : null,
+      math_equation_id: mathTreeState.equationId,
+      math_node_path: mathTreeState.nodePath,
+    }),
+    [
+      syncDocKey,
+      doc.filename,
+      currentPageNumberForSync,
+      inspectedBlockId,
+      activeTourBlockId,
+      activeTourStepIndex,
+      mathTreeState.equationId,
+      mathTreeState.nodePath,
+    ]
+  );
+
+  const samplesRef = useRef(samples);
+  samplesRef.current = samples;
+  const inspectedBlockIdRef = useRef(inspectedBlockId);
+  inspectedBlockIdRef.current = inspectedBlockId;
+
+  const applyTeacherStateToStudent = useCallback(
+    (state: RoomState) => {
+      // Never mutate student's theme, language, voice, speed, or NVDA/JAWS mode.
+      if (state.doc_id || typeof state.page === "number") {
+        setAppScreen("reader");
+      }
+
+      const targetPage =
+        typeof state.page === "number" && state.page >= 1 ? state.page : null;
+      const targetDoc = state.doc_id ?? null;
+      let switchingDoc = false;
+
+      if (targetDoc && targetDoc !== syncDocKeyRef.current) {
+        if (targetDoc.startsWith("sample:")) {
+          const sid = targetDoc.slice("sample:".length);
+          const found = samplesRef.current.find((s) => s.sample_id === sid);
+          if (found) {
+            switchingDoc = true;
+            pendingSyncedPageRef.current = targetPage;
+            pendingSyncedFigureRef.current = state.active_figure_id ?? null;
+            pendingSyncedTourStepRef.current =
+              typeof state.tour_step === "number" && state.tour_step >= 0
+                ? state.tour_step
+                : null;
+            void handleSampleSelect(found, { preserveLanguage: true });
+          }
+        } else if (targetDoc.startsWith("library:")) {
+          const libId = targetDoc.slice("library:".length);
+          if (libId) {
+            switchingDoc = true;
+            setSyncDocKey(targetDoc);
+            setPendingDocTitle(libId);
+            pendingSyncedFigureRef.current = state.active_figure_id ?? null;
+            pendingSyncedTourStepRef.current =
+              typeof state.tour_step === "number" && state.tour_step >= 0
+                ? state.tour_step
+                : null;
+            void openLibraryPdfSession(libId, targetPage ?? 1)
+              .then((info) =>
+                loadBookPageRef.current(
+                  info.session_id,
+                  info.filename,
+                  info.page_count,
+                  info.requested_page
+                )
+              )
+              .catch(() => {
+                // Keep student safe if library doc isn't present locally
+              });
+          }
+        } else if (targetDoc === "demo" || targetDoc === SAMPLE_DOCUMENT.filename) {
+          setSyncDocKey("demo");
+          setBookSession(null);
+          applyNewDocument(SAMPLE_DOCUMENT, langRef.current);
+        }
+      }
+
+      if (!switchingDoc && targetPage !== null) {
+        const bs = bookSessionRef.current;
+        if (bs && bs.totalPages > 1) {
+          if (bs.currentPage !== targetPage) {
+            void loadBookPageRef.current(bs.sessionId, bs.filename, bs.totalPages, targetPage);
+          }
+        } else {
+          const idx = docRef.current.pages.findIndex((p) => p.page_number === targetPage);
+          if (idx >= 0 && idx !== pageIdxRef.current) {
+            setPageIdx(idx);
+          }
+        }
+      }
+
+      if (state.active_figure_id) {
+        setInspectedBlockId(state.active_figure_id);
+      }
+
+      if (typeof state.tour_step === "number" && state.tour_step >= 0) {
+        const tourBid = state.active_figure_id ?? inspectedBlockIdRef.current;
+        if (tourBid) {
+          setActiveTourBlockId(tourBid);
+          activeTourBlockIdRef.current = tourBid;
+          setActiveTourStepIndex(state.tour_step);
+          activeTourStepIndexRef.current = state.tour_step;
+        }
+      } else if (state.tour_step === null) {
+        setActiveTourBlockId(null);
+        activeTourBlockIdRef.current = null;
+        setActiveTourStepIndex(-1);
+        activeTourStepIndexRef.current = -1;
+      }
+
+      const nextNodePath = normalizeNodePath(state.math_node_path);
+      setExternalMathSync((prev) => ({
+        equationId: state.math_equation_id ?? null,
+        nodePath: nextNodePath,
+        tick: prev.tick + 1,
+      }));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [applyNewDocument]
+  );
+
+  // Apply deferred figure/tour/page once a synced document finishes loading
+  useEffect(() => {
+    const deferredPage = pendingSyncedPageRef.current;
+    if (deferredPage !== null && doc.pages.length > 0) {
+      const idx = doc.pages.findIndex((p) => p.page_number === deferredPage);
+      if (idx >= 0) {
+        setPageIdx(idx);
+      }
+      pendingSyncedPageRef.current = null;
+    }
+    const deferredFig = pendingSyncedFigureRef.current;
+    if (deferredFig && currentPage?.blocks.some((b) => b.block_id === deferredFig)) {
+      setInspectedBlockId(deferredFig);
+      pendingSyncedFigureRef.current = null;
+    }
+    const deferredTour = pendingSyncedTourStepRef.current;
+    if (deferredTour !== null && deferredTour >= 0) {
+      const bid = deferredFig ?? inspectedBlockIdRef.current;
+      if (bid && currentPage?.blocks.some((b) => b.block_id === bid)) {
+        setActiveTourBlockId(bid);
+        activeTourBlockIdRef.current = bid;
+        setActiveTourStepIndex(deferredTour);
+        activeTourStepIndexRef.current = deferredTour;
+        pendingSyncedTourStepRef.current = null;
+      }
+    }
+  }, [doc, currentPage]);
+
+  const handleOpenPushedQuiz = useCallback(
+    (quiz: PushedQuiz) => {
+      captureFocus();
+      stopPlayback(true, true);
+      setPushedQuizForDialog(quiz);
+      setQuizOpen(true);
+    },
+    [captureFocus, stopPlayback]
+  );
+
+  const classroom = useClassroomSync({
+    lang,
+    studyLang,
+    pageContext,
+    hasReadablePage: appScreen === "reader" && blocks.length > 0,
+    teacherSnapshot,
+    onApplyTeacherState: applyTeacherStateToStudent,
+    onOpenPushedQuiz: handleOpenPushedQuiz,
+    onNotice: (msg) => {
+      setStatusMessage(msg);
+      announceToScreenReader(msg, "polite");
+    },
+  });
+
+  const pushedQuizItems = useMemo(
+    () =>
+      pushedQuizForDialog
+        ? [
+            {
+              question: pushedQuizForDialog.question,
+              options: pushedQuizForDialog.options,
+              correct_index: pushedQuizForDialog.correct_index ?? 0,
+              explanation: pushedQuizForDialog.explanation || "",
+            },
+          ]
+        : null,
+    [pushedQuizForDialog]
+  );
+
+  const classroomModalEl = (
+    <ClassroomModal
+      open={classroom.modalOpen}
+      lang={lang}
+      role={classroom.role}
+      roomCode={classroom.roomCode}
+      joinUrl={classroom.joinUrl}
+      lanEnabled={classroom.lanEnabled}
+      connectionStatus={classroom.connectionStatus}
+      tally={classroom.tally}
+      activePushedQuiz={classroom.activePushedQuiz}
+      hasMoreQueuedQuizQuestions={classroom.hasMoreQueuedQuizQuestions}
+      isBusy={classroom.isBusy}
+      isPushingQuiz={classroom.isPushingQuiz}
+      canPushQuiz={appScreen === "reader" && blocks.length > 0}
+      errorMessage={classroom.errorMessage}
+      initialJoinCode={classroom.initialJoinCode}
+      studentFollowing={classroom.studentFollowing}
+      studentHasBufferedUpdate={classroom.studentHasBufferedUpdate}
+      onClose={classroom.closeModal}
+      onCreateRoom={() => void classroom.createAndHostRoom()}
+      onJoinRoom={(code) => void classroom.joinRoomAsStudent(code)}
+      onPushQuiz={() => void classroom.pushQuizToClass()}
+      onClearRepeatRequests={classroom.clearRepeatRequests}
+      onEndRoom={classroom.endRoom}
+      onLeaveRoom={classroom.leaveRoom}
+      onToggleStudentFollowing={classroom.toggleStudentFollowing}
+      onRequestRepeat={classroom.requestRepeat}
+      onClearError={classroom.clearError}
+    />
+  );
+
+  const classroomStudentBarEl =
+    classroom.role === "student" && classroom.roomCode ? (
+      <ClassroomStudentBar
+        roomCode={classroom.roomCode}
+        lang={lang}
+        connectionStatus={classroom.connectionStatus}
+        following={classroom.studentFollowing}
+        hasBufferedUpdate={classroom.studentHasBufferedUpdate}
+        hasActiveQuiz={Boolean(classroom.activePushedQuiz)}
+        liveAnnouncement={classroom.studentLiveAnnouncement}
+        onToggleFollowing={classroom.toggleStudentFollowing}
+        onRequestRepeat={classroom.requestRepeat}
+        onOpenPushedQuiz={classroom.openActivePushedQuiz}
+        onLeaveRoom={classroom.leaveRoom}
+      />
+    ) : null;
+
   return appScreen === "library" ? (
     <>
+      {classroomStudentBarEl}
       <LibraryHub
         lang={lang}
         studyLang={studyLang}
@@ -4277,6 +4561,7 @@ export function WorkspaceShell() {
           const cast = rawDoc as unknown as DocumentAnalysisResponse;
           if (cast?.pages?.length) {
             setBookSession(null);
+            setSyncDocKey(cast.filename || "imported");
             setDoc(cast);
             setPageIdx(0);
             setActiveBlockId(cast.pages[0]?.blocks?.[0]?.block_id ?? null);
@@ -4289,6 +4574,9 @@ export function WorkspaceShell() {
           setParityTab("math");
           setParityOpen(true);
         }}
+        onOpenClassroom={classroom.openModal}
+        classroomActive={Boolean(classroom.roomCode)}
+        classroomCode={classroom.roomCode}
         onOpenSearchPage={(pgNum) => {
           setAppScreen("reader");
           if (bookSession) {
@@ -4300,6 +4588,7 @@ export function WorkspaceShell() {
         }}
         onOpenLibraryPdf={(docId, pgNum) => {
           setPendingDocTitle(docId);
+          setSyncDocKey(`library:${docId}`);
           setAppScreen("reader");
           setStatusMessage(`Opening ${docId}, page ${pgNum}...`);
           void openLibraryPdfSession(docId, pgNum)
@@ -4393,6 +4682,7 @@ export function WorkspaceShell() {
           }
         }}
       />
+      {classroomModalEl}
     </>
   ) : (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
@@ -4671,6 +4961,36 @@ export function WorkspaceShell() {
 
             <button
               type="button"
+              onClick={classroom.openModal}
+              aria-label={
+                classroom.roomCode
+                  ? lang === "hi"
+                    ? `कक्षा सिंक — कमरा ${classroom.roomCode} खोलें`
+                    : `Classroom Sync — Room ${classroom.roomCode}`
+                  : lang === "hi"
+                    ? "कक्षा सिंक खोलें — शिक्षक या छात्र के रूप में जुड़ें"
+                    : "Open Classroom Sync — Host as teacher or join as student"
+              }
+              aria-haspopup="dialog"
+              className={`h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors whitespace-nowrap ${
+                classroom.roomCode
+                  ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {classroom.roomCode
+                  ? lang === "hi"
+                    ? `कमरा ${classroom.roomCode}`
+                    : `Room ${classroom.roomCode}`
+                  : lang === "hi"
+                    ? "कक्षा"
+                    : "Classroom"}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setParityTab("math");
                 setParityOpen(true);
@@ -4708,6 +5028,7 @@ export function WorkspaceShell() {
           </div>
         </div>
       </header>
+      {classroomStudentBarEl}
 
       {/* Hidden file input always mounted so Menu -> Upload works on all screen sizes */}
       <label htmlFor="stemsense-file-upload" className="sr-only">
@@ -5182,6 +5503,16 @@ export function WorkspaceShell() {
                   setParityTab("math");
                   setParityOpen(true);
                 }}
+                externalMathEquationId={externalMathSync.equationId}
+                externalMathNodePath={externalMathSync.nodePath}
+                externalMathSyncTick={externalMathSync.tick}
+                onMathTreeStateChange={(equationId, nodePath) => {
+                  setMathTreeState((prev) =>
+                    prev.equationId === equationId && prev.nodePath === nodePath
+                      ? prev
+                      : { equationId, nodePath }
+                  );
+                }}
               />
             </div>
 
@@ -5525,11 +5856,20 @@ export function WorkspaceShell() {
         lang={lang}
         studyLang={studyLang}
         pageContext={pageContext}
+        pushedQuestions={pushedQuizItems}
+        pushedQuizId={pushedQuizForDialog?.id ?? null}
+        isTeacherPushed={Boolean(pushedQuizForDialog)}
+        onAnswerSubmitted={(_idx, correct) => {
+          if (pushedQuizForDialog) {
+            classroom.submitQuizAnswer(correct, pushedQuizForDialog.id);
+          }
+        }}
         onClose={() => {
           const wasPageComplete = pageCompleteRef.current;
           const wasTourCompleteBid = tourCompleteBlockIdRef.current;
           stopPlayback(true, wasPageComplete || Boolean(wasTourCompleteBid));
           setQuizOpen(false);
+          setPushedQuizForDialog(null);
           restoreFocus();
           reannouncePostDialogState(wasPageComplete, wasTourCompleteBid);
         }}
@@ -5613,6 +5953,7 @@ export function WorkspaceShell() {
         onPreferencesPulled={handlePreferencesPulled}
         onOpenLibraryPdf={(docId, pgNum) => {
           setParityOpen(false);
+          setSyncDocKey(`library:${docId}`);
           setStatusMessage(`Opening ${docId}, page ${pgNum}...`);
           void openLibraryPdfSession(docId, pgNum)
             .then((info) => loadBookPage(info.session_id, info.filename, info.page_count, info.requested_page))
@@ -5720,6 +6061,7 @@ export function WorkspaceShell() {
           }
         }}
       />
+      {classroomModalEl}
     </div>
   );
 }

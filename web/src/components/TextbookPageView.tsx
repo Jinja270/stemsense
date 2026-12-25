@@ -9,7 +9,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MathTreeExplorer } from "@/components/MathTreeExplorer";
 import { MathView } from "@/components/MathView";
 import { VerificationBadge } from "@/components/VerificationBadge";
@@ -50,6 +50,10 @@ interface TextbookPageViewProps {
   onSelectBlock: (block: PageBlock, wordIndex?: number) => void;
   onInspectBlock: (block: PageBlock, focusTree?: boolean) => void;
   onOpenMathBraille?: (block: PageBlock) => void;
+  externalMathEquationId?: string | null;
+  externalMathNodePath?: string | null;
+  externalMathSyncTick?: number;
+  onMathTreeStateChange?: (equationId: string | null, nodePath: string | null) => void;
 }
 
 function getFallbackLang(
@@ -85,11 +89,39 @@ export function TextbookPageView({
   onSelectBlock,
   onInspectBlock,
   onOpenMathBraille,
+  externalMathEquationId,
+  externalMathNodePath,
+  externalMathSyncTick,
+  onMathTreeStateChange,
 }: TextbookPageViewProps) {
   const [pageZoom, setPageZoom] = useState(1);
   const [invertPage, setInvertPage] = useState(false);
   const [flatTables, setFlatTables] = useState<Record<string, boolean>>({});
   const [exploringEqId, setExploringEqId] = useState<string | null>(null);
+  const lastMathSyncTickRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!externalMathSyncTick || externalMathSyncTick === lastMathSyncTickRef.current) {
+      return;
+    }
+    lastMathSyncTickRef.current = externalMathSyncTick;
+    if (!externalMathEquationId) {
+      setExploringEqId(null);
+      return;
+    }
+    const found = page.blocks.find((b) => b.block_id === externalMathEquationId && b.equation);
+    if (found) {
+      setExploringEqId(found.block_id);
+    }
+  }, [externalMathSyncTick, externalMathEquationId, page.blocks]);
+
+  const handleSetExploringEqId = useCallback(
+    (nextId: string | null) => {
+      setExploringEqId(nextId);
+      onMathTreeStateChange?.(nextId, nextId ? null : null);
+    },
+    [onMathTreeStateChange]
+  );
   const blockRefs = useRef<Map<string, HTMLElement>>(new Map());
   const exploreTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const activeWordIndexRef = useRef(activeWordIndex);
@@ -851,7 +883,7 @@ export function TextbookPageView({
                     if (isExploreShortcut && !shouldIgnoreBlockKeyEvent(e)) {
                       e.preventDefault();
                       e.stopPropagation();
-                      setExploringEqId(block.block_id);
+                      handleSetExploringEqId(block.block_id);
                       return;
                     }
                     makeBlockKeyHandler(block, true, false)(e);
@@ -926,7 +958,7 @@ export function TextbookPageView({
                       aria-expanded={exploringEqId === block.block_id}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setExploringEqId(block.block_id);
+                        handleSetExploringEqId(block.block_id);
                       }}
                       className="min-h-8 inline-flex items-center gap-1.5 px-3 py-1 border-[1.5px] border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] motion-safe:transition-colors"
                     >
@@ -1005,7 +1037,15 @@ export function TextbookPageView({
           caption={exploringEquationBlock.source_crop?.caption_text}
           lang={lang}
           returnFocusEl={exploreTriggerRefs.current.get(exploringEquationBlock.block_id) ?? null}
-          onClose={() => setExploringEqId(null)}
+          externalNodeId={
+            externalMathEquationId === exploringEquationBlock.block_id
+              ? externalMathNodePath ?? null
+              : null
+          }
+          onNodeChange={(nodeId) =>
+            onMathTreeStateChange?.(exploringEquationBlock.block_id, nodeId)
+          }
+          onClose={() => handleSetExploringEqId(null)}
         />
       )}
     </article>

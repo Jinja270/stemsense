@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import ipaddress
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -21,6 +23,48 @@ WEB_DIR = ROOT_DIR / "web"
 LOG_PATH = ROOT_DIR / "data" / "launcher.log"
 API_URL = "http://127.0.0.1:8000/health"
 FRONTEND_URL = "http://127.0.0.1:3000"
+
+
+def _is_lan_enabled(cli_flag: bool) -> bool:
+    env_flag = os.getenv("STEMSENSE_LAN_HOST", "").strip().lower() in {"1", "true", "yes", "on"}
+    return bool(cli_flag or env_flag)
+
+
+def _detect_local_lan_ip() -> str:
+    """Safely detect local LAN IPv4 address for display, falling back to 127.0.0.1."""
+    candidates: list[str] = []
+    for target in ("10.255.255.255", "192.0.2.1"):
+        sock: socket.socket | None = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(0.2)
+            sock.connect((target, 1))
+            ip = sock.getsockname()[0]
+            addr = ipaddress.IPv4Address(ip)
+            if not (addr.is_loopback or addr.is_unspecified or addr.is_multicast):
+                candidates.append(ip)
+        except (OSError, ValueError):
+            pass
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if isinstance(ip, str):
+                addr = ipaddress.IPv4Address(ip)
+                if not (addr.is_loopback or addr.is_unspecified or addr.is_multicast) and ip not in candidates:
+                    candidates.append(ip)
+    except (OSError, ValueError):
+        pass
+    for ip in candidates:
+        addr = ipaddress.IPv4Address(ip)
+        if addr.is_private and not addr.is_link_local:
+            return ip
+    return candidates[0] if candidates else "127.0.0.1"
 
 
 def _setup_logging(quiet: bool) -> object | None:
@@ -292,7 +336,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Keep console output visible for debugging",
     )
+    parser.add_argument(
+        "--lan",
+        action="store_true",
+        help=(
+            "Bind backend and frontend to 0.0.0.0 for trusted classroom Wi-Fi / LAN sync "
+            "(also enabled by STEMSENSE_LAN_HOST=1). Default stays 127.0.0.1."
+        ),
+    )
     args = parser.parse_args(argv)
+
+    lan_enabled = _is_lan_enabled(args.lan)
+    bind_host = "0.0.0.0" if lan_enabled else "127.0.0.1"
+    lan_ip = _detect_local_lan_ip() if lan_enabled else "127.0.0.1"
 
     if args.print_browser:
         browser = find_chromium_browser()
@@ -316,9 +372,25 @@ def main(argv: list[str] | None = None) -> int:
         popen_kwargs["stdout"] = log_file
         popen_kwargs["stderr"] = log_file
 
+    api_env = dict(os.environ)
+    if lan_enabled:
+        api_env["STEMSENSE_LAN_HOST"] = "1"
+    popen_kwargs["env"] = api_env
+
     web_popen_kwargs = dict(popen_kwargs)
-    if node_env is not None:
-        web_popen_kwargs["env"] = node_env
+    web_env = dict(node_env) if node_env is not None else dict(os.environ)
+    if lan_enabled:
+        web_env["STEMSENSE_LAN_HOST"] = "1"
+    web_popen_kwargs["env"] = web_env
+
+    if lan_enabled:
+        print(
+            "WARNING: LAN hosting enabled (binding 0.0.0.0:8000 and 0.0.0.0:3000).\n"
+            f"Classroom devices on this network can open http://{lan_ip}:3000 "
+            "(sync requires a 4-digit room code).\n"
+            "Only use --lan on a trusted local Wi-Fi or hotspot.",
+            flush=True,
+        )
 
     api_proc: subprocess.Popen[bytes] | None = None
     web_proc: subprocess.Popen[bytes] | None = None
@@ -341,13 +413,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if not api_ready:
             api_proc = subprocess.Popen(
-                [py, "-m", "uvicorn", "api.app.main:app", "--host", "127.0.0.1", "--port", "8000"],
+                [py, "-m", "uvicorn", "api.app.main:app", "--host", bind_host, "--port", "8000"],
                 cwd=str(ROOT_DIR),
                 **popen_kwargs,  # type: ignore[arg-type]
             )
         if not web_ready:
             web_proc = subprocess.Popen(
-                [npm_cmd, "run", "start", "--", "-H", "127.0.0.1", "-p", "3000"],
+                [npm_cmd, "run", "start", "--", "-H", bind_host, "-p", "3000"],
                 cwd=str(WEB_DIR),
                 **web_popen_kwargs,  # type: ignore[arg-type]
             )

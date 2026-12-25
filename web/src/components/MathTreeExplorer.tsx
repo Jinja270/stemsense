@@ -26,6 +26,8 @@ interface MathTreeExplorerProps {
   caption?: string | null;
   lang: LanguageCode;
   returnFocusEl?: HTMLElement | null;
+  externalNodeId?: string | null;
+  onNodeChange?: (nodeId: string) => void;
   onClose: () => void;
 }
 
@@ -35,6 +37,8 @@ export function MathTreeExplorer({
   caption,
   lang,
   returnFocusEl,
+  externalNodeId,
+  onNodeChange,
   onClose,
 }: MathTreeExplorerProps) {
   const titleId = useId();
@@ -141,15 +145,32 @@ export function MathTreeExplorer({
     [stopSpeech]
   );
 
+  const onNodeChangeRef = useRef(onNodeChange);
+  useEffect(() => {
+    onNodeChangeRef.current = onNodeChange;
+  }, [onNodeChange]);
+
   // Reset active node when equation changes
   useEffect(() => {
-    setActiveId(tree.root.id);
-    const hint = tree.getNavigationHint(tree.root.id);
+    const initialId =
+      externalNodeId && tree.byId[externalNodeId] ? externalNodeId : tree.root.id;
+    setActiveId(initialId);
+    const initialNode = tree.byId[initialId] ?? tree.root;
+    onNodeChangeRef.current?.(initialNode.id);
+    const hint = tree.getNavigationHint(initialNode.id);
     announceToScreenReader(
-      `${tree.root.roleLabel}: ${tree.root.spoken}${hint ? `. ${hint}` : ""}`,
+      `${initialNode.roleLabel}: ${initialNode.spoken}${hint ? `. ${hint}` : ""}`,
       "assertive"
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree]);
+
+  // Apply external node navigation from Classroom Sync when following teacher
+  useEffect(() => {
+    if (!externalNodeId) return;
+    if (!tree.byId[externalNodeId]) return;
+    setActiveId((prev) => (prev === externalNodeId ? prev : externalNodeId));
+  }, [externalNodeId, tree]);
 
   // Save & restore focus, move initial focus into navigator stage, cleanup speech on unmount
   useEffect(() => {
@@ -171,6 +192,7 @@ export function MathTreeExplorer({
       const node = tree.byId[nodeId];
       if (!node) return;
       setActiveId(node.id);
+      onNodeChangeRef.current?.(node.id);
       const hint = tree.getNavigationHint(node.id);
       announceToScreenReader(
         `${node.roleLabel}: ${node.spoken}${hint ? `. ${hint}` : ""}`,

@@ -810,6 +810,10 @@ interface QuizDialogProps {
   lang: LanguageCode;
   studyLang?: StudyLanguageCode;
   pageContext: string;
+  pushedQuestions?: QuizQuestionItem[] | null;
+  pushedQuizId?: string | null;
+  isTeacherPushed?: boolean;
+  onAnswerSubmitted?: (questionIdx: number, correct: boolean) => void;
   onClose: () => void;
   onSpeakText: (text: string) => void;
   onPrefetchSpeech?: (text: string) => void;
@@ -854,6 +858,10 @@ export function QuizDialog({
   lang,
   studyLang,
   pageContext,
+  pushedQuestions,
+  pushedQuizId,
+  isTeacherPushed = false,
+  onAnswerSubmitted,
   onClose,
   onSpeakText,
   onPrefetchSpeech,
@@ -898,6 +906,27 @@ export function QuizDialog({
       }
     };
     window.addEventListener("keydown", onWinEscape, true);
+
+    if (pushedQuestions && pushedQuestions.length > 0) {
+      setQuestions(pushedQuestions);
+      setIsLoading(false);
+      onSpeakTextRef.current(
+        formatQuizQuestionSpeech(pushedQuestions[0], 0, pushedQuestions.length, lang)
+      );
+      const prefetch = onPrefetchSpeechRef.current;
+      if (prefetch) {
+        prefetch(formatQuizFeedbackCorrect(pushedQuestions[0], lang));
+        prefetch(formatQuizFeedbackWrong(pushedQuestions[0], lang));
+        if (pushedQuestions.length > 1) {
+          prefetch(formatQuizQuestionSpeech(pushedQuestions[1], 1, pushedQuestions.length, lang));
+        }
+      }
+      return () => {
+        window.clearTimeout(focusTimer);
+        window.removeEventListener("keydown", onWinEscape, true);
+        controller.abort();
+      };
+    }
 
     void fetch("/api/v1/tutor/quiz", {
       method: "POST",
@@ -957,7 +986,7 @@ export function QuizDialog({
       window.removeEventListener("keydown", onWinEscape, true);
       controller.abort();
     };
-  }, [open, pageContext, lang, retryCount, onClose]);
+  }, [open, pageContext, lang, studyLang, pushedQuestions, pushedQuizId, retryCount, onClose]);
 
   if (!open) return null;
 
@@ -983,6 +1012,7 @@ export function QuizDialog({
       playEarcon("wrong");
       onSpeakTextRef.current(formatQuizFeedbackWrong(current, lang));
     }
+    onAnswerSubmitted?.(qIdx, correct);
   };
 
   const advance = () => {
@@ -1058,9 +1088,16 @@ export function QuizDialog({
         className="w-full max-w-[620px] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
       >
         <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex items-center justify-between gap-2">
-          <h2 id={titleId} className="text-base font-bold">
-            {lang === "hi" ? "त्वरित जाँच (6)" : "Quick Check Quiz (6)"}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id={titleId} className="text-base font-bold">
+              {lang === "hi" ? "त्वरित जाँच (6)" : "Quick Check Quiz (6)"}
+            </h2>
+            {isTeacherPushed && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold mono-data bg-[var(--accent)] text-[var(--accent-ink)]">
+                {lang === "hi" ? "शिक्षक प्रश्नोत्तरी" : "Teacher Quiz"}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
