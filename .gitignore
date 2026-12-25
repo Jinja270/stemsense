@@ -11,6 +11,8 @@ runtime/
 tmp/
 *.egg-info/
 dist/
+packaging/Output/
+packaging/dist/
 build/
 node_modules/
 web/.next/
