@@ -39,6 +39,8 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 KOKORO_MODEL_DIR = ROOT_DIR / "models" / "kokoro"
 KOKORO_ONNX_FILE = KOKORO_MODEL_DIR / "kokoro-v1.0.int8.onnx"
 KOKORO_VOICES_FILE = KOKORO_MODEL_DIR / "voices-v1.0.bin"
+LAYOUT_MODEL_FILENAME = "doclayout_yolo_docstructbench_imgsz1024.onnx"
+LAYOUT_MODEL_MIN_BYTES = 10_000_000
 DEFAULT_PROFILE_PATH = ROOT_DIR / "data" / "hardware_profile.json"
 DEFAULT_ENV_PATH = ROOT_DIR / ".env"
 
@@ -194,6 +196,28 @@ def _get_free_disk_gb(target_dir: Path) -> float:
     return round(shutil.disk_usage(probe_path).free / (1024.0 ** 3), 2)
 
 
+def _check_layout_model(target_dir: Path = ROOT_DIR) -> tuple[bool, str | None]:
+    """Return (ready, path) for the DocLayout-YOLO ONNX weights under `.cache/models/`."""
+    disabled = os.environ.get("STEMSENSE_DISABLE_YOLO", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if disabled:
+        return False, None
+    candidate = target_dir / ".cache" / "models" / LAYOUT_MODEL_FILENAME
+    if not candidate.is_file() and target_dir.resolve() != ROOT_DIR.resolve():
+        repo_candidate = ROOT_DIR / ".cache" / "models" / LAYOUT_MODEL_FILENAME
+        if repo_candidate.is_file():
+            candidate = repo_candidate
+    try:
+        if candidate.is_file() and candidate.stat().st_size >= LAYOUT_MODEL_MIN_BYTES:
+            return True, str(candidate.resolve())
+    except OSError:
+        return False, None
+    return False, None
+
+
 def run_stage1(target_dir: Path = ROOT_DIR) -> dict[str, Any]:
     """Run static hardware pre-check."""
     is_64bit = sys.maxsize > 2**32
@@ -324,6 +348,8 @@ def run_installer_check(
             f"({arch}, {logical_cores} logical cores, {total_ram_gb:.1f} GB RAM, {free_disk_gb:.1f} GB free disk; {simd_note})."
         )
 
+    layout_model_ready, layout_model_path = _check_layout_model(target_dir)
+
     result: dict[str, Any] = {
         "os": platform.platform(),
         "platform": sys.platform,
@@ -340,6 +366,8 @@ def run_installer_check(
         "supertonic_tier": kokoro_tier,
         "kokoro_supported": kokoro_supported,
         "kokoro_tier": kokoro_tier,
+        "layout_model_ready": layout_model_ready,
+        "layout_model_path": layout_model_path,
         "reason": reason,
         "checks": {
             "arch_ok": arch_ok,

@@ -221,11 +221,16 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
             + ([cfg.GROQ_API_KEY.strip()] if cfg.GROQ_API_KEY.strip() else [])
         )
     )
+    from api.app.ingest.layout import is_yolo_disabled, resolve_onnx_model_path
     from api.app.tts.engine import (
         get_effective_tts_provider,
         is_kokoro_runtime_ready,
         is_supertonic_runtime_ready,
     )
+
+    yolo_disabled = is_yolo_disabled()
+    layout_model_path = None if yolo_disabled else resolve_onnx_model_path(allow_download=False)
+    layout_model_ready = layout_model_path is not None
 
     return {
         "status": "ok",
@@ -240,6 +245,8 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
         "tts_effective_provider": get_effective_tts_provider(cfg.TTS_PREFERRED_PROVIDER),
         "supertonic_available": is_supertonic_runtime_ready(),
         "kokoro_available": is_kokoro_runtime_ready(),
+        "layout_model_ready": layout_model_ready,
+        "layout_model_path": str(layout_model_path) if layout_model_path is not None else None,
     }
 
 

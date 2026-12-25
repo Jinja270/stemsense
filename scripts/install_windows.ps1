@@ -11,13 +11,15 @@
       5. ML Models (DocLayout-YOLO ONNX + hardware-gated Kokoro-82M INT8 ONNX & voices)
       6. Desktop & Start Menu shortcuts pointing to Launch_STEMSense.bat
 
-    Supports flags: -DryRun, -CheckOnly, -SkipSupertonic, -ForceSupertonic, -SkipKokoro, -ForceKokoro, -InstallDir
+    Supports flags: -DryRun, -CheckOnly, -SkipLayoutModel, -ForceLayoutModel, -SkipSupertonic, -ForceSupertonic, -SkipKokoro, -ForceKokoro, -InstallDir
 #>
 
 [CmdletBinding()]
 param(
     [switch]$DryRun,
     [switch]$CheckOnly,
+    [switch]$SkipLayoutModel,
+    [switch]$ForceLayoutModel,
     [switch]$SkipSupertonic,
     [switch]$ForceSupertonic,
     [switch]$SkipKokoro,
@@ -53,6 +55,7 @@ $KokoroDir = Join-Path $ModelsDir "kokoro"
 $EnvFile = Join-Path $InstallDir ".env"
 $EnvExample = Join-Path $InstallDir ".env.example"
 $ProbeScript = Join-Path $InstallDir "scripts\hardware_probe.py"
+$FetchLayoutScript = Join-Path $InstallDir "scripts\fetch_layout_model.py"
 $LauncherBat = Join-Path $InstallDir "Launch_STEMSense.bat"
 
 $PythonEmbedUrl = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
@@ -205,6 +208,10 @@ function Get-FallbackProbeJson {
         "Kokoro offline TTS not recommended: " + ($reasons -join "; ") + "."
     }
 
+    $layoutCacheFile = Join-Path $CacheModelsDir $DocLayoutFilename
+    $layoutReady = (Test-Path $layoutCacheFile) -and ((Get-Item $layoutCacheFile).Length -ge 10000000)
+    $layoutPathVal = if ($layoutReady) { $layoutCacheFile } else { $null }
+
     $obj = [ordered]@{
         os                 = [Environment]::OSVersion.VersionString
         platform           = "win32"
@@ -221,6 +228,8 @@ function Get-FallbackProbeJson {
         supertonic_tier      = $tier
         kokoro_supported     = $supported
         kokoro_tier          = $tier
+        layout_model_ready   = $layoutReady
+        layout_model_path    = $layoutPathVal
         reason               = $reason
         checks             = [ordered]@{
             arch_ok      = $archOk
@@ -333,6 +342,11 @@ Write-Status "INFO" "STEMSense Windows Installer"
 Write-Status "INFO" "Install directory: $InstallDir"
 if ($DryRun) {
     Write-Status "INFO" "Mode: DRY-RUN (no files, downloads, or shortcuts will be modified)."
+}
+if ($SkipLayoutModel) {
+    Write-Status "INFO" "Layout model option: -SkipLayoutModel enabled."
+} elseif ($ForceLayoutModel) {
+    Write-Status "INFO" "Layout model option: -ForceLayoutModel enabled."
 }
 if ($SkipKokoro) {
     Write-Status "INFO" "Kokoro option: -SkipKokoro enabled."
@@ -505,19 +519,29 @@ if ($DryRun) {
 
 # --- Step 5: ML Models & Hardware-Gated Kokoro TTS ---
 Write-Status "STEP 5/6" "Checking ML models and Kokoro TTS compatibility..."
-$docLayoutDest = Join-Path $ModelsDir $DocLayoutFilename
 $docLayoutCacheDest = Join-Path $CacheModelsDir $DocLayoutFilename
-if ((Test-Path $docLayoutDest) -or (Test-Path $docLayoutCacheDest)) {
-    Write-Status "SKIP" "DocLayout-YOLO ONNX weights already present."
+if ($SkipLayoutModel) {
+    Write-Status "SKIP" "Skipping DocLayout-YOLO ONNX download because -SkipLayoutModel was specified."
+} elseif (-not $ForceLayoutModel -and (Test-Path $docLayoutCacheDest) -and ((Get-Item $docLayoutCacheDest).Length -ge 10000000)) {
+    Write-Status "SKIP" "DocLayout-YOLO ONNX weights already present at $docLayoutCacheDest."
+} elseif ($DryRun) {
+    Write-Status "DRY-RUN" "Would run scripts\fetch_layout_model.py to download and SHA256-verify DocLayout-YOLO ONNX to $docLayoutCacheDest."
 } else {
-    if ($DryRun) {
-        Write-Status "DRY-RUN" "Would download DocLayout-YOLO ONNX weights to $docLayoutDest."
-    } else {
-        try {
-            Download-FileWithFallback -Url $DocLayoutUrl -Destination $docLayoutDest -Label "DocLayout-YOLO ONNX" -MinBytes 10000000 | Out-Null
-        } catch {
-            Write-Status "WARN" "DocLayout-YOLO download failed ($($_.Exception.Message)). Deterministic offline layout fallback remains available."
+    try {
+        if ($detectedPython -and (Test-Path $FetchLayoutScript)) {
+            $fetchArgs = @($FetchLayoutScript, "--dest", $docLayoutCacheDest)
+            if ($ForceLayoutModel) {
+                $fetchArgs += "--force"
+            }
+            & $detectedPython @fetchArgs
+            if ($LASTEXITCODE -ne 0) {
+                throw "fetch_layout_model.py exited with code $LASTEXITCODE"
+            }
+        } else {
+            Download-FileWithFallback -Url $DocLayoutUrl -Destination $docLayoutCacheDest -Label "DocLayout-YOLO ONNX" -MinBytes 10000000 | Out-Null
         }
+    } catch {
+        Write-Status "WARN" "DocLayout-YOLO download failed ($($_.Exception.Message)). Deterministic offline layout fallback remains available."
     }
 }
 
@@ -560,6 +584,11 @@ if ($SkipSupertonic) {
     Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "false" -Path $EnvFile
 }
 
+if ($SkipLayoutModel) {
+    Write-Status "INFO" "Layout model option: -SkipLayoutModel enabled."
+} elseif ($ForceLayoutModel) {
+    Write-Status "INFO" "Layout model option: -ForceLayoutModel enabled."
+}
 if ($SkipKokoro) {
     Write-Status "SKIP" "Skipping Kokoro-82M download because -SkipKokoro was specified."
     Update-EnvKey -Key "KOKORO_ENABLED" -Value "false" -Path $EnvFile

@@ -551,8 +551,12 @@ def test_dense_vector_drawings_page_completes_quickly(tmp_path: Path) -> None:
     assert len(diagrams) >= 1
 
 
-def test_onnx_pdf_text_hint_population_and_duplicate_caption_dedup(tmp_path: Path) -> None:
+def test_onnx_pdf_text_hint_population_and_duplicate_caption_dedup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """ONNX regions on PDFs must populate deduplicated text_hint and avoid overlapping fallback figs."""
+    monkeypatch.delenv("STEMSENSE_DISABLE_YOLO", raising=False)
     doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
 
@@ -636,8 +640,12 @@ def test_onnx_pdf_text_hint_population_and_duplicate_caption_dedup(tmp_path: Pat
     assert diagrams[0].caption_text.splitlines().count("Figure 11.2") == 1
 
 
-def test_stacked_figures_not_merged_and_footer_badge_filtered(tmp_path: Path) -> None:
+def test_stacked_figures_not_merged_and_footer_badge_filtered(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Two stacked ONNX figures separated by ~30px/caption stay distinct; footer pill badge is dropped."""
+    monkeypatch.delenv("STEMSENSE_DISABLE_YOLO", raising=False)
     doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
 

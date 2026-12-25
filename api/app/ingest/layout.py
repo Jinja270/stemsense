@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -19,12 +20,21 @@ from api.app.ingest.normalize import (
     _is_noise_or_callout_cluster,
 )
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MODEL_DIR = Path(".cache") / "models"
 DEFAULT_ONNX_FILENAME = "doclayout_yolo_docstructbench_imgsz1024.onnx"
 DEFAULT_HF_REPOS = (
     ("wybxc/DocLayout-YOLO-DocStructBench-onnx", DEFAULT_ONNX_FILENAME),
     ("juliozhao/DocLayout-YOLO-DocStructBench", DEFAULT_ONNX_FILENAME),
 )
+_TRUTHY_ENV = frozenset({"1", "true", "yes"})
+_DETECTOR_LOCK = threading.Lock()
+_DETECTOR_CACHE: dict[tuple[str, int, int, int, float, float], "DocLayoutONNXDetector"] = {}
+
+
+def is_yolo_disabled() -> bool:
+    """Return True when STEMSENSE_DISABLE_YOLO disables DocLayout-YOLO ONNX inference."""
+    return os.environ.get("STEMSENSE_DISABLE_YOLO", "").strip().lower() in _TRUTHY_ENV
 
 _FIG_CAPTION_RE = re.compile(
     r"^\s*(?:fig(?:ure)?|diagram|chart|graph|illustration|चित्र|आकृति)\b[\s.:]*\d*",
@@ -137,6 +147,18 @@ def _merge_boxes(boxes: list[tuple[int, int, int, int]], gap: int = 30) -> list[
     return merged
 
 
+def _locate_onnx_in_dir(model_dir: Path) -> Path | None:
+    if not model_dir.is_dir():
+        return None
+    preferred = model_dir / DEFAULT_ONNX_FILENAME
+    if preferred.is_file():
+        return preferred
+    existing = sorted(model_dir.glob("*.onnx"))
+    if existing:
+        return existing[0]
+    return None
+
+
 def resolve_onnx_model_path(
     model_dir: Path = DEFAULT_MODEL_DIR,
     model_path: Path | None = None,
@@ -146,21 +168,31 @@ def resolve_onnx_model_path(
     if model_path is not None and model_path.is_file():
         return model_path
 
-    if model_dir.is_dir():
-        preferred = model_dir / DEFAULT_ONNX_FILENAME
-        if preferred.is_file():
-            return preferred
-        existing = sorted(model_dir.glob("*.onnx"))
-        if existing:
-            return existing[0]
+    found = _locate_onnx_in_dir(model_dir)
+    if found is not None:
+        return found
 
-    env_download = os.environ.get("STEMSENSE_DOWNLOAD_MODELS", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
+    if model_dir == DEFAULT_MODEL_DIR:
+        repo_default_dir = _REPO_ROOT / DEFAULT_MODEL_DIR
+        if repo_default_dir.resolve() != model_dir.resolve():
+            found = _locate_onnx_in_dir(repo_default_dir)
+            if found is not None:
+                return found
+
+    env_download = os.environ.get("STEMSENSE_DOWNLOAD_MODELS", "").strip().lower() in _TRUTHY_ENV
     if not (allow_download or env_download):
         return None
+
+    # Prefer the stdlib resumable + SHA256-verified fetcher when opted in.
+    try:
+        from scripts.fetch_layout_model import download_layout_model
+
+        target_dir = (_REPO_ROOT / DEFAULT_MODEL_DIR) if model_dir == DEFAULT_MODEL_DIR else model_dir
+        downloaded = download_layout_model(dest=target_dir / DEFAULT_ONNX_FILENAME, quiet=True)
+        if downloaded.is_file():
+            return downloaded
+    except Exception:
+        pass
 
     try:
         from huggingface_hub import hf_hub_download
@@ -181,6 +213,37 @@ def resolve_onnx_model_path(
     except Exception:
         return None
     return None
+
+
+def ensure_onnx_model_path(
+    model_dir: Path = DEFAULT_MODEL_DIR,
+    model_path: Path | None = None,
+) -> Path | None:
+    """Return cached ONNX path, auto-fetching only when STEMSENSE_DOWNLOAD_MODELS is truthy."""
+    if is_yolo_disabled():
+        return None
+    return resolve_onnx_model_path(
+        model_dir=model_dir,
+        model_path=model_path,
+        allow_download=False,
+    )
+
+
+def is_layout_model_ready(
+    model_dir: Path = DEFAULT_MODEL_DIR,
+    model_path: Path | None = None,
+) -> bool:
+    """Return True when DocLayout-YOLO ONNX is enabled and its weights exist locally."""
+    if is_yolo_disabled():
+        return False
+    return (
+        resolve_onnx_model_path(
+            model_dir=model_dir,
+            model_path=model_path,
+            allow_download=False,
+        )
+        is not None
+    )
 
 
 class DocLayoutONNXDetector:
@@ -258,7 +321,7 @@ class DocLayoutONNXDetector:
                     continue
                 boxes_xyxy.append([float(row[0]), float(row[1]), float(row[2]), float(row[3])])
                 scores.append(conf)
-                class_ids.append(int(row[5]))
+                class_ids.append(int(round(float(row[5]))))
         # Case 2: Raw YOLO head (4 + C, N) or (N, 4 + C)
         elif arr.ndim == 2:
             if arr.shape[0] < arr.shape[1] and arr.shape[0] <= 32:
@@ -324,6 +387,38 @@ class DocLayoutONNXDetector:
         if not outputs:
             return []
         return self._parse_outputs(outputs[0], orig_w, orig_h, scale, pad_x, pad_y)
+
+
+def get_onnx_detector(
+    model_path: Path,
+    imgsz: int = 1024,
+    conf_threshold: float = 0.28,
+    iou_threshold: float = 0.45,
+) -> DocLayoutONNXDetector:
+    """Return a thread-safe cached DocLayoutONNXDetector singleton keyed by file metadata."""
+    resolved = model_path.resolve()
+    st = resolved.stat()
+    key = (str(resolved), st.st_mtime_ns, st.st_size, imgsz, conf_threshold, iou_threshold)
+    detector = _DETECTOR_CACHE.get(key)
+    if detector is not None:
+        return detector
+    with _DETECTOR_LOCK:
+        detector = _DETECTOR_CACHE.get(key)
+        if detector is None:
+            detector = DocLayoutONNXDetector(
+                resolved,
+                imgsz=imgsz,
+                conf_threshold=conf_threshold,
+                iou_threshold=iou_threshold,
+            )
+            _DETECTOR_CACHE[key] = detector
+    return detector
+
+
+def clear_onnx_detector_cache() -> None:
+    """Evict cached DocLayoutONNXDetector singletons."""
+    with _DETECTOR_LOCK:
+        _DETECTOR_CACHE.clear()
 
 
 def _detect_opencv_tables(
@@ -844,6 +939,9 @@ def detect_page_layout(
     allow_download: bool = False,
 ) -> list[DetectedRegion]:
     """Detect layout regions using DocLayout-YOLO ONNX if available, else deterministic fallback."""
+    if is_yolo_disabled():
+        return detect_layout_deterministic(page)
+
     resolved = resolve_onnx_model_path(
         model_dir=model_dir,
         model_path=model_path,
@@ -851,7 +949,7 @@ def detect_page_layout(
     )
     if resolved is not None:
         try:
-            detector = DocLayoutONNXDetector(resolved)
+            detector = get_onnx_detector(resolved)
             onnx_regions = detector.detect(page.image_rgb)
             if onnx_regions:
                 # Filter out small header/footer page-number pill badges AND wide NCERT running header banners
