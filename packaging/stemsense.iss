@@ -80,7 +80,7 @@ Name: "{group}\Uninstall STEMSense"; Filename: "{uninstallexe}"; Comment: "Unins
 Name: "{autodesktop}\STEMSense"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "Launch STEMSense Accessible STEM Reader"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Install_STEMSense.bat"; Parameters: "-InstallDir ""{app}"" -SkipKokoro"; WorkingDir: "{app}"; StatusMsg: "Running STEMSense bootstrapper (skipping Kokoro TTS)..."; Flags: waituntilterminated skipifsilent; Tasks: runbootstrap skipkokoro
+Filename: "{app}\Install_STEMSense.bat"; Parameters: "-InstallDir ""{app}"" -SkipKokoro"; WorkingDir: "{app}"; StatusMsg: "Running STEMSense bootstrapper (skipping Kokoro TTS)..."; Flags: waituntilterminated skipifsilent; Tasks: runbootstrap and skipkokoro
 Filename: "{app}\Install_STEMSense.bat"; Parameters: "-InstallDir ""{app}"""; WorkingDir: "{app}"; StatusMsg: "Running STEMSense bootstrapper (checking hardware and configuring runtime)..."; Flags: waituntilterminated skipifsilent; Tasks: runbootstrap and not skipkokoro
 Filename: "{app}\{#MyAppExeName}"; Description: "&Launch STEMSense after setup completes"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent unchecked
 
