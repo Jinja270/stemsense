@@ -27,3 +27,4 @@ data/stemsense.db-wal
 data/stemsense.db-shm
 scripts/bench_fixtures/
 *.log
+mindmap-out/
