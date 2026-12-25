@@ -268,6 +268,23 @@ def _build_page_block(crop: RegionCrop, validated: BaseModel) -> PageBlock:
     raise TypeError(f"Unsupported validated payload type: {type(validated).__name__}")
 
 
+def _compact_caption_title(caption: str | None, max_len: int = 80) -> str:
+    """Turn a potentially multi-line figure caption into a concise single-line title."""
+    if not caption:
+        return "Untitled figure"
+    collapsed = " ".join(caption.split()).strip()
+    if not collapsed:
+        return "Untitled figure"
+    if len(collapsed) <= max_len:
+        return collapsed
+    for sep in (". ", "; ", ": "):
+        idx = collapsed.find(sep)
+        if 12 <= idx <= max_len:
+            return collapsed[:idx].strip()
+    clipped = collapsed[:max_len].rsplit(" ", 1)[0].strip()
+    return f"{clipped}…" if clipped else f"{collapsed[:max_len]}…"
+
+
 def _build_fallback_block(crop: RegionCrop, exc: Exception) -> PageBlock:
     """Return a degraded PageBlock preserving the 300-DPI crop when extraction fails."""
     caption = (crop.caption_text or "").strip()
@@ -291,7 +308,7 @@ def _build_fallback_block(crop: RegionCrop, exc: Exception) -> PageBlock:
             **common,
             diagram=DiagramData(
                 diagram_type="other",
-                title=caption or "Untitled figure",
+                title=_compact_caption_title(caption),
                 summary_en=fallback_note,
                 summary_hi="यह चित्र स्वतः पढ़ा नहीं जा सका।",
             ),

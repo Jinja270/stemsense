@@ -7,9 +7,11 @@ STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboar
 ---
 
 ## Verified Engineering Proof
-- **Backend tests:** `82/82` pytest tests **PASS** (`pytest -q`, including fresh-clone parity and session path-traversal security tests)
-- **Accessibility audit:** `5/5` Playwright `axe-core` WCAG 2.2 AA tests **PASS** (`0` violations, including Library Hub, 4+ vision profiles, modals, and 400% zoom reflow at `320×568`)
+- **Backend tests:** `99` pytest tests **PASS** (`.venv\Scripts\pytest -q`, including installer, SSE streaming, caption fallback, fresh-clone parity, and session path-traversal security tests)
+- **Accessibility & E2E audit:** `6/6` Playwright `axe-core` WCAG 2.2 AA tests **PASS** (`0` violations) + `8/8` keyboard, Math Tree, Sonification, and NVDA/JAWS screen-reader contract specs **PASS**
 - **Frontend quality:** `0` ESLint errors, `0` TypeScript errors (`tsc --noEmit`), clean production build (`next build`)
+- **Live SSE streaming:** First `block_ready` delivered in **`3.08 s`** on uncached OpenStax Wave Optics page 3 (`13.31 s` total); cached SSE replay **`< 100 ms`**
+- **OpenStax 42-page benchmark:** `453` blocks, `70` diagrams, `247` Guided Tour steps, `42/42` narration ok, `0` crashes/truncations (`reports/openstax_full_benchmark.md`)
 
 ---
 
@@ -26,7 +28,7 @@ STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboar
   - **8 Indian study/voice languages:** English, Hindi, Tamil, Telugu, Malayalam, Bengali, Marathi, and Kannada.
   - **`Dyslexia & ADHD Focus` + 6 vision profiles:** `Standard (Paper)`, `Dark Anti-Glare` (auto-inverts diagrams), `Focus Column` (tunnel vision), `Steady Reader` (stationary reading band for nystagmus/macular degeneration), `Low-Acuity Max Print`, `Color-Blind Safe & Open`, plus **NVDA/JAWS Screen-Reader First Mode** (`Alt+Shift+<key>` shortcut fallbacks).
   - **Blind-first keyboard controls:** Mouse-free via `0–9` (top row or numpad), `Space`, `Esc`, `I` (*Where am I?*), `B` (*Bookmark*), `D` (*Glossary*), `R` (*Reading Ruler*), `/` (*Search*), `M` (*Mic*), `U` (*Upload*), `S` (*Suite*).
-- **Offline Study Tools**: Bookmarks, reading-position resume, Book Shelf, `Dictate Math` (voice/text → LaTeX), offline accessible HTML Study Pack, tactile SVG outline, ASCII `.brf` export, and Teacher Review JSON ticket.
+- **Offline Study Tools**: Bookmarks, reading-position resume, Book Shelf, `Dictate Math` (voice/text → LaTeX), **Interactive Math Tree Explorer** (offline LaTeX-to-tree navigation with spoken English + Nemeth Braille), **Web Audio Diagram Sonification** (left-to-right pitch/pan sweep with Slow/Normal speeds), **SSE Progressive Page Streaming** (`POST /api/v1/sessions/{id}/pages/{n}/analyze-stream` with Kokoro Sentence-1 prefetch), offline accessible HTML Study Pack, tactile SVG outline, ASCII `.brf` export, and Teacher Review JSON ticket.
 
 ---
 
