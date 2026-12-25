@@ -402,16 +402,36 @@ if ($nodeBinDir -and ($env:PATH -notlike "*$nodeBinDir*")) {
 }
 
 # --- Step 3: Dedicated Chrome for Testing / Chromium binary ---
-Write-Status "STEP 3/6" "Checking dedicated Chrome for Testing binary..."
-if (Test-Path $ChromeExePath) {
+Write-Status "STEP 3/6" "Checking Chromium browser availability..."
+$systemBrowser = $null
+$pf = if ($env:ProgramFiles) { $env:ProgramFiles } else { "C:\Program Files" }
+$pfx86 = if (${env:ProgramFiles(x86)}) { ${env:ProgramFiles(x86)} } else { "C:\Program Files (x86)" }
+$browserCandidates = @(
+    (Join-Path $pfx86 "Microsoft\Edge\Application\msedge.exe"),
+    (Join-Path $pf "Microsoft\Edge\Application\msedge.exe"),
+    (Join-Path $pf "Google\Chrome\Application\chrome.exe"),
+    (Join-Path $pfx86 "Google\Chrome\Application\chrome.exe"),
+    (Join-Path $env:LOCALAPPDATA "Google\Chrome\Application\chrome.exe"),
+    (Join-Path $pf "BraveSoftware\Brave-Browser\Application\brave.exe"),
+    (Join-Path $env:LOCALAPPDATA "BraveSoftware\Brave-Browser\Application\brave.exe")
+)
+foreach ($cand in $browserCandidates) {
+    if ($cand -and (Test-Path $cand)) {
+        $systemBrowser = $cand
+        break
+    }
+}
+if ($systemBrowser) {
+    Write-Status "SKIP" "Found system browser ($systemBrowser); skipping Chrome for Testing download."
+} elseif (Test-Path $ChromeExePath) {
     Write-Status "SKIP" "Dedicated Chromium already installed at $ChromeExePath."
 } else {
     if ($DryRun) {
         Write-Status "DRY-RUN" "Would query Chrome for Testing metadata ($CftJsonUrl) and download chrome-win64.zip into $ChromeRuntimeDir."
     } else {
         try {
-            Write-Status "INFO" "Querying official Chrome for Testing stable channel..."
-            $cftMeta = Invoke-RestMethod -Uri $CftJsonUrl -UseBasicParsing -TimeoutSec 20
+            Write-Status "INFO" "No system Edge/Chrome/Brave found. Querying official Chrome for Testing stable channel..."
+            $cftMeta = Invoke-RestMethod -Uri $CftJsonUrl -UseBasicParsing -TimeoutSec 10
             $chromeDownloads = $cftMeta.channels.Stable.downloads.chrome
             $win64Entry = $chromeDownloads | Where-Object { $_.platform -eq "win64" } | Select-Object -First 1
             if (-not $win64Entry -or -not $win64Entry.url) {
