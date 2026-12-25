@@ -94,22 +94,31 @@ def _resolve_node_and_npm() -> tuple[str, dict[str, str] | None]:
     return npm_name, None
 
 
-def find_chromium_browser() -> str | None:
+def find_chromium_browser(prefer_system: bool = False) -> str | None:
     """Discover a Chromium-based browser executable for standalone --app mode."""
-    # 0. Installer-managed Chrome for Testing / Chromium binary
-    bundled_candidates = (
-        [
-            ROOT_DIR / "runtime" / "chrome" / "chrome-win64" / "chrome.exe",
-            ROOT_DIR / "runtime" / "chrome" / "chrome.exe",
-        ]
-        if sys.platform == "win32"
-        else [
-            ROOT_DIR / "runtime" / "chrome" / "chrome",
-        ]
-    )
-    for bundled in bundled_candidates:
-        if bundled.is_file():
-            return str(bundled)
+    def _find_bundled() -> str | None:
+        bundled_candidates = (
+            [
+                ROOT_DIR / "runtime" / "chrome" / "chrome-win64" / "chrome.exe",
+                ROOT_DIR / "runtime" / "chrome" / "chrome.exe",
+            ]
+            if sys.platform == "win32"
+            else [
+                ROOT_DIR / "runtime" / "chrome" / "chrome",
+            ]
+        )
+        for bundled in bundled_candidates:
+            if bundled.is_file():
+                return str(bundled)
+        return None
+
+    # Keep bundled Chrome for Testing first by default (back-compat for installer checks),
+    # while allowing _open_app_window() to prefer system Edge/Chrome/Brave to avoid the
+    # Chrome for Testing infobar banner on standard desktop launches.
+    if not prefer_system:
+        bundled = _find_bundled()
+        if bundled:
+            return bundled
 
     if sys.platform == "win32":
         pf = os.environ.get("ProgramFiles", r"C:\Program Files")
@@ -155,6 +164,9 @@ def find_chromium_browser() -> str | None:
             found = shutil.which(exe)
             if found:
                 return found
+
+    if prefer_system:
+        return _find_bundled()
     return None
 
 
@@ -166,7 +178,7 @@ def _get_app_profile_dir() -> Path:
 
 
 def _open_app_window(url: str) -> tuple[subprocess.Popen[bytes] | None, Path | None]:
-    browser_exe = find_chromium_browser()
+    browser_exe = find_chromium_browser(prefer_system=True)
     if browser_exe:
         profile_dir = _get_app_profile_dir()
         profile_dir.mkdir(parents=True, exist_ok=True)
