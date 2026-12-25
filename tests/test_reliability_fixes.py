@@ -54,10 +54,10 @@ def test_sanitize_diagram_repairs_dangling_edges_and_empty_summary() -> None:
             page_number=1,
             order_index=0,
             block_type=BlockType.diagram,
-            bbox=BBox(x1=0, y1=0, x2=200, y2=150),
+            bbox=BBox(x1=0, y1=0, x2=400, y2=300),
             image_path="fake.png",
-            image_width=200,
-            image_height=150,
+            image_width=400,
+            image_height=300,
             caption_text="Figure 10.17 Junction rule",
         ),
     )

@@ -20,7 +20,7 @@ from api.app.config import get_settings
 logger = logging.getLogger(__name__)
 
 DEFAULT_TUTOR_CACHE_DIR = Path(".cache") / "tutor"
-_CACHE_SCHEMA_VERSION = 5
+_CACHE_SCHEMA_VERSION = 6
 _DEFAULT_TIMEOUT_S = 14.0
 _PAGE_LESSON_TIMEOUT_S = 32.0
 _PAGE_LESSON_MAX_TOKENS = 3800
@@ -51,7 +51,10 @@ _SPATIAL_LOCK_RULE = (
     "Plots/Graphs = graph type -> X and Y axes with units -> starting point -> curve shape (rising straight, flattening, peak) -> key intercepts. "
     "Free-body/Forces = central object -> every arrow with clock-face angle & label. "
     "Biology = outer boundary silhouette -> move inward or top-to-bottom naming containment & flow arrows.\n"
-    "  (d) FAITHFULNESS: Only describe labels, numbers, directions, and geometry supported by the provided diagram data; NEVER flip or invent parts."
+    "  (d) FAITHFULNESS & ZERO TEMPLATES: Describe ONLY the exact labels, branch count, arrow directions, "
+    "equations, and geometry present in the provided diagram data. NEVER invent extra symbols (+ / - signs), "
+    "omit labeled branches, or substitute generic textbook templates (such as a 3-branch 'I1 = I2 + I3' junction "
+    "or 'three garden hoses') when the extracted data specifies different branches or lacks entity details."
 )
 
 
@@ -1047,6 +1050,66 @@ async def narrate_block_async(
                 narration_text = _clean_spoken_text(validated.narration)
                 if not narration_text:
                     raise ValueError("LLM returned empty narration.")
+                if str(block.get("block_type") or "") == "diagram" and isinstance(block.get("diagram"), dict) and not (node_label or node_detail):
+                    from api.app.verify.gate import verify_diagram_narration_consistency
+
+                    tour_dicts = [
+                        {"title": s.title, "narration": s.narration}
+                        for s in (validated.tour_steps or [])
+                    ]
+                    audit = verify_diagram_narration_consistency(
+                        block["diagram"], narration_text, tour_steps=tour_dicts
+                    )
+                    if not audit["ok"]:
+                        issues = []
+                        if audit["missing_labels"]:
+                            issues.append(f"Omitted labels: {', '.join(audit['missing_labels'])}")
+                        if audit["invented_claims"]:
+                            issues.append(f"Unsupported claims: {'; '.join(audit['invented_claims'])}")
+                        grounded_retry_messages = [
+                            {
+                                "role": "system",
+                                "content": (
+                                    "Return ONLY a JSON object with a grounded 'narration' string (3-5 spoken sentences). "
+                                    "Describe ONLY labels, counts, directions, and symbols present in the provided diagram data. "
+                                    "NEVER invent branch counts, extra +/- signs, or generic textbook templates."
+                                ),
+                            },
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"Fix these grounding issues: {' | '.join(issues)}.\n"
+                                    f"Rewrite in plain spoken {norm_lang} covering ALL labels and exact directions:\n"
+                                    f"{block_json[:2200]}"
+                                ),
+                            },
+                        ]
+                        try:
+                            retry_kwargs = dict(create_kwargs)
+                            retry_kwargs["messages"] = grounded_retry_messages
+                            retry_resp = await asyncio.wait_for(
+                                client.chat.completions.create(**retry_kwargs),
+                                timeout=timeout_s,
+                            )
+                            retry_parsed = _extract_json_object(retry_resp.choices[0].message.content or "")
+                            retry_val = _TutorPayload.model_validate(retry_parsed)
+                            retry_nar = _clean_spoken_text(retry_val.narration)
+                            retry_tours = [
+                                {"title": s.title, "narration": s.narration}
+                                for s in (retry_val.tour_steps or [])
+                            ]
+                            retry_audit = verify_diagram_narration_consistency(
+                                block["diagram"], retry_nar, tour_steps=retry_tours
+                            )
+                            if retry_audit["ok"] and retry_nar:
+                                narration_text = retry_nar
+                                validated = retry_val
+                            else:
+                                narration_text = fallback_text
+                                validated.tour_steps = []
+                        except Exception:  # noqa: BLE001
+                            narration_text = fallback_text
+                            validated.tour_steps = []
                 key_concept = _clean_spoken_text(validated.key_concept)
                 glossary_clean = [
                     {

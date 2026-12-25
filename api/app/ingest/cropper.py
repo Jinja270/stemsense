@@ -414,6 +414,94 @@ def _to_block_type(layout_class: LayoutClass) -> BlockType:
     return BlockType.text
 
 
+def extract_figure_text_anchors(
+    pdf_page: object,
+    clip_rect_pt: tuple[float, float, float, float] | None = None,
+    max_spans: int = 40,
+) -> list[dict[str, object]]:
+    """Extract deduplicated real PDF text spans with normalized [0, 1] (x, y) coordinates."""
+    import pymupdf
+
+    page_rect = pdf_page.rect  # type: ignore[attr-defined]
+    if clip_rect_pt is not None:
+        clip = pymupdf.Rect(*clip_rect_pt)
+    else:
+        clip = page_rect
+
+    cw = max(1.0, float(clip.x1 - clip.x0))
+    ch = max(1.0, float(clip.y1 - clip.y0))
+    raw = pdf_page.get_text("dict", clip=clip)  # type: ignore[attr-defined]
+
+    seen: set[str] = set()
+    items: list[dict[str, object]] = []
+    for block in raw.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                txt = " ".join(str(span.get("text") or "").split()).strip()
+                if not txt:
+                    continue
+                key = txt.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                bbox = span.get("bbox") or (clip.x0, clip.y0, clip.x0, clip.y0)
+                cx = max(0.0, min(1.0, ((float(bbox[0]) + float(bbox[2])) / 2.0 - float(clip.x0)) / cw))
+                cy = max(0.0, min(1.0, ((float(bbox[1]) + float(bbox[3])) / 2.0 - float(clip.y0)) / ch))
+                items.append({"label": txt, "x": round(cx, 3), "y": round(cy, 3)})
+
+    items.sort(key=lambda it: (float(it["y"]), float(it["x"])))  # type: ignore[arg-type]
+    return items[: max(1, max_spans)]
+
+
+def _build_diagram_word_anchor_hint(
+    word_boxes: list[object],
+    px1: int,
+    py1: int,
+    px2: int,
+    py2: int,
+    max_spans: int = 40,
+) -> str | None:
+    bw = max(1.0, float(px2 - px1))
+    bh = max(1.0, float(py2 - py1))
+    seen: set[str] = set()
+    anchors: list[tuple[float, float, str]] = []
+    for wb in word_boxes:
+        x1 = int(getattr(wb, "x1", -1))
+        y1 = int(getattr(wb, "y1", -1))
+        x2 = int(getattr(wb, "x2", -1))
+        y2 = int(getattr(wb, "y2", -1))
+        if x2 < px1 or x1 > px2 or y2 < py1 or y1 > py2:
+            continue
+        txt = " ".join(str(getattr(wb, "text", "") or "").split()).strip()
+        if not txt or len(txt) > 48:
+            continue
+        key = txt.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        nx = max(0.0, min(1.0, ((x1 + x2) / 2.0 - px1) / bw))
+        ny = max(0.0, min(1.0, ((y1 + y2) / 2.0 - py1) / bh))
+        anchors.append((ny, nx, txt))
+    if not anchors:
+        return None
+    anchors.sort(key=lambda a: (a[0], a[1]))
+    lines = [f"{txt} @({nx:.2f},{ny:.2f})" for ny, nx, txt in anchors[:max_spans]]
+    return "; ".join(lines)
+
+
+def _is_tiny_diagram_fragment(x1: int, y1: int, x2: int, y2: int, dpi: int) -> bool:
+    """Reject tiny inline equation/text fragments or thin strips from diagram detection."""
+    scale = max(0.25, dpi / 300.0)
+    w = max(0, x2 - x1)
+    h = max(0, y2 - y1)
+    min_w = int(round(280 * scale))
+    min_h = int(round(180 * scale))
+    min_strip = int(round(110 * scale))
+    return (w < min_w and h < min_h) or h < min_strip or w < min_strip
+
+
 def export_page_crops(
     page: NormalizedPage,
     regions: list[DetectedRegion],
@@ -440,7 +528,12 @@ def export_page_crops(
     ]
     working = _merge_overlapping_same_class(working, allow_figure_gap=True)
 
-    figures = [r for r in working if r.layout_class == LayoutClass.figure]
+    figures = [
+        r
+        for r in working
+        if r.layout_class == LayoutClass.figure
+        and not _is_tiny_diagram_fragment(r.x1, r.y1, r.x2, r.y2, page.dpi)
+    ]
     tables = [r for r in working if r.layout_class == LayoutClass.table]
     fig_caps = [r for r in working if r.layout_class == LayoutClass.figure_caption]
     tbl_caps = [r for r in working if r.layout_class == LayoutClass.table_caption]
@@ -500,6 +593,10 @@ def export_page_crops(
                     best_overlap = ratio
                     matched_table_rows = th.rows
 
+        text_hint_val = _dedup_consecutive_lines(reg.text_hint) if reg.text_hint else None
+        if block_type == BlockType.diagram and not text_hint_val and page.word_boxes:
+            text_hint_val = _build_diagram_word_anchor_hint(page.word_boxes, px1, py1, px2, py2)
+
         crops.append(
             RegionCrop(
                 region_id=f"p{page.page_number:03d}_r{order_idx + 1:02d}",
@@ -510,7 +607,7 @@ def export_page_crops(
                 image_width=px2 - px1,
                 image_height=py2 - py1,
                 caption_text=_dedup_consecutive_lines(reg.caption_text) if reg.caption_text else None,
-                text_hint=_dedup_consecutive_lines(reg.text_hint) if reg.text_hint else None,
+                text_hint=text_hint_val,
                 table_hint_rows=matched_table_rows,
                 order_index=order_idx,
             )

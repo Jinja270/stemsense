@@ -453,7 +453,10 @@ def normalize_pdf(
 
             text_blocks: list[TextBlockInfo] = []
             raster_blocks: list[RasterBlock] = []
-            for blk in page.get_text("blocks"):
+            for blk in page.get_text(
+                "blocks",
+                flags=pymupdf.TEXTFLAGS_BLOCKS | pymupdf.TEXT_PRESERVE_IMAGES,
+            ):
                 bx0, by0, bx1, by1, btext, block_no, block_type = blk[:7]
                 clamped = _clamp_box(
                     bx0 * scale,

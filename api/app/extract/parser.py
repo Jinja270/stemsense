@@ -207,8 +207,11 @@ def sanitize_diagram_data(diagram: DiagramData, caption_text: str | None = None)
             dropped_edges,
         )
 
+    has_entities = bool(
+        nodes or diagram.components or diagram.labels or diagram.axes or diagram.curves
+    )
     summary_en = (diagram.summary_en or "").strip()
-    if not summary_en:
+    if not summary_en and has_entities:
         parts: list[str] = []
         head = (caption_text or diagram.title or "").strip()
         if head:
@@ -216,7 +219,7 @@ def sanitize_diagram_data(diagram: DiagramData, caption_text: str | None = None)
         labels = [
             str(item.label).strip()
             for item in [*nodes, *diagram.components]
-            if getattr(item, "label", "").strip()
+            if (getattr(item, "label", None) or "").strip()
         ]
         if not labels and diagram.labels:
             labels = [lbl.strip() for lbl in diagram.labels if lbl and lbl.strip()]
