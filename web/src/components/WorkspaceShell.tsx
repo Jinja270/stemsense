@@ -101,6 +101,11 @@ import {
   synthesizeSpeech,
   UnifiedSpeechController,
 } from "@/lib/ttsClient";
+import {
+  createInitialAnalysisProgress,
+  fetchPageWithStreamFallback,
+  type AnalysisProgressState,
+} from "@/lib/sseClient";
 import type {
   DocumentAnalysisResponse,
   LanguageCode,
@@ -346,6 +351,7 @@ export function WorkspaceShell() {
   } | null>(null);
   const [samplesOpen, setSamplesOpen] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgressState | null>(null);
   const [pendingDocTitle, setPendingDocTitle] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [paletteMode, setPaletteMode] = useState<"closed" | "commands" | "help">("closed");
@@ -361,6 +367,7 @@ export function WorkspaceShell() {
   const continuousRef = useRef(false);
   const playRequestIdRef = useRef(0);
   const pageLoadSeqRef = useRef(0);
+  const block1PrefetchedSeqRef = useRef(-1);
   const pageLoadAbortRef = useRef<AbortController | null>(null);
   const pageCacheRef = useRef<Map<string, DocumentAnalysisResponse>>(new Map());
   const prefetchedTutorNotesRef = useRef<Map<string, Record<string, TutorNarrationResponse>>>(
@@ -2615,6 +2622,7 @@ export function WorkspaceShell() {
       }, 90000);
 
       setPendingDocTitle(filename);
+      setAnalysisProgress(createInitialAnalysisProgress());
       setIsAnalyzing(true);
       setStatusMessage(
         curLang === "hi"
@@ -2622,14 +2630,89 @@ export function WorkspaceShell() {
           : `Preparing page ${clamped} of ${totalPages} from ${filename}…`
       );
       try {
-        const res = await fetch(
-          `/api/v1/sessions/${encodeURIComponent(sessionId)}/pages/${clamped}`,
-          { signal: abort.signal }
-        );
-        if (!res.ok) {
-          throw new Error(await parseErrorResponse(res, curLang));
-        }
-        const parsed = (await res.json()) as DocumentAnalysisResponse;
+        const parsed = await fetchPageWithStreamFallback({
+          sessionId,
+          pageNumber: clamped,
+          signal: abort.signal,
+          parseErrorResponse: (res) => parseErrorResponse(res, curLang),
+          onStage: (evt) => {
+            if (seq !== pageLoadSeqRef.current) return;
+            setAnalysisProgress((prev) => {
+              const base = prev ?? createInitialAnalysisProgress();
+              return {
+                ...base,
+                stage: evt.stage,
+                step: evt.step,
+                totalSteps: evt.total_steps || 5,
+                label: evt.label || base.label,
+                percent: Math.max(base.percent, Math.min(100, evt.percent)),
+                totalBlocks:
+                  typeof evt.total_blocks === "number" && evt.total_blocks > 0
+                    ? evt.total_blocks
+                    : base.totalBlocks,
+                isFallback: false,
+              };
+            });
+            if (evt.label) {
+              setStatusMessage(evt.label);
+            }
+          },
+          onBlockReady: (evt) => {
+            if (seq !== pageLoadSeqRef.current) return;
+            setAnalysisProgress((prev) => {
+              const base = prev ?? createInitialAnalysisProgress();
+              const existing = base.streamingBlocks;
+              const deduped = existing.some((b) => b.block_id === evt.block.block_id)
+                ? existing.map((b) => (b.block_id === evt.block.block_id ? evt.block : b))
+                : [...existing, evt.block].sort(
+                    (a, b) => (a.order_index ?? 0) - (b.order_index ?? 0)
+                  );
+              return {
+                ...base,
+                verifiedCount: evt.verified_count,
+                totalBlocks:
+                  evt.total_blocks > 0 ? evt.total_blocks : Math.max(base.totalBlocks, deduped.length),
+                streamingBlocks: deduped,
+              };
+            });
+            // Immediately prefetch Sentence-1 Kokoro audio for Block 1 so playback is ready
+            if (
+              block1PrefetchedSeqRef.current !== seq &&
+              !isDecorativeBlock(evt.block)
+            ) {
+              const blockText = getDisplayText(evt.block, curLang);
+              const firstChunk = getFirstSpeechChunk(blockText);
+              if (firstChunk) {
+                block1PrefetchedSeqRef.current = seq;
+                void synthesizeSpeech({
+                  text: firstChunk,
+                  lang: curLang,
+                  voice: voiceRef.current,
+                  rate: rateRef.current,
+                }).catch(() => {});
+              }
+            }
+          },
+          onDone: (evt) => {
+            if (seq !== pageLoadSeqRef.current) return;
+            setAnalysisProgress((prev) => {
+              const base = prev ?? createInitialAnalysisProgress();
+              return {
+                ...base,
+                percent: 100,
+                cached: evt.cached,
+                elapsedMs: evt.elapsed_ms,
+              };
+            });
+          },
+          onFallback: () => {
+            if (seq !== pageLoadSeqRef.current) return;
+            setAnalysisProgress((prev) => ({
+              ...(prev ?? createInitialAnalysisProgress()),
+              isFallback: true,
+            }));
+          },
+        });
         setBoundedMap(pageCacheRef.current, cacheKey, parsed, PAGE_CACHE_MAX);
         if (seq !== pageLoadSeqRef.current) return;
         setFailedPageRequest(null);
@@ -2677,6 +2760,7 @@ export function WorkspaceShell() {
         }
         if (seq === pageLoadSeqRef.current) {
           setIsAnalyzing(false);
+          setAnalysisProgress(null);
         }
       }
     },
@@ -4905,6 +4989,7 @@ export function WorkspaceShell() {
           <AnalysisProgressCard
             docTitle={pendingDocTitle}
             lang={lang}
+            progressState={analysisProgress}
             onCancel={() => {
               pageLoadSeqRef.current += 1;
               if (pageLoadAbortRef.current) {
@@ -4912,6 +4997,7 @@ export function WorkspaceShell() {
                 pageLoadAbortRef.current = null;
               }
               setPendingDocTitle(null);
+              setAnalysisProgress(null);
               setIsAnalyzing(false);
               if (bookSession) {
                 setPageJumpInput(String(bookSession.currentPage));

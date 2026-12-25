@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from api.app.config import Settings, get_settings
@@ -20,7 +20,9 @@ from api.app.pipeline import (
     create_book_session,
     delete_session,
     resolve_crop_path,
+    resolve_session_dir,
     schedule_session_page_prefetch,
+    stream_session_page,
 )
 from api.app.routes_parity import router as parity_router
 from api.app.samples import list_available_samples, load_sample_pdf_bytes
@@ -343,6 +345,70 @@ async def get_session_page_endpoint(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
+
+
+@app.post("/api/v1/sessions/{session_id}/pages/{page_number}/analyze-stream")
+async def analyze_session_page_stream_endpoint(
+    session_id: str,
+    page_number: int,
+    request: Request,
+    include_base64: bool = Query(default=False, description="Embed base64 PNG crops in response"),
+    cfg: Settings = Depends(get_settings),
+    deps: dict[str, Any] = Depends(get_pipeline_dependencies),
+) -> StreamingResponse:
+    """Stream SSE events as a single book session page is ingested, extracted, and verified."""
+    import json as _json
+
+    try:
+        session_dir = resolve_session_dir(session_id, settings_obj=cfg)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid session identifier.",
+        ) from exc
+
+    if page_number < 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="page_number must be >= 1.",
+        )
+
+    meta_path = session_dir / "meta.json"
+    if not meta_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found.",
+        )
+
+    meta = _json.loads(meta_path.read_text(encoding="utf-8"))
+    total_pages = int(meta["total_pages"])
+    if page_number > total_pages:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Requested page {page_number} is out of range (document has {total_pages} pages).",
+        )
+
+    event_stream = stream_session_page(
+        session_id=session_id,
+        page_number=page_number,
+        include_base64=include_base64,
+        settings_obj=cfg,
+        ingest_fn=deps.get("ingest_fn"),
+        extract_fn=deps.get("extract_fn"),
+        verify_fn=deps.get("verify_fn"),
+        groq_client=deps.get("groq_client"),
+        is_disconnected=request.is_disconnected,
+    )
+
+    return StreamingResponse(
+        event_stream,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post(

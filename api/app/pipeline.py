@@ -12,7 +12,7 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -488,6 +488,435 @@ async def analyze_session_page(
             os.replace(tmp_cache, cache_path)
 
         return response
+
+
+def format_sse_event(event: str, payload: dict[str, Any]) -> str:
+    """Format a Server-Sent Event frame with JSON-encoded data."""
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _block_passed_gate(block: PageBlock) -> bool:
+    """Return True when a verified block passed both syntax and structural checks."""
+    verification = block.verification
+    if verification is None:
+        return False
+    return bool(verification.valid_syntax and verification.structural_valid)
+
+
+async def stream_session_page(
+    session_id: str,
+    page_number: int,
+    *,
+    include_base64: bool = False,
+    settings_obj: Settings | None = None,
+    ingest_fn: Callable[..., Any] | None = None,
+    extract_fn: Callable[..., Any] | None = None,
+    verify_fn: Callable[..., Any] | None = None,
+    groq_client: Any | None = None,
+    is_disconnected: Callable[[], Any] | None = None,
+) -> AsyncIterator[str]:
+    """Stream Server-Sent Events as a session page moves through each pipeline stage."""
+    cfg = settings_obj or get_settings()
+    session_dir = resolve_session_dir(session_id, settings_obj=cfg)
+    meta_path = session_dir / "meta.json"
+    if not meta_path.is_file():
+        raise SessionResourceNotFoundError(f"Session '{session_id}' not found.")
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    total_pages = int(meta["total_pages"])
+    if page_number < 1 or page_number > total_pages:
+        raise ValueError(
+            f"Requested page {page_number} is out of range (document has {total_pages} pages)."
+        )
+
+    cache_path = session_dir / f"page_{page_number:03d}_result.json"
+    started = time.perf_counter()
+    current_stage = "layout"
+    pending_tasks: list[asyncio.Task[PageBlock]] = []
+
+    async def _check_disconnected() -> bool:
+        if is_disconnected is None:
+            return False
+        result = is_disconnected()
+        if inspect.isawaitable(result):
+            return bool(await result)
+        return bool(result)
+
+    async def _cancel_pending() -> None:
+        if not pending_tasks:
+            return
+        to_cancel = [t for t in pending_tasks if not t.done()]
+        for task in to_cancel:
+            task.cancel()
+        if to_cancel:
+            await asyncio.gather(*to_cancel, return_exceptions=True)
+        pending_tasks.clear()
+
+    lock = _get_page_lock(session_id, page_number)
+    async with lock:
+        try:
+            # Fast path: stream cached page cleanly in <100ms
+            if cache_path.is_file() and not include_base64:
+                cached_json = json.loads(cache_path.read_text(encoding="utf-8"))
+                cached_response = DocumentAnalysisResponse.model_validate(cached_json)
+                cached_blocks = cached_response.pages[0].blocks if cached_response.pages else []
+                total_cached_blocks = len(cached_blocks)
+
+                yield format_sse_event(
+                    "stage",
+                    {
+                        "stage": "layout",
+                        "step": 1,
+                        "total_steps": 5,
+                        "label": "Loaded cached page.",
+                        "percent": 100,
+                        "total_blocks": total_cached_blocks,
+                    },
+                )
+
+                verified_count = 0
+                for idx, blk in enumerate(cached_blocks, start=1):
+                    if await _check_disconnected():
+                        return
+                    if _block_passed_gate(blk):
+                        verified_count += 1
+                    yield format_sse_event(
+                        "block_ready",
+                        {
+                            "block": blk.model_dump(mode="json"),
+                            "index": idx,
+                            "total_blocks": total_cached_blocks,
+                            "verified_count": verified_count,
+                        },
+                    )
+
+                elapsed_ms = int(round((time.perf_counter() - started) * 1000.0))
+                yield format_sse_event(
+                    "done",
+                    {
+                        "page": cached_response.model_dump(mode="json"),
+                        "cached": True,
+                        "elapsed_ms": elapsed_ms,
+                    },
+                )
+                return
+
+            ext = str(meta["ext"])
+            source_path = session_dir / f"source{ext}"
+            if not source_path.is_file():
+                yield format_sse_event(
+                    "error",
+                    {
+                        "code": "source_not_found",
+                        "message": f"Source document for session '{session_id}' is missing.",
+                        "stage": "layout",
+                    },
+                )
+                return
+
+            if await _check_disconnected():
+                return
+
+            # Stage 1: layout / ingest
+            current_stage = "layout"
+            yield format_sse_event(
+                "stage",
+                {
+                    "stage": "layout",
+                    "step": 1,
+                    "total_steps": 5,
+                    "label": "Detecting page layout...",
+                    "percent": 10,
+                },
+            )
+
+            file_bytes = source_path.read_bytes()
+            filename = str(meta["filename"])
+            ingest = ingest_fn or _default_ingest_fn()
+            ingest_kwargs: dict[str, Any] = {
+                "file_bytes": file_bytes,
+                "filename": filename,
+                "session_dir": session_dir,
+                "dpi": cfg.RENDER_DPI,
+                "pad_px": cfg.CROP_PAD_PX,
+            }
+            ingest_sig = inspect.signature(ingest)
+            if "page_number" in ingest_sig.parameters:
+                ingest_kwargs["page_number"] = page_number
+            elif "max_pages" in ingest_sig.parameters:
+                ingest_kwargs["max_pages"] = 1
+
+            pages: list[PageResult] = await _maybe_await(ingest(**ingest_kwargs))
+            if not pages:
+                yield format_sse_event(
+                    "error",
+                    {
+                        "code": "no_page_rendered",
+                        "message": f"No page rendered for page {page_number}.",
+                        "stage": "layout",
+                    },
+                )
+                return
+
+            if await _check_disconnected():
+                return
+
+            # Stage 2: cropping metadata
+            current_stage = "cropping"
+            page = pages[0]
+            total_crops = len(page.crops)
+            yield format_sse_event(
+                "stage",
+                {
+                    "stage": "cropping",
+                    "step": 2,
+                    "total_steps": 5,
+                    "label": "Preparing region crops...",
+                    "percent": 25,
+                    "total_blocks": total_crops,
+                },
+            )
+            _populate_crop_metadata(
+                session_id=session_id,
+                crops=page.crops,
+                blocks=[],
+                include_base64=include_base64,
+            )
+
+            if await _check_disconnected():
+                return
+
+            # Stage 3 & 4: extracting + per-block verification as each block finishes
+            current_stage = "extracting"
+            client = groq_client if groq_client is not None else _default_groq_client(cfg)
+            verify = verify_fn or _default_verify_fn()
+            verified_blocks: list[PageBlock] = []
+            verified_count = 0
+
+            if extract_fn is not None or not page.crops:
+                yield format_sse_event(
+                    "stage",
+                    {
+                        "stage": "extracting",
+                        "step": 3,
+                        "total_steps": 5,
+                        "label": "Extracting content blocks...",
+                        "percent": 40,
+                        "total_blocks": total_crops,
+                    },
+                )
+                extract = extract_fn or _default_extract_fn()
+                extract_sig = inspect.signature(extract)
+                extract_kwargs: dict[str, Any] = {
+                    "page_clean_path": page.clean_page_image_path,
+                    "crops": page.crops,
+                    "client": client,
+                }
+                if "max_concurrency" in extract_sig.parameters:
+                    extract_kwargs["max_concurrency"] = cfg.MAX_CONCURRENT_EXTRACTIONS
+                if "enable_pass2_audit" in extract_sig.parameters:
+                    extract_kwargs["enable_pass2_audit"] = False
+
+                raw_blocks: list[PageBlock] = await _maybe_await(extract(**extract_kwargs))
+                if await _check_disconnected():
+                    return
+
+                current_stage = "verifying"
+                total_blocks = len(raw_blocks)
+                yield format_sse_event(
+                    "stage",
+                    {
+                        "stage": "verifying",
+                        "step": 4,
+                        "total_steps": 5,
+                        "label": "Verifying extracted blocks...",
+                        "percent": 65,
+                        "total_blocks": total_blocks,
+                    },
+                )
+
+                for idx, blk in enumerate(raw_blocks, start=1):
+                    if await _check_disconnected():
+                        return
+                    single_verified = await _maybe_await(verify([blk]))
+                    v_blk = single_verified[0] if single_verified else blk
+                    _populate_crop_metadata(
+                        session_id=session_id,
+                        crops=page.crops,
+                        blocks=[v_blk],
+                        include_base64=include_base64,
+                    )
+                    verified_blocks.append(v_blk)
+                    if _block_passed_gate(v_blk):
+                        verified_count += 1
+                    yield format_sse_event(
+                        "block_ready",
+                        {
+                            "block": v_blk.model_dump(mode="json"),
+                            "index": idx,
+                            "total_blocks": total_blocks,
+                            "verified_count": verified_count,
+                        },
+                    )
+            else:
+                from api.app.extract.parser import extract_region_block
+
+                yield format_sse_event(
+                    "stage",
+                    {
+                        "stage": "extracting",
+                        "step": 3,
+                        "total_steps": 5,
+                        "label": "Extracting content blocks...",
+                        "percent": 40,
+                        "total_blocks": total_crops,
+                    },
+                )
+
+                semaphore = asyncio.Semaphore(max(1, cfg.MAX_CONCURRENT_EXTRACTIONS))
+                circuit_breaker: dict[str, Any] = {"open": False, "exc": None}
+                page_is_large: bool | None = None
+                if page.clean_page_image_path:
+                    try:
+                        from PIL import Image
+
+                        with Image.open(page.clean_page_image_path) as full_img:
+                            page_is_large = full_img.width * full_img.height >= 1_000_000
+                    except Exception:  # noqa: BLE001
+                        page_is_large = False
+
+                pending_tasks = [
+                    asyncio.create_task(
+                        extract_region_block(
+                            page_clean_path=page.clean_page_image_path,
+                            crop=crop,
+                            client=client,
+                            semaphore=semaphore,
+                            enable_pass2_audit=False,
+                            circuit_breaker=circuit_breaker,
+                            page_is_large=page_is_large,
+                        )
+                    )
+                    for crop in page.crops
+                ]
+
+                current_stage = "verifying"
+                emitted_idx = 0
+                for fut in asyncio.as_completed(pending_tasks):
+                    if await _check_disconnected():
+                        await _cancel_pending()
+                        return
+                    blk = await fut
+                    if await _check_disconnected():
+                        await _cancel_pending()
+                        return
+                    single_verified = await _maybe_await(verify([blk]))
+                    v_blk = single_verified[0] if single_verified else blk
+                    _populate_crop_metadata(
+                        session_id=session_id,
+                        crops=page.crops,
+                        blocks=[v_blk],
+                        include_base64=include_base64,
+                    )
+                    verified_blocks.append(v_blk)
+                    emitted_idx += 1
+                    if _block_passed_gate(v_blk):
+                        verified_count += 1
+                    yield format_sse_event(
+                        "block_ready",
+                        {
+                            "block": v_blk.model_dump(mode="json"),
+                            "index": emitted_idx,
+                            "total_blocks": total_crops,
+                            "verified_count": verified_count,
+                        },
+                    )
+                pending_tasks.clear()
+
+                yield format_sse_event(
+                    "stage",
+                    {
+                        "stage": "verifying",
+                        "step": 4,
+                        "total_steps": 5,
+                        "label": "Verification complete.",
+                        "percent": 85,
+                        "total_blocks": len(verified_blocks),
+                    },
+                )
+
+            if await _check_disconnected():
+                return
+
+            verified_blocks.sort(key=lambda b: b.order_index)
+            if page.clean_page_image_path:
+                page.clean_page_url = (
+                    f"/api/v1/crops/{session_id}/{Path(page.clean_page_image_path).name}"
+                )
+            page.blocks = verified_blocks
+
+            # Stage 5: finalizing / narrating readiness
+            current_stage = "narrating"
+            yield format_sse_event(
+                "stage",
+                {
+                    "stage": "narrating",
+                    "step": 5,
+                    "total_steps": 5,
+                    "label": "Finalizing page...",
+                    "percent": 95,
+                    "total_blocks": len(verified_blocks),
+                },
+            )
+
+            elapsed_float_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            response = DocumentAnalysisResponse(
+                session_id=session_id,
+                filename=filename,
+                page_count=total_pages,
+                pages=[page],
+                processing_ms=elapsed_float_ms,
+                warnings=[],
+            )
+
+            if not include_base64:
+                tmp_cache = session_dir / f"page_{page_number:03d}_result.tmp.{os.getpid()}.json"
+                tmp_cache.write_text(
+                    response.model_dump_json(),
+                    encoding="utf-8",
+                )
+                os.replace(tmp_cache, cache_path)
+
+            elapsed_ms = int(round((time.perf_counter() - started) * 1000.0))
+            yield format_sse_event(
+                "done",
+                {
+                    "page": response.model_dump(mode="json"),
+                    "cached": False,
+                    "elapsed_ms": elapsed_ms,
+                },
+            )
+        except asyncio.CancelledError:
+            await _cancel_pending()
+            raise
+        except Exception as exc:  # noqa: BLE001
+            await _cancel_pending()
+            logger.exception(
+                "SSE stream error for session=%s page=%d stage=%s",
+                session_id,
+                page_number,
+                current_stage,
+            )
+            yield format_sse_event(
+                "error",
+                {
+                    "code": type(exc).__name__,
+                    "message": str(exc),
+                    "stage": current_stage,
+                },
+            )
+        finally:
+            await _cancel_pending()
 
 
 def _default_narrate_page_fn() -> Callable[..., Any]:
