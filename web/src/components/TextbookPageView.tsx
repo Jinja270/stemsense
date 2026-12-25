@@ -2,6 +2,7 @@
 
 import {
   Contrast,
+  GitFork,
   Layers,
   RotateCcw,
   Volume2,
@@ -9,6 +10,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MathTreeExplorer } from "@/components/MathTreeExplorer";
 import { MathView } from "@/components/MathView";
 import { VerificationBadge } from "@/components/VerificationBadge";
 import { WordHighlightText } from "@/components/WordHighlightText";
@@ -85,9 +87,17 @@ export function TextbookPageView({
   const [pageZoom, setPageZoom] = useState(1);
   const [invertPage, setInvertPage] = useState(false);
   const [flatTables, setFlatTables] = useState<Record<string, boolean>>({});
+  const [exploringEqId, setExploringEqId] = useState<string | null>(null);
   const blockRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const exploreTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const activeWordIndexRef = useRef(activeWordIndex);
   activeWordIndexRef.current = activeWordIndex;
+
+  const exploringEquationBlock = useMemo(() => {
+    if (!exploringEqId) return null;
+    const found = page.blocks.find((b) => b.block_id === exploringEqId);
+    return found?.equation ? found : null;
+  }, [exploringEqId, page.blocks]);
 
   const fullPageUrl = getPageImageUrl(page, doc);
 
@@ -832,7 +842,21 @@ export function TextbookPageView({
                     onSelectBlock(block, 0);
                     onInspectBlock(block, false);
                   }}
-                  onKeyDown={makeBlockKeyHandler(block, true, false)}
+                  onKeyDown={(e) => {
+                    if (
+                      (e.key === "e" || e.key === "E") &&
+                      !e.ctrlKey &&
+                      !e.metaKey &&
+                      !e.altKey &&
+                      !shouldIgnoreBlockKeyEvent(e)
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setExploringEqId(block.block_id);
+                      return;
+                    }
+                    makeBlockKeyHandler(block, true, false)(e);
+                  }}
                   className={`border-2 p-4 sm:p-5 cursor-pointer transition-colors ${
                     isActive || isInspected
                       ? "border-[var(--accent)] bg-[var(--accent-soft)]"
@@ -884,7 +908,24 @@ export function TextbookPageView({
                     />
                   </p>
                   {renderTutorMeta(tutorNote)}
-                  <div className="mt-3 pt-2 border-t border-[var(--border-muted)] flex items-center justify-end">
+                  <div className="mt-3 pt-2 border-t border-[var(--border-muted)] flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      ref={(el) => {
+                        if (el) exploreTriggerRefs.current.set(block.block_id, el);
+                        else exploreTriggerRefs.current.delete(block.block_id);
+                      }}
+                      type="button"
+                      aria-label={lang === "hi" ? "गणित ट्री एक्सप्लोर करें (E)" : "Explore Math (E)"}
+                      aria-expanded={exploringEqId === block.block_id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExploringEqId(block.block_id);
+                      }}
+                      className="min-h-8 inline-flex items-center gap-1.5 px-3 py-1 border-[1.5px] border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] motion-safe:transition-colors"
+                    >
+                      <GitFork className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{lang === "hi" ? "गणित ट्री (E)" : "Explore Math (E)"}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -937,6 +978,21 @@ export function TextbookPageView({
           })
         )}
       </div>
+
+      {exploringEquationBlock?.equation && (
+        <MathTreeExplorer
+          latex={exploringEquationBlock.equation.latex}
+          spokenLabel={
+            lang === "hi"
+              ? exploringEquationBlock.equation.spoken_hi || exploringEquationBlock.equation.spoken_en
+              : exploringEquationBlock.equation.spoken_en || exploringEquationBlock.equation.spoken_hi
+          }
+          caption={exploringEquationBlock.source_crop?.caption_text}
+          lang={lang}
+          returnFocusEl={exploreTriggerRefs.current.get(exploringEquationBlock.block_id) ?? null}
+          onClose={() => setExploringEqId(null)}
+        />
+      )}
     </article>
   );
 }

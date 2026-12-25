@@ -8,13 +8,15 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Square,
   Volume2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { MathView } from "@/components/MathView";
 import { VerificationBadge } from "@/components/VerificationBadge";
+import { SonifyEngine, type SonifySpeed } from "@/lib/sonifyEngine";
 import {
   buildSemanticTree,
   getBlockHeadline,
@@ -117,7 +119,7 @@ export function DiagramInspectorPanel({
   onContinueReading,
   onReturnToPage,
   onExploreStateChange,
-  onSonifyBlock,
+  onSonifyBlock: _onSonifyBlock,
   onOpenTactileSvg,
   onOpenMathBraille,
 }: DiagramInspectorPanelProps) {
@@ -127,13 +129,138 @@ export function DiagramInspectorPanel({
   const [rawOpen, setRawOpen] = useState(false);
   const [focusedRowId, setFocusedRowId] = useState("grp-overview");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [isSonifying, setIsSonifying] = useState(false);
+  const [sonifyProgress, setSonifyProgress] = useState(0);
+  const [sonifySpeed, setSonifySpeed] = useState<SonifySpeed>("normal");
+  const [sonifyAnnouncement, setSonifyAnnouncement] = useState("");
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const stepRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const panelRef = useRef<HTMLElement | null>(null);
+  const previewImgRef = useRef<HTMLImageElement | null>(null);
+  const sonifyEngineRef = useRef<SonifyEngine | null>(null);
   const continueBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevTourCompleteRef = useRef(tourComplete);
   const activeTourStepIndexRef = useRef(activeTourStepIndex);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setPrefersReducedMotion(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
+  const stopSonify = useCallback((announceStop = false) => {
+    sonifyEngineRef.current?.dispose();
+    sonifyEngineRef.current = null;
+    setIsSonifying(false);
+    setSonifyProgress(0);
+    if (announceStop) {
+      setSonifyAnnouncement(
+        lang === "hi" ? "ध्वनि रूपांतरण रोका गया।" : "Diagram sonification stopped."
+      );
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    return () => {
+      sonifyEngineRef.current?.dispose();
+      sonifyEngineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isSonifying) return;
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        stopSonify(true);
+      }
+    };
+    window.addEventListener("keydown", onWindowKeyDown, true);
+    return () => window.removeEventListener("keydown", onWindowKeyDown, true);
+  }, [isSonifying, stopSonify]);
+
+  const handleToggleSonify = useCallback(() => {
+    if (!block) return;
+    if (isSonifying) {
+      stopSonify(true);
+      return;
+    }
+
+    if (!sonifyEngineRef.current) {
+      sonifyEngineRef.current = new SonifyEngine();
+    }
+
+    const reduced =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    setPrefersReducedMotion(reduced);
+    setSonifyProgress(0);
+    setIsSonifying(true);
+
+    const profile = sonifyEngineRef.current.play({
+      speed: sonifySpeed,
+      image: previewImgRef.current,
+      block,
+      tourSteps,
+      reducedMotion: reduced,
+      onProgress: (progress) => setSonifyProgress(progress),
+      onComplete: () => {
+        sonifyEngineRef.current?.dispose();
+        sonifyEngineRef.current = null;
+        setIsSonifying(false);
+        setSonifyProgress(0);
+        setSonifyAnnouncement(
+          lang === "hi" ? "ध्वनि रूपांतरण पूरा हुआ।" : "Diagram sonification complete."
+        );
+      },
+      onError: () => {
+        sonifyEngineRef.current?.dispose();
+        sonifyEngineRef.current = null;
+        setIsSonifying(false);
+        setSonifyProgress(0);
+        setSonifyAnnouncement(
+          lang === "hi"
+            ? "इस ब्राउज़र में वेब ऑडियो ध्वनि उपलब्ध नहीं है।"
+            : "Audio sonification is unavailable in this browser."
+        );
+      },
+    });
+
+    if (profile) {
+      const speedLabel = sonifySpeed === "slow" ? (lang === "hi" ? "धीमी गति" : "slow speed") : (lang === "hi" ? "सामान्य गति" : "normal speed");
+      const peakText =
+        profile.peaks.length > 0
+          ? lang === "hi"
+            ? `${profile.peaks.length} प्रमुख शिखर`
+            : `${profile.peaks.length} peak${profile.peaks.length === 1 ? "" : "s"}`
+          : lang === "hi"
+            ? "निरंतर वक्र"
+            : "continuous contour";
+      setSonifyAnnouncement(
+        lang === "hi"
+          ? `आरेख ध्वनि चल रही है (${speedLabel}, ${peakText})। रोकने के लिए Escape दबाएँ।`
+          : `Playing diagram sonification (${speedLabel}, ${peakText}). Press Escape to stop.`
+      );
+    }
+  }, [block, isSonifying, lang, sonifySpeed, stopSonify, tourSteps]);
+
+  const handleToggleSonifySpeed = useCallback(() => {
+    setSonifySpeed((prev) => {
+      const next: SonifySpeed = prev === "normal" ? "slow" : "normal";
+      setSonifyAnnouncement(
+        lang === "hi"
+          ? `ध्वनि गति: ${next === "slow" ? "धीमी" : "सामान्य"}`
+          : `Sonification sweep speed set to ${next}.`
+      );
+      return next;
+    });
+  }, [lang]);
 
   useEffect(() => {
     activeTourStepIndexRef.current = activeTourStepIndex;
@@ -153,6 +280,10 @@ export function DiagramInspectorPanel({
   const blockType = block?.block_type ?? null;
 
   useEffect(() => {
+    sonifyEngineRef.current?.dispose();
+    sonifyEngineRef.current = null;
+    setIsSonifying(false);
+    setSonifyProgress(0);
     setZoom(1);
     setRawOpen(false);
     setFocusedRowId("grp-overview");
@@ -380,6 +511,9 @@ export function DiagramInspectorPanel({
           : "border-[var(--border-strong)]"
       }`}
     >
+      <output aria-live="polite" className="sr-only">
+        {sonifyAnnouncement}
+      </output>
       {/* Header */}
       <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -521,16 +655,67 @@ export function DiagramInspectorPanel({
                   <Contrast className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{lang === "hi" ? "उलट" : "Invert"}</span>
                 </button>
-                {onSonifyBlock && (
-                  <button
-                    type="button"
-                    onClick={() => onSonifyBlock(block)}
-                    className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] text-xs mono-data font-bold"
-                  >
+                <button
+                  type="button"
+                  onClick={handleToggleSonify}
+                  aria-pressed={isSonifying}
+                  aria-label={
+                    isSonifying
+                      ? lang === "hi"
+                        ? "आरेख ध्वनि रोकें (Escape)"
+                        : "Stop diagram sonification (Escape)"
+                      : lang === "hi"
+                        ? "आरेख ध्वनि चलाएँ"
+                        : "Sonify diagram left to right"
+                  }
+                  className={`min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] text-xs mono-data font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
+                    isSonifying
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
+                      : "bg-[var(--bg-surface)] text-[var(--ink-primary)] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  {isSonifying ? (
+                    <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                  ) : (
                     <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{lang === "hi" ? "ध्वनि" : "Sonify"}</span>
-                  </button>
-                )}
+                  )}
+                  <span>
+                    {isSonifying
+                      ? lang === "hi"
+                        ? "रोकें"
+                        : "Stop"
+                      : lang === "hi"
+                        ? "ध्वनि"
+                        : "Sonify"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleSonifySpeed}
+                  aria-pressed={sonifySpeed === "slow"}
+                  aria-label={
+                    sonifySpeed === "slow"
+                      ? lang === "hi"
+                        ? "ध्वनि गति धीमी है — सामान्य करने के लिए दबाएँ"
+                        : "Sonify sweep speed: Slow. Activate to switch to Normal."
+                      : lang === "hi"
+                        ? "ध्वनि गति सामान्य है — धीमी करने के लिए दबाएँ"
+                        : "Sonify sweep speed: Normal. Activate to switch to Slow."
+                  }
+                  className={`min-h-8 h-8 px-2 inline-flex items-center border-[1.5px] text-xs mono-data font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
+                    sonifySpeed === "slow"
+                      ? "bg-[var(--accent-soft)] text-[var(--ink-primary)] border-[var(--accent)]"
+                      : "bg-[var(--bg-surface)] text-[var(--ink-primary)] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  {sonifySpeed === "slow"
+                    ? lang === "hi"
+                      ? "धीमी"
+                      : "Slow"
+                    : lang === "hi"
+                      ? "सामान्य"
+                      : "Normal"}
+                </button>
                 {onOpenTactileSvg && (
                   <button
                     type="button"
@@ -565,6 +750,7 @@ export function DiagramInspectorPanel({
             <div className="relative border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-auto min-h-[240px] max-h-[42vh] flex items-center justify-center p-1.5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                ref={previewImgRef}
                 src={cropUrl}
                 alt={block.source_crop?.caption_text || headline}
                 style={
@@ -582,6 +768,28 @@ export function DiagramInspectorPanel({
                     : "max-w-full h-auto block select-none"
                 }
               />
+              {isSonifying && (() => {
+                const displayProgress = prefersReducedMotion
+                  ? Math.round(sonifyProgress * 10) / 10
+                  : sonifyProgress;
+                const leftPct = Math.max(0, Math.min(100, displayProgress * 100));
+                return (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                  >
+                    <div
+                      style={{ left: `${leftPct}%` }}
+                      className="absolute top-0 bottom-0 -translate-x-1/2 w-[3px] bg-[var(--accent)] shadow-[0_0_0_1px_var(--bg-surface)]"
+                    />
+                    <span className="absolute top-2 right-2 px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-[10px] font-bold">
+                      {lang === "hi"
+                        ? `ध्वनि ${Math.round(leftPct)}%`
+                        : `Sweep ${Math.round(leftPct)}%`}
+                    </span>
+                  </div>
+                );
+              })()}
               {(() => {
                 const anchor = isTourActive
                   ? parseClockAnchor(tourSteps[activeTourStepIndex] ?? null)
