@@ -4387,7 +4387,7 @@ export function WorkspaceShell() {
               announceToScreenReader(msg, "polite");
             }}
             aria-pressed={visionSettings.screenReaderMode}
-            className={`min-h-7 px-2.5 py-0.5 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+            className={`min-h-7 px-2.5 py-0.5 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors max-w-full text-left sm:whitespace-nowrap ${
               visionSettings.screenReaderMode
                 ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
                 : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
@@ -4823,7 +4823,7 @@ export function WorkspaceShell() {
                 type="button"
                 aria-pressed={viewMode === "reading"}
                 onClick={() => setViewMode("reading")}
-                className={`h-8 px-2.5 inline-flex items-center gap-1.5 mono-data text-xs font-bold transition-colors ${
+                className={`min-h-8 h-auto py-1 sm:h-8 sm:py-0 px-2.5 inline-flex items-center gap-1.5 mono-data text-xs font-bold transition-colors ${
                   viewMode === "reading"
                     ? "bg-[var(--accent)] text-[var(--accent-ink)]"
                     : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
@@ -4836,7 +4836,7 @@ export function WorkspaceShell() {
                 type="button"
                 aria-pressed={viewMode === "original"}
                 onClick={() => setViewMode("original")}
-                className={`h-8 px-2.5 inline-flex items-center gap-1.5 border-l-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors ${
+                className={`min-h-8 h-auto py-1 sm:h-8 sm:py-0 px-2.5 inline-flex items-center gap-1.5 border-l-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors ${
                   viewMode === "original"
                     ? "bg-[var(--accent)] text-[var(--accent-ink)]"
                     : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"

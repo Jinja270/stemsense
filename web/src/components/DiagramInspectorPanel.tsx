@@ -621,7 +621,7 @@ export function DiagramInspectorPanel({
                     ? "आरेख झलक"
                     : "Diagram preview"}
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 max-w-full">
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}

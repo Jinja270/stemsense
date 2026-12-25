@@ -127,13 +127,13 @@ export function ReaderDock({
   return (
     <footer
       aria-label={lang === "hi" ? "वाचन नियंत्रण" : "Read-aloud playback controls"}
-      className="sticky bottom-0 lg:relative lg:bottom-auto z-40 shrink-0 w-full border-t-2 border-[var(--border-strong)] bg-[var(--footer-bg)] text-[var(--footer-ink)] px-3 sm:px-5 py-2"
+      className="relative sm:sticky sm:bottom-0 lg:relative lg:bottom-auto z-40 shrink-0 w-full border-t-2 border-[var(--border-strong)] bg-[var(--footer-bg)] text-[var(--footer-ink)] px-3 sm:px-5 py-2"
     >
       <div className="max-w-[1600px] mx-auto flex flex-col gap-2">
         {/* Main controls row */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Transport controls */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 max-w-full">
             <button
               type="button"
               onClick={onPrevBlock}
@@ -149,7 +149,7 @@ export function ReaderDock({
               type="button"
               onClick={pausedAtDiagram ? onContinueAfterDiagram : onTogglePlay}
               disabled={totalBlocks === 0}
-              className={`inline-flex items-center gap-1.5 min-h-9 h-9 px-3.5 border-[1.5px] border-[var(--footer-ink)] bg-[var(--footer-btn-bg)] text-[var(--footer-btn-ink)] font-bold text-xs mono-data hover:opacity-90 disabled:opacity-40 transition-opacity whitespace-nowrap ${FOCUS_RING_CLS}`}
+              className={`inline-flex items-center gap-1.5 min-h-9 h-auto sm:h-9 py-1 sm:py-0 px-3 sm:px-3.5 border-[1.5px] border-[var(--footer-ink)] bg-[var(--footer-btn-bg)] text-[var(--footer-btn-ink)] font-bold text-xs mono-data hover:opacity-90 disabled:opacity-40 transition-opacity max-w-full sm:whitespace-nowrap ${FOCUS_RING_CLS}`}
               aria-label={
                 isGeneratingTutor
                   ? lang === "hi"
@@ -216,7 +216,7 @@ export function ReaderDock({
           </div>
 
           {/* Progress scrubber */}
-          <div className="flex-1 min-w-[160px] flex items-center gap-2.5 px-1">
+          <div className="flex-1 min-w-0 basis-[140px] flex items-center gap-2.5 px-1">
             <span className="mono-data text-xs font-bold whitespace-nowrap text-[var(--footer-ink)]">
               {displayIndex}/{totalBlocks}
             </span>
@@ -254,7 +254,7 @@ export function ReaderDock({
                   onStudyLangChange(e.target.value as StudyLanguageCode);
                   e.currentTarget.blur();
                 }}
-                className={`min-h-8 h-8 px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold shrink-0 ${FOCUS_RING_CLS}`}
+                className={`min-h-8 h-8 px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold max-w-full sm:shrink-0 ${FOCUS_RING_CLS}`}
               >
                 {STUDY_LANG_OPTIONS.map((opt) => (
                   <option key={opt.code} value={opt.code}>
@@ -263,7 +263,7 @@ export function ReaderDock({
                 ))}
               </select>
             )}
-            <label className="inline-flex items-center gap-1.5 text-xs mono-data text-[var(--footer-muted)] flex-1 min-w-[120px] sm:flex-none">
+            <label className="inline-flex items-center gap-1.5 text-xs mono-data text-[var(--footer-muted)] min-w-0 max-w-full w-full sm:w-auto sm:flex-none">
               <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="sr-only">{lang === "hi" ? "आवाज़ चुनें" : "Select voice"}</span>
               <select
@@ -273,7 +273,7 @@ export function ReaderDock({
                   e.currentTarget.blur();
                 }}
                 disabled={langVoices.length === 0}
-                className={`w-full sm:w-auto max-w-[200px] min-h-8 h-8 px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold truncate disabled:opacity-60 ${FOCUS_RING_CLS}`}
+                className={`w-full min-w-0 max-w-full sm:w-auto sm:max-w-[200px] min-h-8 h-8 px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold truncate disabled:opacity-60 ${FOCUS_RING_CLS}`}
               >
                 {langVoices.length === 0 ? (
                   <option value="">{lang === "hi" ? "डिफ़ॉल्ट आवाज़" : "Default voice"}</option>

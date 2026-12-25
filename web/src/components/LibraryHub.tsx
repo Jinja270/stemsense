@@ -680,7 +680,7 @@ export function LibraryHub({
         )}
         <div className="max-w-5xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
           <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2 whitespace-nowrap">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2 sm:whitespace-nowrap max-w-full">
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">
                 <BookOpen className="w-4 h-4" aria-hidden="true" />
               </span>
@@ -688,7 +688,7 @@ export function LibraryHub({
             </h1>
             <output
               aria-live="polite"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-muted)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold mono-data text-[var(--ink-primary)] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-muted)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold mono-data text-[var(--ink-primary)] sm:whitespace-nowrap max-w-full shrink"
             >
               <span
                 aria-hidden="true"
@@ -888,7 +888,7 @@ export function LibraryHub({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="h-11 px-4 rounded-lg inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--ink-primary)] text-[var(--bg-surface)] text-xs font-bold mono-data hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+            className="h-auto min-h-11 py-2 sm:py-0 px-4 rounded-lg inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--ink-primary)] text-[var(--bg-surface)] text-xs font-bold mono-data hover:opacity-90 transition-opacity sm:whitespace-nowrap max-w-full shrink-0"
           >
             <FileUp className="w-4 h-4" aria-hidden="true" />
             <span>{isHi ? "PDF / फ़ोटो खोलें (U)" : "Upload PDF / Photo (U)"}</span>

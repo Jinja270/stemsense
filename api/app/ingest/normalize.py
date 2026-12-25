@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pymupdf
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
@@ -418,9 +418,16 @@ def normalize_pdf(
     """Render PDF pages to 300-DPI RGB PNG and extract scaled vector/text metadata."""
     if not file_bytes:
         raise ValueError("PDF payload is empty.")
+    if b"%PDF-" not in file_bytes[:1024]:
+        raise ValueError("Uploaded file is not a valid PDF document.")
 
-    doc = pymupdf.open(stream=file_bytes, filetype="pdf")
     try:
+        doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+    except Exception as exc:
+        raise ValueError("Invalid or corrupted PDF file.") from exc
+    try:
+        if doc.needs_pass:
+            raise ValueError("PDF is password-protected or encrypted and cannot be analyzed.")
         total_pages = len(doc)
         if total_pages == 0:
             raise ValueError("PDF contains zero pages.")
@@ -651,14 +658,17 @@ def normalize_image(
     if not file_bytes:
         raise ValueError("Image payload is empty.")
 
-    with Image.open(io.BytesIO(file_bytes)) as raw_img:
-        img = ImageOps.exif_transpose(raw_img)
-        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
-            rgba = img.convert("RGBA")
-            white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-            img_rgb_pil = Image.alpha_composite(white_bg, rgba).convert("RGB")
-        else:
-            img_rgb_pil = img.convert("RGB")
+    try:
+        with Image.open(io.BytesIO(file_bytes)) as raw_img:
+            img = ImageOps.exif_transpose(raw_img)
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+                img_rgb_pil = Image.alpha_composite(white_bg, rgba).convert("RGB")
+            else:
+                img_rgb_pil = img.convert("RGB")
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError("Invalid or corrupted image file.") from exc
 
     img_rgb = np.asarray(img_rgb_pil, dtype=np.uint8)
     img_rgb = deskew_image(img_rgb)

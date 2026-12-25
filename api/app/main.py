@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from api.app.config import Settings, get_settings
@@ -63,6 +63,20 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logging.getLogger(__name__).exception(
+        "Unhandled server error on %s %s: %s",
+        request.method,
+        request.url.path,
+        exc,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error."},
+    )
 
 
 class TtsRequest(BaseModel):
@@ -826,7 +840,12 @@ async def export_page_audio_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Generated audio file could not be located.",
         )
-    safe_name = "".join(c for c in payload.filename if c.isalnum() or c in "-_.") or "stemsense-page.mp3"
+    from pathlib import Path as _Path
+    import re as _re
+
+    raw_name = _Path(payload.filename.replace("\\", "/")).name or "stemsense-page.mp3"
+    safe_name = "".join(c for c in raw_name if c.isalnum() or c in "-_.")
+    safe_name = _re.sub(r"\.{2,}", ".", safe_name).strip("._") or "stemsense-page.mp3"
     if not safe_name.lower().endswith(".mp3"):
         safe_name = f"{safe_name}.mp3"
     return FileResponse(

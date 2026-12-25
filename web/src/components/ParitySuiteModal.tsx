@@ -462,7 +462,7 @@ export function ParitySuiteModal({
                   value={latexInput}
                   onChange={(e) => setLatexInput(e.target.value)}
                   aria-label="LaTeX equation"
-                  className="flex-1 min-w-[200px] px-3 py-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg-canvas)]"
+                  className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px] px-3 py-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg-canvas)]"
                 />
                 <select
                   value={mathLang}

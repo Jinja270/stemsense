@@ -324,8 +324,15 @@ def create_book_session(
     cleanup_expired_sessions(temp_root, cfg.SESSION_TTL_SECONDS)
 
     if ext == ".pdf":
-        doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+        if b"%PDF-" not in file_bytes[:1024]:
+            raise ValueError("Uploaded file is not a valid PDF document.")
         try:
+            doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+        except Exception as exc:
+            raise ValueError("Invalid or corrupted PDF file.") from exc
+        try:
+            if doc.needs_pass:
+                raise ValueError("PDF is password-protected or encrypted and cannot be analyzed.")
             total_pages = len(doc)
         finally:
             doc.close()
@@ -339,7 +346,8 @@ def create_book_session(
     session_dir.mkdir(parents=True, exist_ok=True)
     (session_dir / ".stemsense_session").write_text(session_id, encoding="utf-8")
 
-    safe_name = Path(filename).name
+    cleaned_filename = filename.replace("\\", "/").replace("\x00", "")
+    safe_name = Path(cleaned_filename).name.replace("..", "").strip() or f"upload{ext}"
     source_path = session_dir / f"source{ext}"
     source_path.write_bytes(file_bytes)
 
