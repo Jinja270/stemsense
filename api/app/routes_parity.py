@@ -110,7 +110,9 @@ class TactileSvgRequest(BaseModel):
     labels: list[str] = Field(default_factory=list)
     edges: list[list[str]] = Field(default_factory=list)
     page_size: str = Field(default="11x11.5")
+    paper_size: str | None = Field(default=None)
     include_dot_grid: bool = Field(default=False)
+    include_braille_legend: bool = Field(default=True)
     image_data_url: str | None = Field(default=None)
 
 
@@ -232,7 +234,9 @@ def api_tactile_svg(payload: TactileSvgRequest) -> dict[str, Any]:
         labels=payload.labels,
         edges=edge_pairs,
         page_size=payload.page_size,
+        paper_size=payload.paper_size,
         include_dot_grid=payload.include_dot_grid,
+        include_braille_legend=payload.include_braille_legend,
         image_data_url=payload.image_data_url,
     )
 

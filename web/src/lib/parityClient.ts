@@ -147,16 +147,41 @@ export async function downloadBrfFile(title: string, paragraphs: string[], filen
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export type TactilePaperSize =
+  | "11x11.5"
+  | "8.5x11"
+  | "letter"
+  | "letter-landscape"
+  | "a4"
+  | "a4-landscape";
+
+export interface TactileBrailleLegendEntry {
+  key: string;
+  label: string;
+  braille: string;
+  brf: string;
+  code: string;
+}
+
 export async function generateBanaTactileSvg(payload: {
   title: string;
   labels: string[];
   edges?: string[][];
-  page_size: "11x11.5" | "8.5x11";
+  page_size?: TactilePaperSize;
+  paper_size?: TactilePaperSize;
   include_dot_grid: boolean;
+  include_braille_legend?: boolean;
   image_data_url?: string;
 }): Promise<{
   svg: string;
   page_size: string;
+  paper_size?: string;
+  physical_width?: string;
+  physical_height?: string;
+  view_box?: string;
+  title_braille?: string;
+  include_braille_legend?: boolean;
+  braille_legend?: TactileBrailleLegendEntry[];
   labels_placed: number;
   collisions_resolved: number;
   traced_strokes?: number;

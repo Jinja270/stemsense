@@ -6,12 +6,52 @@ STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboar
 
 ---
 
+## Architecture Overview
+
+```mermaid
+flowchart LR
+  A["PDF / Image Ingest & PyMuPDF Anchoring"] --> B["DocLayout-YOLO Segmentation (300 DPI)"]
+  B --> C["Tier 1-3 Verification Gate (Syntax / SymPy / Graph)"]
+  C --> D["SSE Progressive Streaming (block_ready)"]
+  D --> E["Kokoro-82M INT8 TTS (Cloud Failover)"]
+  D --> F["Interactive Math Tree & Nemeth / UEB Braille"]
+  D --> G["Web Audio Diagram Sonification"]
+  D --> H["BANA Tactile SVG (Swell-Paper + Braille)"]
+  D --> I["NVDA & JAWS Screen-Reader First Mode"]
+```
+
+---
+
 ## Verified Engineering Proof
-- **Backend tests:** `99` pytest tests **PASS** (`.venv\Scripts\pytest -q`, including installer, SSE streaming, caption fallback, fresh-clone parity, and session path-traversal security tests)
-- **Accessibility & E2E audit:** `6/6` Playwright `axe-core` WCAG 2.2 AA tests **PASS** (`0` violations) + `8/8` keyboard, Math Tree, Sonification, and NVDA/JAWS screen-reader contract specs **PASS**
+- **Backend tests:** `238` pytest tests **PASS** (`.venv\Scripts\pytest -q`, including installer, SSE streaming, caption fallback, adversarial fuzz resilience, BANA Tactile SVG generation, fresh-clone parity with zero `models/` or `data/ncert/`, and session path-traversal security tests).
+- **Accessibility & E2E audit:** `22/22` Playwright tests **PASS** (`0` WCAG 2.2 AA violations across all 8 vision/accessibility themes, open modals, and `320×640` 400%-zoom reflow — `6/6` `test:a11y`, `1/1` `keyboard.spec.ts`, `1/1` `screenreader.spec.ts`, `14/14` `wcag_matrix.spec.ts`).
 - **Frontend quality:** `0` ESLint errors, `0` TypeScript errors (`tsc --noEmit`), clean production build (`next build`)
 - **Live SSE streaming:** First `block_ready` delivered in **`3.08 s`** on uncached OpenStax Wave Optics page 3 (`13.31 s` total); cached SSE replay **`< 100 ms`**
 - **OpenStax 42-page benchmark:** `453` blocks, `70` diagrams, `247` Guided Tour steps, `42/42` narration ok, `0` crashes/truncations (`reports/openstax_full_benchmark.md`)
+
+---
+
+## Screenshots
+
+> Generated at `1920×1080` via `node scripts/capture_pitch_screenshots.mjs` against the live app.
+
+### 1. Library Hub (6 OpenStax STEM Chapters)
+![Library Hub with all 6 OpenStax STEM chapters](docs/screenshots/01_library_hub.png)
+
+### 2. Wave Optics (Figure 3.4) & Guided Tour
+![Wave Optics Figure 3.4 with Guided Tour](docs/screenshots/02_wave_optics_reader_tour.png)
+
+### 3. DC Circuits (Figure 10.20) Grounded Clock-Face Description
+![DC Circuits Figure 10.20 clock-face grounded description](docs/screenshots/03_dc_circuits_fig1020_grounded.png)
+
+### 4. Interactive Math Tree Explorer & Nemeth Braille Strip
+![Interactive Math Tree Explorer with breadcrumb and Nemeth Braille strip](docs/screenshots/04_math_tree_nemeth.png)
+
+### 5. Adaptive Low-Vision Profile (Dark Anti-Glare / Dyslexia Focus)
+![Dark Anti-Glare reading profile with inverted diagrams](docs/screenshots/05_dyslexia_dark_profiles.png)
+
+### 6. Embosser-Ready BANA Tactile SVG & Braille Legend Preview
+![Embosser-ready BANA Tactile SVG and Braille preview](docs/screenshots/06_tactile_svg_braille.png)
 
 ---
 
@@ -28,7 +68,7 @@ STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboar
   - **8 Indian study/voice languages:** English, Hindi, Tamil, Telugu, Malayalam, Bengali, Marathi, and Kannada.
   - **`Dyslexia & ADHD Focus` + 6 vision profiles:** `Standard (Paper)`, `Dark Anti-Glare` (auto-inverts diagrams), `Focus Column` (tunnel vision), `Steady Reader` (stationary reading band for nystagmus/macular degeneration), `Low-Acuity Max Print`, `Color-Blind Safe & Open`, plus **NVDA/JAWS Screen-Reader First Mode** (`Alt+Shift+<key>` shortcut fallbacks).
   - **Blind-first keyboard controls:** Mouse-free via `0–9` (top row or numpad), `Space`, `Esc`, `I` (*Where am I?*), `B` (*Bookmark*), `D` (*Glossary*), `R` (*Reading Ruler*), `/` (*Search*), `M` (*Mic*), `U` (*Upload*), `S` (*Suite*).
-- **Offline Study Tools**: Bookmarks, reading-position resume, Book Shelf, `Dictate Math` (voice/text → LaTeX), **Interactive Math Tree Explorer** (offline LaTeX-to-tree navigation with spoken English + Nemeth Braille), **Web Audio Diagram Sonification** (left-to-right pitch/pan sweep with Slow/Normal speeds), **SSE Progressive Page Streaming** (`POST /api/v1/sessions/{id}/pages/{n}/analyze-stream` with Kokoro Sentence-1 prefetch), offline accessible HTML Study Pack, tactile SVG outline, ASCII `.brf` export, and Teacher Review JSON ticket.
+- **Offline Study Tools**: Bookmarks, reading-position resume, Book Shelf, `Dictate Math` (voice/text → LaTeX), **Interactive Math Tree Explorer** (offline LaTeX-to-tree navigation with spoken English + Nemeth Braille), **Web Audio Diagram Sonification** (left-to-right pitch/pan sweep with Slow/Normal speeds), **SSE Progressive Page Streaming** (`POST /api/v1/sessions/{id}/pages/{n}/analyze-stream` with Kokoro Sentence-1 prefetch), offline accessible HTML Study Pack, embosser-ready **BANA Tactile SVG** (swell-paper + Braille legend, Letter/A4), ASCII `.brf` export, and Teacher Review JSON ticket.
 
 ---
 
@@ -97,7 +137,8 @@ Open `http://127.0.0.1:3000`.
 ```bash
 .venv\Scripts\python.exe scripts/hardware_probe.py --benchmark
 .venv\Scripts\python.exe -m pytest -q
-cd web && npm run lint -- --quiet && npx tsc --noEmit && npm run test:a11y
+cd web && npm run lint -- --quiet && npx tsc --noEmit && npm run test:a11y && npx playwright test tests/wcag_matrix.spec.ts
+node scripts/capture_pitch_screenshots.mjs
 ```
 
 ---

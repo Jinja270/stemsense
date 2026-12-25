@@ -4298,16 +4298,28 @@ export function WorkspaceShell() {
             ? blocks[activeBlockIndex]?.text_hi || blocks[activeBlockIndex]?.text_en
             : blocks[activeBlockIndex]?.text_en || blocks[activeBlockIndex]?.text_hi) || ""
         }
-        activeLatex={blocks.find((b) => b.block_type === "equation")?.equation?.latex || ""}
-        activeDiagramTitle={blocks.find((b) => b.block_type === "diagram")?.diagram?.title || undefined}
+        activeLatex={
+          (inspectedBlock?.block_type === "equation"
+            ? inspectedBlock.equation?.latex
+            : blocks.find((b) => b.block_type === "equation")?.equation?.latex) || ""
+        }
+        activeDiagramTitle={
+          (inspectedBlock?.block_type === "diagram"
+            ? inspectedBlock.diagram?.title
+            : blocks.find((b) => b.block_type === "diagram")?.diagram?.title) || undefined
+        }
         activeDiagramLabels={
-          blocks
-            .find((b) => b.block_type === "diagram")
-            ?.diagram?.nodes?.map((n) => n.label)
+          (inspectedBlock?.block_type === "diagram"
+            ? inspectedBlock
+            : blocks.find((b) => b.block_type === "diagram")
+          )?.diagram?.nodes
+            ?.map((n) => n.label)
             .filter((x): x is string => Boolean(x)) || []
         }
         activeDiagramCropUrl={
-          blocks.find((b) => b.block_type === "diagram")?.source_crop?.crop_url || undefined
+          (inspectedBlock?.block_type === "diagram"
+            ? inspectedBlock.source_crop?.crop_url
+            : blocks.find((b) => b.block_type === "diagram")?.source_crop?.crop_url) || undefined
         }
         onLoadImportedDoc={(rawDoc) => {
           const cast = rawDoc as unknown as DocumentAnalysisResponse;
@@ -5533,16 +5545,28 @@ export function WorkspaceShell() {
           blocks[activeBlockIndex]?.diagram?.summary_en ||
           ""
         }
-        activeLatex={blocks.find((b) => b.block_type === "equation")?.equation?.latex || ""}
-        activeDiagramTitle={blocks.find((b) => b.block_type === "diagram")?.diagram?.title || undefined}
+        activeLatex={
+          (inspectedBlock?.block_type === "equation"
+            ? inspectedBlock.equation?.latex
+            : blocks.find((b) => b.block_type === "equation")?.equation?.latex) || ""
+        }
+        activeDiagramTitle={
+          (inspectedBlock?.block_type === "diagram"
+            ? inspectedBlock.diagram?.title
+            : blocks.find((b) => b.block_type === "diagram")?.diagram?.title) || undefined
+        }
         activeDiagramLabels={
-          blocks
-            .find((b) => b.block_type === "diagram")
-            ?.diagram?.nodes?.map((n) => n.label)
+          (inspectedBlock?.block_type === "diagram"
+            ? inspectedBlock
+            : blocks.find((b) => b.block_type === "diagram")
+          )?.diagram?.nodes
+            ?.map((n) => n.label)
             .filter((x): x is string => Boolean(x)) || []
         }
         activeDiagramCropUrl={
-          blocks.find((b) => b.block_type === "diagram")?.source_crop?.crop_url || undefined
+          (inspectedBlock?.block_type === "diagram"
+            ? inspectedBlock.source_crop?.crop_url
+            : blocks.find((b) => b.block_type === "diagram")?.source_crop?.crop_url) || undefined
         }
         onLoadImportedDoc={(rawDoc) => {
           const cast = rawDoc as unknown as DocumentAnalysisResponse;

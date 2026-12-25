@@ -8,6 +8,7 @@ import {
   Globe,
   Highlighter,
   LogOut,
+  Printer,
   Search,
   Sparkles,
   Trash2,
@@ -23,6 +24,8 @@ import {
   type MathConvertResponse,
   type MathTreeNode,
   type SearchResultItem,
+  type TactileBrailleLegendEntry,
+  type TactilePaperSize,
   authLogin,
   authLogout,
   authMe,
@@ -174,10 +177,16 @@ export function ParitySuiteModal({
   const [noteInput, setNoteInput] = useState("");
 
   // BANA tactile SVG state
-  const [tactilePageSize, setTactilePageSize] = useState<"11x11.5" | "8.5x11">("11x11.5");
+  const [tactilePageSize, setTactilePageSize] = useState<TactilePaperSize>("letter");
   const [tactileDotGrid, setTactileDotGrid] = useState(false);
+  const [tactileSwellBw, setTactileSwellBw] = useState(true);
+  const [tactileShowBrailleLegend, setTactileShowBrailleLegend] = useState(true);
   const [tactileSvg, setTactileSvg] = useState<string>("");
   const [tactileMeta, setTactileMeta] = useState<string>("");
+  const [tactileTitleBraille, setTactileTitleBraille] = useState<string>("");
+  const [tactileBrailleLegend, setTactileBrailleLegend] = useState<TactileBrailleLegendEntry[]>([]);
+  const [tactilePhysSize, setTactilePhysSize] = useState<{ width: string; height: string } | null>(null);
+  const [tactileLoading, setTactileLoading] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -330,6 +339,128 @@ export function ParitySuiteModal({
   useEffect(() => {
     if (open && tab === "braille") refreshBraille(0, false);
   }, [open, tab, refreshBraille]);
+
+  const activeDiagramLabelsKey = (activeDiagramLabels ?? []).join("\u001f");
+
+  const generateTactilePreview = useCallback(
+    async (announce = false) => {
+      setTactileLoading(true);
+      try {
+        let imgDataUrl: string | undefined;
+        if (activeDiagramCropUrl) {
+          if (activeDiagramCropUrl.startsWith("data:image/")) {
+            imgDataUrl = activeDiagramCropUrl;
+          } else {
+            try {
+              const r = await fetch(activeDiagramCropUrl);
+              if (r.ok) {
+                const blob = await r.blob();
+                imgDataUrl = await new Promise<string>((resolve) => {
+                  const fr = new FileReader();
+                  fr.onload = () => resolve(String(fr.result || ""));
+                  fr.readAsDataURL(blob);
+                });
+              }
+            } catch {
+              imgDataUrl = undefined;
+            }
+          }
+        }
+        const labelsList = activeDiagramLabelsKey ? activeDiagramLabelsKey.split("\u001f") : [];
+        const res = await generateBanaTactileSvg({
+          title: activeDiagramTitle || `${docTitle} — Page ${pageNumber}`,
+          labels: labelsList.length ? labelsList : ["Source", "Wavefront", "Ray", "Normal"],
+          page_size: tactilePageSize,
+          paper_size: tactilePageSize,
+          include_dot_grid: tactileDotGrid,
+          include_braille_legend: tactileShowBrailleLegend,
+          image_data_url: imgDataUrl,
+        });
+        setTactileSvg(res.svg);
+        setTactileTitleBraille(res.title_braille ?? "");
+        setTactileBrailleLegend(res.braille_legend ?? []);
+        setTactilePhysSize(
+          res.physical_width && res.physical_height
+            ? { width: res.physical_width, height: res.physical_height }
+            : null,
+        );
+        const dimLabel =
+          res.physical_width && res.physical_height ? ` · ${res.physical_width} × ${res.physical_height}` : "";
+        setTactileMeta(
+          `Labels: ${res.labels_placed}${dimLabel} · Traced strokes: ${res.traced_strokes ?? 0} · Collisions resolved: ${res.collisions_resolved}`,
+        );
+        const msg = "Generated BANA-compliant tactile SVG.";
+        setStatusMsg(msg);
+        if (announce) onSpeakText(msg);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Tactile SVG generation failed.";
+        setStatusMsg(msg);
+        if (announce) onSpeakText(msg);
+      } finally {
+        setTactileLoading(false);
+      }
+    },
+    [
+      activeDiagramCropUrl,
+      activeDiagramLabelsKey,
+      activeDiagramTitle,
+      docTitle,
+      onSpeakText,
+      pageNumber,
+      tactileDotGrid,
+      tactilePageSize,
+      tactileShowBrailleLegend,
+    ],
+  );
+
+  useEffect(() => {
+    if (!open || tab !== "tactile") return;
+    void generateTactilePreview(false);
+  }, [open, tab, generateTactilePreview]);
+
+  const handlePrintTactileSvg = useCallback(() => {
+    if (!tactileSvg) return;
+    const sizeRule = tactilePhysSize ? `${tactilePhysSize.width} ${tactilePhysSize.height}` : "auto";
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    document.body.appendChild(iframe);
+    const frameDoc = iframe.contentWindow?.document;
+    if (!frameDoc) {
+      document.body.removeChild(iframe);
+      setStatusMsg("Unable to open print frame.");
+      onSpeakText("Unable to open print frame.");
+      return;
+    }
+    frameDoc.open();
+    frameDoc.write(`<!doctype html><html><head><meta charset="utf-8" /><title>STEMSense Tactile SVG</title><style>
+      @page { size: ${sizeRule}; margin: 0; }
+      html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+      svg { display: block; width: 100%; height: auto; max-width: 100%; }
+    </style></head><body>${tactileSvg}</body></html>`);
+    frameDoc.close();
+    const cleanup = () => {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    };
+    window.setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setStatusMsg("Opened tactile SVG print preview.");
+        onSpeakText("Opened tactile SVG print preview.");
+      } catch {
+        setStatusMsg("Print dialog could not be opened.");
+        onSpeakText("Print dialog could not be opened.");
+      } finally {
+        window.setTimeout(cleanup, 1500);
+      }
+    }, 100);
+  }, [onSpeakText, tactilePhysSize, tactileSvg]);
 
   const handleWebSerialConnect = async () => {
     const nav = navigator as Navigator & { serial?: { requestPort: () => Promise<unknown> } };
@@ -621,92 +752,143 @@ export function ParitySuiteModal({
           )}
 
           {tab === "tactile" && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <select
                   value={tactilePageSize}
-                  onChange={(e) => setTactilePageSize(e.target.value as "11x11.5" | "8.5x11")}
-                  aria-label="Embosser page size"
-                  className="px-2.5 py-1.5 text-xs border border-[var(--border-strong)] bg-[var(--bg-canvas)]"
+                  onChange={(e) => setTactilePageSize(e.target.value as TactilePaperSize)}
+                  aria-label="Embosser paper size"
+                  className="max-w-full min-w-0 px-2.5 py-1.5 text-xs border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
                 >
+                  <option value="letter">8.5 × 11 in (US Letter Swell Paper)</option>
+                  <option value="letter-landscape">11 × 8.5 in (US Letter Landscape)</option>
+                  <option value="a4">210 × 297 mm (A4 Swell Paper)</option>
+                  <option value="a4-landscape">297 × 210 mm (A4 Landscape)</option>
                   <option value="11x11.5">11 × 11.5 in (Braille Embosser)</option>
-                  <option value="8.5x11">8.5 × 11 in (US Letter / Swell Paper)</option>
                 </select>
-                <label className="inline-flex items-center gap-1.5 text-xs">
-                  <input type="checkbox" checked={tactileDotGrid} onChange={(e) => setTactileDotGrid(e.target.checked)} />
-                  Show Embosser Dot Grid
-                </label>
                 <button
                   type="button"
-                  onClick={async () => {
-                    try {
-                      let imgDataUrl: string | undefined;
-                      if (activeDiagramCropUrl) {
-                        if (activeDiagramCropUrl.startsWith("data:image/")) {
-                          imgDataUrl = activeDiagramCropUrl;
-                        } else {
-                          try {
-                            const r = await fetch(activeDiagramCropUrl);
-                            if (r.ok) {
-                              const blob = await r.blob();
-                              imgDataUrl = await new Promise<string>((resolve) => {
-                                const fr = new FileReader();
-                                fr.onload = () => resolve(String(fr.result || ""));
-                                fr.readAsDataURL(blob);
-                              });
-                            }
-                          } catch {
-                            imgDataUrl = undefined;
-                          }
-                        }
-                      }
-                      const res = await generateBanaTactileSvg({
-                        title: activeDiagramTitle || `${docTitle} — Page ${pageNumber}`,
-                        labels: activeDiagramLabels?.length ? activeDiagramLabels : ["Source", "Wavefront", "Ray", "Normal"],
-                        page_size: tactilePageSize,
-                        include_dot_grid: tactileDotGrid,
-                        image_data_url: imgDataUrl,
-                      });
-                      setTactileSvg(res.svg);
-                      setTactileMeta(
-                        `Labels: ${res.labels_placed} · Traced strokes: ${res.traced_strokes ?? 0} · Collisions resolved: ${res.collisions_resolved}`,
-                      );
-                      setStatusMsg("Generated BANA-compliant tactile SVG.");
-                      onSpeakText("Generated BANA-compliant tactile SVG.");
-                    } catch (e) {
-                      const msg = e instanceof Error ? e.message : "Tactile SVG generation failed.";
-                      setStatusMsg(msg);
-                      onSpeakText(msg);
-                    }
-                  }}
-                  className="px-3 py-1.5 text-xs font-bold bg-[var(--accent)] text-[var(--accent-ink)] border border-[var(--border-strong)]"
+                  aria-pressed={tactileSwellBw}
+                  onClick={() => setTactileSwellBw((v) => !v)}
+                  className={`px-2.5 py-1.5 text-xs font-bold border border-[var(--border-strong)] transition-colors ${
+                    tactileSwellBw
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                  }`}
                 >
-                  Generate BANA Tactile SVG
+                  Swell-Paper Black &amp; White
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={tactileShowBrailleLegend}
+                  onClick={() => setTactileShowBrailleLegend((v) => !v)}
+                  className={`px-2.5 py-1.5 text-xs font-bold border border-[var(--border-strong)] transition-colors ${
+                    tactileShowBrailleLegend
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  Braille Legend
+                </button>
+                <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-primary)]">
+                  <input
+                    type="checkbox"
+                    checked={tactileDotGrid}
+                    onChange={(e) => setTactileDotGrid(e.target.checked)}
+                  />
+                  Show Embosser Dot Grid
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  disabled={tactileLoading}
+                  onClick={() => void generateTactilePreview(true)}
+                  className="px-3 py-1.5 text-xs font-bold bg-[var(--accent)] text-[var(--accent-ink)] border border-[var(--border-strong)] disabled:opacity-60"
+                >
+                  {tactileLoading ? "Generating..." : "Generate BANA Tactile SVG"}
                 </button>
                 {tactileSvg && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const blob = new Blob([tactileSvg], { type: "image/svg+xml;charset=utf-8" });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = `bana-tactile-p${pageNumber}.svg`;
-                      a.click();
-                      setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold border border-[var(--border-strong)]"
-                  >
-                    <Download className="w-3.5 h-3.5" /> Download SVG
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const blob = new Blob([tactileSvg], { type: "image/svg+xml;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `bana-tactile-p${pageNumber}-${tactilePageSize}.svg`;
+                        a.click();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        setStatusMsg("Downloaded embosser-ready tactile SVG.");
+                        onSpeakText("Downloaded embosser-ready tactile SVG.");
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" /> Download .svg
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrintTactileSvg}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print
+                    </button>
+                  </>
                 )}
               </div>
-              {tactileMeta && <div className="text-xs font-mono text-[var(--ink-secondary)]">{tactileMeta}</div>}
+              {tactileMeta && <div className="text-xs font-mono text-[var(--ink-secondary)] break-words">{tactileMeta}</div>}
               {tactileSvg && (
-                <div
-                  className="border border-[var(--border-strong)] bg-white p-2 overflow-auto max-h-[420px]"
+                <section
+                  tabIndex={0}
+                  aria-label={tactileSwellBw ? "Swell-Paper Black and White Tactile SVG Preview" : "Tactile SVG Preview"}
+                  className={`border-2 border-[var(--border-strong)] bg-white text-black p-2 overflow-auto max-h-[420px] max-w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [&>svg]:max-w-full [&>svg]:h-auto [&>svg]:block [&>svg]:mx-auto ${
+                    tactileSwellBw ? "[filter:grayscale(1)_contrast(1.35)]" : ""
+                  }`}
                   dangerouslySetInnerHTML={{ __html: tactileSvg }}
                 />
+              )}
+              {tactileShowBrailleLegend && tactileBrailleLegend.length > 0 && (
+                <section
+                  aria-label="Braille Legend"
+                  className="border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] p-3 space-y-2 min-w-0"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wide">Braille Legend Readout</h3>
+                    {tactileTitleBraille && (
+                      <span className="text-sm font-mono break-all" aria-label={`Title in Braille: ${tactileTitleBraille}`}>
+                        {tactileTitleBraille}
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    tabIndex={0}
+                    className="overflow-x-auto max-w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                  >
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-[var(--border-strong)]">
+                          <th scope="col" className="py-1 pr-2 font-bold">Key</th>
+                          <th scope="col" className="py-1 pr-2 font-bold">Label</th>
+                          <th scope="col" className="py-1 pr-2 font-bold">Unicode Braille</th>
+                          <th scope="col" className="py-1 pr-2 font-bold">Code</th>
+                          <th scope="col" className="py-1 font-bold">BRF</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tactileBrailleLegend.map((entry) => (
+                          <tr key={entry.key} className="border-b border-[var(--border-muted)] last:border-b-0">
+                            <td className="py-1 pr-2 font-mono font-bold">{entry.key}</td>
+                            <td className="py-1 pr-2 break-words">{entry.label}</td>
+                            <td className="py-1 pr-2 text-base leading-snug tracking-wide">{entry.braille}</td>
+                            <td className="py-1 pr-2 font-mono text-[var(--ink-secondary)]">{entry.code}</td>
+                            <td className="py-1 font-mono text-[var(--ink-secondary)]">{entry.brf}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
               )}
             </div>
           )}
