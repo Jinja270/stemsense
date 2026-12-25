@@ -583,6 +583,10 @@ if ($DryRun) {
         $shortcut.TargetPath = $LauncherBat
         $shortcut.WorkingDirectory = $InstallDir
         $shortcut.Description = "Launch STEMSense Accessible STEM Reader"
+        $iconPath = Join-Path $InstallDir "assets\stemsense.ico"
+        if (Test-Path $iconPath) {
+            $shortcut.IconLocation = "$iconPath,0"
+        }
         $shortcut.Save()
         Write-Status "OK" "Created shortcut: $lnkPath"
     }

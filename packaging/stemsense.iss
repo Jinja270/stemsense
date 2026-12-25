@@ -33,6 +33,8 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
 OutputBaseFilename=STEMSense-Setup
+SetupIconFile=..\assets\stemsense.ico
+UninstallDisplayIcon={app}\assets\stemsense.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -72,12 +74,14 @@ Source: "..\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesu
 Source: "..\data\openstax_chapters\*"; DestDir: "{app}\data\openstax_chapters"; Flags: ignoreversion recursesubdirs; Excludes: "*.log,.env,.env.*"
 Source: "..\extensions\*"; DestDir: "{app}\extensions"; Flags: ignoreversion recursesubdirs; Excludes: "__pycache__,__pycache__\*,*.pyc,*.pyo,node_modules,node_modules\*,.env,.env.*,*.log"
 Source: "..\docs\NVDA_JAWS_GUIDE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\assets\stemsense.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "..\assets\stemsense-logo.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\STEMSense"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "Launch STEMSense Accessible STEM Reader"; Tasks: startmenuicon
-Name: "{group}\Install or Repair STEMSense"; Filename: "{app}\Install_STEMSense.bat"; WorkingDir: "{app}"; Comment: "Run STEMSense installer and hardware check"; Tasks: startmenuicon
-Name: "{group}\Uninstall STEMSense"; Filename: "{uninstallexe}"; Comment: "Uninstall STEMSense"; Tasks: startmenuicon
-Name: "{autodesktop}\STEMSense"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "Launch STEMSense Accessible STEM Reader"; Tasks: desktopicon
+Name: "{group}\STEMSense"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "Launch STEMSense Accessible STEM Reader"; Tasks: startmenuicon
+Name: "{group}\Install or Repair STEMSense"; Filename: "{app}\Install_STEMSense.bat"; WorkingDir: "{app}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "Run STEMSense installer and hardware check"; Tasks: startmenuicon
+Name: "{group}\Uninstall STEMSense"; Filename: "{uninstallexe}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "Uninstall STEMSense"; Tasks: startmenuicon
+Name: "{autodesktop}\STEMSense"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "Launch STEMSense Accessible STEM Reader"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "&Launch STEMSense after setup completes"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent unchecked
