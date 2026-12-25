@@ -1,0 +1,572 @@
+<#
+.SYNOPSIS
+    STEMSense All-in-One Windows Bootstrapper (100% keyboard & screen-reader accessible).
+
+.DESCRIPTION
+    Idempotently installs and configures STEMSense dependencies into the target install directory:
+      1. Python 3.11/3.12 (detect existing compatible Python or download official Python into runtime\python\)
+      2. Node.js LTS >= 20 (detect existing Node >= 20 or download portable zip into runtime\node\)
+      3. Dedicated Chrome for Testing / Chromium binary into runtime\chrome\
+      4. Backend .venv & pip install + Frontend npm ci & npm run build
+      5. ML Models (DocLayout-YOLO ONNX + hardware-gated Kokoro-82M INT8 ONNX & voices)
+      6. Desktop & Start Menu shortcuts pointing to Launch_STEMSense.bat
+
+    Supports flags: -DryRun, -CheckOnly, -SkipKokoro, -ForceKokoro, -InstallDir
+#>
+
+[CmdletBinding()]
+param(
+    [switch]$DryRun,
+    [switch]$CheckOnly,
+    [switch]$SkipKokoro,
+    [switch]$ForceKokoro,
+    [string]$InstallDir = ""
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {
+    # Ignore if TLS 1.2 cannot be toggled in restricted hosts.
+}
+
+if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+    $InstallDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+} else {
+    $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
+}
+
+$RuntimeDir = Join-Path $InstallDir "runtime"
+$PythonRuntimeDir = Join-Path $RuntimeDir "python"
+$NodeRuntimeDir = Join-Path $RuntimeDir "node"
+$ChromeRuntimeDir = Join-Path $RuntimeDir "chrome"
+$ChromeExePath = Join-Path $ChromeRuntimeDir "chrome-win64\chrome.exe"
+$VenvDir = Join-Path $InstallDir ".venv"
+$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
+$WebDir = Join-Path $InstallDir "web"
+$ModelsDir = Join-Path $InstallDir "models"
+$CacheModelsDir = Join-Path $InstallDir ".cache\models"
+$KokoroDir = Join-Path $ModelsDir "kokoro"
+$EnvFile = Join-Path $InstallDir ".env"
+$EnvExample = Join-Path $InstallDir ".env.example"
+$ProbeScript = Join-Path $InstallDir "scripts\hardware_probe.py"
+$LauncherBat = Join-Path $InstallDir "Launch_STEMSense.bat"
+
+$PythonEmbedUrl = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
+$NodeLtsVersion = "20.18.1"
+$NodeZipUrl = "https://nodejs.org/dist/v$NodeLtsVersion/node-v$NodeLtsVersion-win-x64.zip"
+$CftJsonUrl = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
+$DocLayoutFilename = "doclayout_yolo_docstructbench_imgsz1024.onnx"
+$DocLayoutUrl = "https://huggingface.co/wybxc/DocLayout-YOLO-DocStructBench-onnx/resolve/main/$DocLayoutFilename"
+$KokoroOnnxUrl = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx"
+$KokoroVoicesUrl = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
+
+function Write-Status {
+    param(
+        [string]$Tag,
+        [string]$Message
+    )
+    Write-Output "[$Tag] $Message"
+}
+
+function Find-SystemPython {
+    $candidates = @()
+    if (Test-Path $VenvPython) {
+        $candidates += $VenvPython
+    }
+    $localPy = Join-Path $PythonRuntimeDir "python.exe"
+    if (Test-Path $localPy) {
+        $candidates += $localPy
+    }
+    foreach ($cmd in @("python.exe", "python", "py.exe")) {
+        $found = Get-Command $cmd -ErrorAction SilentlyContinue
+        if ($found) {
+            $candidates += $found.Source
+        }
+    }
+
+    foreach ($exe in ($candidates | Select-Object -Unique)) {
+        try {
+            $verArgs = @("-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
+            if ($exe -like "*py.exe") {
+                $verArgs = @("-3.12", "-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
+                $out = & $exe @verArgs 2>$null
+                if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($out)) {
+                    $verArgs = @("-3.11", "-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
+                    $out = & $exe @verArgs 2>$null
+                }
+            } else {
+                $out = & $exe @verArgs 2>$null
+            }
+            if ($LASTEXITCODE -eq 0 -and $out) {
+                $verStr = $out.Trim()
+                $parts = $verStr.Split(".")
+                if ($parts.Count -ge 2) {
+                    $maj = [int]$parts[0]
+                    $min = [int]$parts[1]
+                    if ($maj -eq 3 -and ($min -eq 11 -or $min -eq 12 -or $min -ge 13)) {
+                        return $exe
+                    }
+                }
+            }
+        } catch {
+            continue
+        }
+    }
+    return $null
+}
+
+function Find-CompatibleNode {
+    $candidates = @()
+    $localNode = Join-Path $NodeRuntimeDir "node.exe"
+    if (Test-Path $localNode) {
+        $candidates += $localNode
+    }
+    $sysNode = Get-Command "node.exe" -ErrorAction SilentlyContinue
+    if (-not $sysNode) {
+        $sysNode = Get-Command "node" -ErrorAction SilentlyContinue
+    }
+    if ($sysNode) {
+        $candidates += $sysNode.Source
+    }
+
+    foreach ($exe in ($candidates | Select-Object -Unique)) {
+        try {
+            $out = & $exe "-v" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $out) {
+                $clean = $out.Trim().TrimStart("v")
+                $major = [int]($clean.Split(".")[0])
+                if ($major -ge 20) {
+                    return $exe
+                }
+            }
+        } catch {
+            continue
+        }
+    }
+    return $null
+}
+
+function Get-FallbackProbeJson {
+    param([string]$TargetPath)
+
+    $archRaw = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    $arch = switch ($archRaw.ToLowerInvariant()) {
+        "amd64" { "x64" }
+        "x86_64" { "x64" }
+        "arm64" { "ARM64" }
+        "x86" { "x86" }
+        default { "UNKNOWN" }
+    }
+    $is64 = [Environment]::Is64BitOperatingSystem
+    $logicalCores = [Environment]::ProcessorCount
+    $physicalCores = [Math]::Max(1, [int]([Math]::Floor($logicalCores / 2)))
+    $totalRamGb = 0.0
+    $availRamGb = 0.0
+    try {
+        $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        $totalRamGb = [Math]::Round($osInfo.TotalVisibleMemorySize / 1MB, 2)
+        $availRamGb = [Math]::Round($osInfo.FreePhysicalMemory / 1MB, 2)
+    } catch {
+        $totalRamGb = 0.0
+        $availRamGb = 0.0
+    }
+
+    $freeDiskGb = 0.0
+    try {
+        $root = [System.IO.Path]::GetPathRoot($TargetPath)
+        $drive = New-Object System.IO.DriveInfo($root)
+        $freeDiskGb = [Math]::Round($drive.AvailableFreeSpace / 1GB, 2)
+    } catch {
+        $freeDiskGb = 0.0
+    }
+
+    $archOk = ($arch -eq "x64" -or $arch -eq "ARM64") -and $is64
+    $cpuOk = $logicalCores -ge 4
+    $totalRamOk = $totalRamGb -ge 4.0
+    $availRamOk = $availRamGb -ge 1.5
+    $diskOk = $freeDiskGb -ge 2.5
+
+    $reasons = @()
+    if (-not $archOk) { $reasons += "Unsupported architecture '$arch' (Windows x64 or ARM64 required)" }
+    if (-not $cpuOk) { $reasons += "CPU logical cores $logicalCores < 4" }
+    if (-not $totalRamOk) { $reasons += "Total RAM $totalRamGb GB < 4.0 GB" }
+    if (-not $availRamOk) { $reasons += "Available RAM $availRamGb GB < 1.5 GB" }
+    if (-not $diskOk) { $reasons += "Free disk $freeDiskGb GB < 2.5 GB" }
+
+    $supported = ($reasons.Count -eq 0)
+    $tier = if (-not $supported) { "fallback_recommended" } elseif ($totalRamGb -ge 8.0 -and $availRamGb -ge 3.0) { "optimal" } else { "compatible" }
+    $reason = if ($supported) {
+        "Hardware meets Kokoro INT8 requirements ($arch, $logicalCores logical cores, $totalRamGb GB RAM, $freeDiskGb GB free disk)."
+    } else {
+        "Kokoro offline TTS not recommended: " + ($reasons -join "; ") + "."
+    }
+
+    $obj = [ordered]@{
+        os                 = [Environment]::OSVersion.VersionString
+        platform           = "win32"
+        arch               = $arch
+        is_64bit           = $is64
+        cpu_logical_cores  = $logicalCores
+        cpu_physical_cores = $physicalCores
+        avx2_supported     = $false
+        total_ram_gb       = $totalRamGb
+        avail_ram_gb       = $availRamGb
+        free_disk_gb       = $freeDiskGb
+        target_dir         = $TargetPath
+        kokoro_supported   = $supported
+        kokoro_tier        = $tier
+        reason             = $reason
+        checks             = [ordered]@{
+            arch_ok      = $archOk
+            cpu_ok       = $cpuOk
+            total_ram_ok = $totalRamOk
+            avail_ram_ok = $availRamOk
+            disk_ok      = $diskOk
+            avx2_ok      = $false
+        }
+        benchmark          = $null
+    }
+    return ($obj | ConvertTo-Json -Depth 4)
+}
+
+function Invoke-HardwareProbe {
+    param(
+        [string]$PythonExe,
+        [switch]$BenchKokoro
+    )
+    if ($PythonExe -and (Test-Path $ProbeScript)) {
+        $probeArgs = @($ProbeScript, "--installer-check", "--target-dir", $InstallDir)
+        if ($BenchKokoro) {
+            $probeArgs += "--bench-kokoro"
+        }
+        $raw = & $PythonExe @probeArgs 2>$null
+        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace(($raw -join "`n"))) {
+            return ($raw -join "`n")
+        }
+    }
+    return (Get-FallbackProbeJson -TargetPath $InstallDir)
+}
+
+function Update-EnvKey {
+    param(
+        [string]$Key,
+        [string]$Value,
+        [string]$Path
+    )
+    if ($DryRun) {
+        Write-Status "DRY-RUN" "Would set $Key=$Value in $Path (preserving existing keys)."
+        return
+    }
+    if (-not (Test-Path $Path) -and (Test-Path $EnvExample)) {
+        Copy-Item -Path $EnvExample -Destination $Path -Force
+    }
+    $newLine = "$Key=$Value"
+    if (Test-Path $Path) {
+        $lines = Get-Content -Path $Path -Encoding UTF8
+        $updated = $false
+        $outLines = @()
+        foreach ($line in $lines) {
+            if ($line -match "^$([regex]::Escape($Key))=") {
+                if (-not $updated) {
+                    $outLines += $newLine
+                    $updated = $true
+                }
+            } else {
+                $outLines += $line
+            }
+        }
+        if (-not $updated) {
+            $outLines += $newLine
+        }
+        Set-Content -Path $Path -Value $outLines -Encoding UTF8
+    } else {
+        Set-Content -Path $Path -Value @($newLine) -Encoding UTF8
+    }
+}
+
+function Download-FileWithFallback {
+    param(
+        [string]$Url,
+        [string]$Destination,
+        [string]$Label,
+        [long]$MinBytes = 1024
+    )
+    if ((Test-Path $Destination) -and ((Get-Item $Destination).Length -ge $MinBytes)) {
+        Write-Status "SKIP" "$Label already downloaded at $Destination."
+        return $true
+    }
+    if ($DryRun) {
+        Write-Status "DRY-RUN" "Would download $Label from $Url to $Destination."
+        return $true
+    }
+    $destDir = Split-Path -Parent $Destination
+    if (-not (Test-Path $destDir)) {
+        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+    }
+    $tmpFile = "$Destination.tmp"
+    Write-Status "INFO" "Downloading $Label..."
+    Invoke-WebRequest -Uri $Url -OutFile $tmpFile -UseBasicParsing
+    if (-not (Test-Path $tmpFile) -or ((Get-Item $tmpFile).Length -lt $MinBytes)) {
+        Remove-Item -Path $tmpFile -Force -ErrorAction SilentlyContinue
+        throw "Downloaded file for $Label was missing or smaller than expected ($MinBytes bytes)."
+    }
+    Move-Item -Path $tmpFile -Destination $Destination -Force
+    Write-Status "OK" "Downloaded $Label."
+    return $true
+}
+
+# --- CheckOnly fast path: emit strictly valid JSON and exit 0 ---
+$detectedPython = Find-SystemPython
+if ($CheckOnly) {
+    $probeJson = Invoke-HardwareProbe -PythonExe $detectedPython
+    Write-Output $probeJson
+    exit 0
+}
+
+Write-Status "INFO" "STEMSense Windows Installer"
+Write-Status "INFO" "Install directory: $InstallDir"
+if ($DryRun) {
+    Write-Status "INFO" "Mode: DRY-RUN (no files, downloads, or shortcuts will be modified)."
+}
+if ($SkipKokoro) {
+    Write-Status "INFO" "Kokoro option: -SkipKokoro enabled."
+} elseif ($ForceKokoro) {
+    Write-Status "INFO" "Kokoro option: -ForceKokoro enabled."
+}
+
+# --- Step 1: Python 3.11/3.12 ---
+Write-Status "STEP 1/6" "Checking Python 3.11/3.12 runtime..."
+if ($detectedPython) {
+    Write-Status "OK" "Found compatible Python: $detectedPython"
+} else {
+    Write-Status "INFO" "No compatible system Python found. Preparing standalone runtime in $PythonRuntimeDir..."
+    if ($DryRun) {
+        Write-Status "DRY-RUN" "Would download Python 3.12 embeddable package to $PythonRuntimeDir and bootstrap pip/venv."
+    } else {
+        New-Item -ItemType Directory -Path $PythonRuntimeDir -Force | Out-Null
+        $pyZip = Join-Path $RuntimeDir "python-3.12-embed.zip"
+        Download-FileWithFallback -Url $PythonEmbedUrl -Destination $pyZip -Label "Python 3.12 runtime" -MinBytes 5000000 | Out-Null
+        Expand-Archive -Path $pyZip -DestinationPath $PythonRuntimeDir -Force
+        Remove-Item -Path $pyZip -Force -ErrorAction SilentlyContinue
+        $detectedPython = Join-Path $PythonRuntimeDir "python.exe"
+        if (-not (Test-Path $detectedPython)) {
+            throw "Failed to extract Python runtime to $PythonRuntimeDir."
+        }
+        Write-Status "OK" "Standalone Python runtime ready at $detectedPython."
+    }
+}
+
+# --- Step 2: Node.js LTS >= 20 ---
+Write-Status "STEP 2/6" "Checking Node.js LTS (>= 20)..."
+$detectedNode = Find-CompatibleNode
+$nodeBinDir = $null
+if ($detectedNode) {
+    $nodeBinDir = Split-Path -Parent $detectedNode
+    Write-Status "OK" "Found compatible Node.js: $detectedNode"
+} else {
+    Write-Status "INFO" "No compatible system Node.js >= 20 found. Preparing portable Node.js in $NodeRuntimeDir..."
+    if ($DryRun) {
+        Write-Status "DRY-RUN" "Would download Node.js v$NodeLtsVersion portable zip to $NodeRuntimeDir."
+    } else {
+        New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
+        $nodeZip = Join-Path $RuntimeDir "node-v$NodeLtsVersion-win-x64.zip"
+        Download-FileWithFallback -Url $NodeZipUrl -Destination $nodeZip -Label "Node.js v$NodeLtsVersion LTS" -MinBytes 15000000 | Out-Null
+        $extractTmp = Join-Path $RuntimeDir "_node_extract"
+        if (Test-Path $extractTmp) {
+            Remove-Item -Path $extractTmp -Recurse -Force
+        }
+        Expand-Archive -Path $nodeZip -DestinationPath $extractTmp -Force
+        $innerDir = Get-ChildItem -Path $extractTmp -Directory | Select-Object -First 1
+        if (-not $innerDir) {
+            throw "Node.js archive did not contain an expected top-level directory."
+        }
+        if (Test-Path $NodeRuntimeDir) {
+            Remove-Item -Path $NodeRuntimeDir -Recurse -Force
+        }
+        Move-Item -Path $innerDir.FullName -Destination $NodeRuntimeDir -Force
+        Remove-Item -Path $extractTmp -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path $nodeZip -Force -ErrorAction SilentlyContinue
+        $detectedNode = Join-Path $NodeRuntimeDir "node.exe"
+        $nodeBinDir = $NodeRuntimeDir
+        if (-not (Test-Path $detectedNode)) {
+            throw "Failed to install portable Node.js into $NodeRuntimeDir."
+        }
+        Write-Status "OK" "Portable Node.js ready at $detectedNode."
+    }
+}
+
+if ($nodeBinDir -and ($env:PATH -notlike "*$nodeBinDir*")) {
+    $env:PATH = "$nodeBinDir;$env:PATH"
+}
+
+# --- Step 3: Dedicated Chrome for Testing / Chromium binary ---
+Write-Status "STEP 3/6" "Checking dedicated Chrome for Testing binary..."
+if (Test-Path $ChromeExePath) {
+    Write-Status "SKIP" "Dedicated Chromium already installed at $ChromeExePath."
+} else {
+    if ($DryRun) {
+        Write-Status "DRY-RUN" "Would query Chrome for Testing metadata ($CftJsonUrl) and download chrome-win64.zip into $ChromeRuntimeDir."
+    } else {
+        try {
+            Write-Status "INFO" "Querying official Chrome for Testing stable channel..."
+            $cftMeta = Invoke-RestMethod -Uri $CftJsonUrl -UseBasicParsing -TimeoutSec 20
+            $chromeDownloads = $cftMeta.channels.Stable.downloads.chrome
+            $win64Entry = $chromeDownloads | Where-Object { $_.platform -eq "win64" } | Select-Object -First 1
+            if (-not $win64Entry -or -not $win64Entry.url) {
+                throw "No win64 download URL found in Chrome for Testing metadata."
+            }
+            New-Item -ItemType Directory -Path $ChromeRuntimeDir -Force | Out-Null
+            $chromeZip = Join-Path $RuntimeDir "chrome-win64.zip"
+            Download-FileWithFallback -Url $win64Entry.url -Destination $chromeZip -Label "Chrome for Testing (win64)" -MinBytes 50000000 | Out-Null
+            Expand-Archive -Path $chromeZip -DestinationPath $ChromeRuntimeDir -Force
+            Remove-Item -Path $chromeZip -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path $ChromeExePath)) {
+                throw "Expected binary not found after extraction: $ChromeExePath"
+            }
+            Write-Status "OK" "Dedicated Chromium installed at $ChromeExePath."
+        } catch {
+            Write-Status "WARN" "Could not download Chrome for Testing ($($_.Exception.Message)). Launcher will fall back to system Edge/Chrome/Brave."
+        }
+    }
+}
+
+# --- Step 4: Backend .venv + pip install & Frontend npm ci + build ---
+Write-Status "STEP 4/6" "Setting up backend virtual environment and frontend build..."
+if ($DryRun) {
+    if (Test-Path $VenvPython) {
+        Write-Status "DRY-RUN" "Existing .venv detected at $VenvDir; would run pip install -e $InstallDir."
+    } else {
+        Write-Status "DRY-RUN" "Would create .venv at $VenvDir and run pip install -e $InstallDir."
+    }
+    Write-Status "DRY-RUN" "Would run 'npm ci' and 'npm run build' in $WebDir."
+} else {
+    if (-not (Test-Path $VenvPython)) {
+        Write-Status "INFO" "Creating Python virtual environment at $VenvDir..."
+        & $detectedPython -m venv $VenvDir
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $VenvPython)) {
+            throw "Failed to create Python virtual environment."
+        }
+    }
+    Write-Status "INFO" "Installing backend dependencies into .venv..."
+    & $VenvPython -m pip install -e $InstallDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Backend pip install failed."
+    }
+    $detectedPython = $VenvPython
+
+    $npmCmd = if ($nodeBinDir -and (Test-Path (Join-Path $nodeBinDir "npm.cmd"))) {
+        Join-Path $nodeBinDir "npm.cmd"
+    } else {
+        "npm.cmd"
+    }
+    Write-Status "INFO" "Installing frontend packages (npm ci)..."
+    Push-Location $WebDir
+    try {
+        & $npmCmd ci
+        if ($LASTEXITCODE -ne 0) {
+            throw "Frontend npm ci failed."
+        }
+        Write-Status "INFO" "Building frontend (npm run build)..."
+        & $npmCmd run build
+        if ($LASTEXITCODE -ne 0) {
+            throw "Frontend npm run build failed."
+        }
+    } finally {
+        Pop-Location
+    }
+    Write-Status "OK" "Backend and frontend setup complete."
+}
+
+# --- Step 5: ML Models & Hardware-Gated Kokoro TTS ---
+Write-Status "STEP 5/6" "Checking ML models and Kokoro TTS compatibility..."
+$docLayoutDest = Join-Path $ModelsDir $DocLayoutFilename
+$docLayoutCacheDest = Join-Path $CacheModelsDir $DocLayoutFilename
+if ((Test-Path $docLayoutDest) -or (Test-Path $docLayoutCacheDest)) {
+    Write-Status "SKIP" "DocLayout-YOLO ONNX weights already present."
+} else {
+    if ($DryRun) {
+        Write-Status "DRY-RUN" "Would download DocLayout-YOLO ONNX weights to $docLayoutDest."
+    } else {
+        try {
+            Download-FileWithFallback -Url $DocLayoutUrl -Destination $docLayoutDest -Label "DocLayout-YOLO ONNX" -MinBytes 10000000 | Out-Null
+        } catch {
+            Write-Status "WARN" "DocLayout-YOLO download failed ($($_.Exception.Message)). Deterministic offline layout fallback remains available."
+        }
+    }
+}
+
+$probeJsonText = Invoke-HardwareProbe -PythonExe $detectedPython
+$probeObj = $probeJsonText | ConvertFrom-Json
+Write-Status "INFO" "Hardware probe result: tier=$($probeObj.kokoro_tier), kokoro_supported=$($probeObj.kokoro_supported)."
+Write-Status "INFO" $probeObj.reason
+
+if ($SkipKokoro) {
+    Write-Status "SKIP" "Skipping Kokoro-82M download because -SkipKokoro was specified."
+    Update-EnvKey -Key "KOKORO_ENABLED" -Value "false" -Path $EnvFile
+    Update-EnvKey -Key "TTS_FALLBACK" -Value "web_speech" -Path $EnvFile
+} elseif ($probeObj.kokoro_supported -or $ForceKokoro) {
+    if ($ForceKokoro -and -not $probeObj.kokoro_supported) {
+        Write-Status "WARN" "Proceeding with Kokoro installation despite hardware check because -ForceKokoro was specified."
+    }
+    $kokoroOnnxDest = Join-Path $KokoroDir "kokoro-v1.0.int8.onnx"
+    $kokoroVoicesDest = Join-Path $KokoroDir "voices-v1.0.bin"
+    if ($DryRun) {
+        Write-Status "DRY-RUN" "Would ensure kokoro-onnx, onnxruntime, soundfile packages are installed."
+        Write-Status "DRY-RUN" "Would download Kokoro-82M INT8 ONNX to $kokoroOnnxDest and voices to $kokoroVoicesDest."
+        Write-Status "DRY-RUN" "Would run Kokoro self-check and set KOKORO_ENABLED=true in $EnvFile."
+    } else {
+        try {
+            & $detectedPython -m pip install kokoro-onnx onnxruntime soundfile
+            if ($LASTEXITCODE -ne 0) {
+                throw "pip install for kokoro-onnx failed."
+            }
+            Download-FileWithFallback -Url $KokoroOnnxUrl -Destination $kokoroOnnxDest -Label "Kokoro-82M INT8 ONNX" -MinBytes 20000000 | Out-Null
+            Download-FileWithFallback -Url $KokoroVoicesUrl -Destination $kokoroVoicesDest -Label "Kokoro voices-v1.0.bin" -MinBytes 5000000 | Out-Null
+            $selfCheckRaw = Invoke-HardwareProbe -PythonExe $detectedPython -BenchKokoro
+            $selfCheck = $selfCheckRaw | ConvertFrom-Json
+            if ($selfCheck.benchmark -and $selfCheck.benchmark.ran) {
+                Write-Status "INFO" "Kokoro self-check RTF: $($selfCheck.benchmark.rtf) (passed=$($selfCheck.benchmark.passed))"
+            }
+            Update-EnvKey -Key "KOKORO_ENABLED" -Value "true" -Path $EnvFile
+            Write-Status "OK" "Kokoro offline TTS configured."
+        } catch {
+            Write-Status "WARN" "Kokoro setup failed ($($_.Exception.Message)). Falling back to Web Speech / cloud TTS."
+            Update-EnvKey -Key "KOKORO_ENABLED" -Value "false" -Path $EnvFile
+            Update-EnvKey -Key "TTS_FALLBACK" -Value "web_speech" -Path $EnvFile
+        }
+    }
+} else {
+    Write-Status "SKIP" "Skipping Kokoro-82M download: $($probeObj.reason)"
+    Update-EnvKey -Key "KOKORO_ENABLED" -Value "false" -Path $EnvFile
+    Update-EnvKey -Key "TTS_FALLBACK" -Value "web_speech" -Path $EnvFile
+}
+
+# --- Step 6: Desktop & Start Menu shortcuts ---
+Write-Status "STEP 6/6" "Configuring Desktop and Start Menu shortcuts..."
+if ($DryRun) {
+    Write-Status "DRY-RUN" "Would create Desktop and Start Menu shortcuts pointing to $LauncherBat."
+} elseif (-not (Test-Path $LauncherBat)) {
+    Write-Status "WARN" "Launcher not found at $LauncherBat; skipping shortcut creation."
+} else {
+    $ws = New-Object -ComObject WScript.Shell
+    $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "STEMSense.lnk"
+    $startMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "STEMSense"
+    if (-not (Test-Path $startMenuDir)) {
+        New-Item -ItemType Directory -Path $startMenuDir -Force | Out-Null
+    }
+    $startMenuLnk = Join-Path $startMenuDir "STEMSense.lnk"
+
+    foreach ($lnkPath in @($desktopLnk, $startMenuLnk)) {
+        $shortcut = $ws.CreateShortcut($lnkPath)
+        $shortcut.TargetPath = $LauncherBat
+        $shortcut.WorkingDirectory = $InstallDir
+        $shortcut.Description = "Launch STEMSense Accessible STEM Reader"
+        $shortcut.Save()
+        Write-Status "OK" "Created shortcut: $lnkPath"
+    }
+}
+
+Write-Status "DONE" "STEMSense installer finished."
+exit 0

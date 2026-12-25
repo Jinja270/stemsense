@@ -73,8 +73,44 @@ def _poll_url(url: str, timeout_s: float = 45.0) -> tuple[bool, str]:
     return False, ""
 
 
+def _resolve_node_and_npm() -> tuple[str, dict[str, str] | None]:
+    """Return (npm_cmd, env_override) preferring system Node, else runtime/node/."""
+    npm_name = "npm.cmd" if os.name == "nt" else "npm"
+    if shutil.which("node") and shutil.which(npm_name):
+        return npm_name, None
+
+    runtime_node_dir = ROOT_DIR / "runtime" / "node"
+    candidates = (
+        [runtime_node_dir / "npm.cmd", runtime_node_dir / "bin" / "npm"]
+        if os.name == "nt"
+        else [runtime_node_dir / "bin" / "npm", runtime_node_dir / "npm"]
+    )
+    for cand in candidates:
+        if cand.is_file():
+            env = os.environ.copy()
+            env["PATH"] = str(cand.parent) + os.pathsep + env.get("PATH", "")
+            return str(cand), env
+
+    return npm_name, None
+
+
 def find_chromium_browser() -> str | None:
     """Discover a Chromium-based browser executable for standalone --app mode."""
+    # 0. Installer-managed Chrome for Testing / Chromium binary
+    bundled_candidates = (
+        [
+            ROOT_DIR / "runtime" / "chrome" / "chrome-win64" / "chrome.exe",
+            ROOT_DIR / "runtime" / "chrome" / "chrome.exe",
+        ]
+        if sys.platform == "win32"
+        else [
+            ROOT_DIR / "runtime" / "chrome" / "chrome",
+        ]
+    )
+    for bundled in bundled_candidates:
+        if bundled.is_file():
+            return str(bundled)
+
     if sys.platform == "win32":
         pf = os.environ.get("ProgramFiles", r"C:\Program Files")
         pfx86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
@@ -257,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     log_file = _setup_logging(headless)
 
     py = _venv_python(prefer_windowless=False)
-    npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
+    npm_cmd, node_env = _resolve_node_and_npm()
 
     popen_kwargs: dict[str, object] = {}
     if sys.platform == "win32":
@@ -267,6 +303,10 @@ def main(argv: list[str] | None = None) -> int:
     if log_file is not None:
         popen_kwargs["stdout"] = log_file
         popen_kwargs["stderr"] = log_file
+
+    web_popen_kwargs = dict(popen_kwargs)
+    if node_env is not None:
+        web_popen_kwargs["env"] = node_env
 
     api_proc: subprocess.Popen[bytes] | None = None
     web_proc: subprocess.Popen[bytes] | None = None
@@ -283,6 +323,8 @@ def main(argv: list[str] | None = None) -> int:
             if log_file is not None:
                 build_kwargs["stdout"] = log_file
                 build_kwargs["stderr"] = log_file
+            if node_env is not None:
+                build_kwargs["env"] = node_env
             subprocess.run([npm_cmd, "run", "build"], **build_kwargs)  # type: ignore[arg-type]
 
         if not api_ready:
@@ -295,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
             web_proc = subprocess.Popen(
                 [npm_cmd, "run", "start", "--", "-H", "127.0.0.1", "-p", "3000"],
                 cwd=str(WEB_DIR),
-                **popen_kwargs,  # type: ignore[arg-type]
+                **web_popen_kwargs,  # type: ignore[arg-type]
             )
 
         try:

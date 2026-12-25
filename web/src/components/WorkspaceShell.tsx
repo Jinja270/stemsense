@@ -26,6 +26,7 @@ import { DiagramInspectorPanel } from "@/components/DiagramInspectorPanel";
 import { ReaderDock } from "@/components/ReaderDock";
 import { ReadingMagnifier } from "@/components/ReadingMagnifier";
 import { ScreenMaskRuler } from "@/components/ScreenMaskRuler";
+import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import { AskPageDialog, JumpPageDialog, QuizDialog } from "@/components/StudyDialogs";
 import { LibraryHub } from "@/components/LibraryHub";
 import { ParitySuiteModal, type ParityTab } from "@/components/ParitySuiteModal";
@@ -320,6 +321,15 @@ export function WorkspaceShell() {
     "Ready. Press Space or 5 to read aloud, 1/2/3 to move, and 0 to hear all number keys."
   );
 
+  // Sync status & validation error messages to the persistent NVDA/JAWS live announcer
+  const lastAnnouncedStatusRef = useRef<string>("");
+  useEffect(() => {
+    const clean = statusMessage.trim();
+    if (!clean || clean === lastAnnouncedStatusRef.current) return;
+    lastAnnouncedStatusRef.current = clean;
+    announceToScreenReader(clean, "polite");
+  }, [statusMessage]);
+
   // Reading cursor state
   const [activeBlockId, setActiveBlockId] = useState<string | null>(
     SAMPLE_DOCUMENT.pages[0]?.blocks[0]?.block_id ?? null
@@ -470,6 +480,25 @@ export function WorkspaceShell() {
   magnifierOpenRef.current = magnifierOpen;
   const numberShortcutsOnRef = useRef(numberShortcutsOn);
   numberShortcutsOnRef.current = numberShortcutsOn;
+  const screenReaderModeRef = useRef(visionSettings.screenReaderMode);
+  screenReaderModeRef.current = visionSettings.screenReaderMode;
+
+  // Contain NVDA Browse Mode & JAWS Virtual Cursor inside any open modal dialog
+  const anyModalOpen =
+    askOpen ||
+    quizOpen ||
+    jumpPageOpen ||
+    paletteMode !== "closed" ||
+    parityOpen ||
+    studyToolsOpen ||
+    uploadOpen ||
+    samplesOpen;
+  useBackgroundInert(anyModalOpen);
+
+  useEffect(() => {
+    if (!errorMessage) return;
+    announceToScreenReader(errorMessage, "assertive");
+  }, [errorMessage]);
   const pausedAtDiagramRef = useRef(pausedAtDiagram);
   pausedAtDiagramRef.current = pausedAtDiagram;
   const isPlayingRef = useRef(isPlaying);
@@ -2209,9 +2238,19 @@ export function WorkspaceShell() {
   }, [bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
 
   const speakAnnouncement = useCallback((text: string, preserveStatus = false) => {
-    const controller = controllerRef.current;
     const clean = text.trim();
-    if (!controller || !clean) return;
+    if (!clean) return;
+    // Always expose status via the persistent NVDA/JAWS live announcer
+    announceToScreenReader(clean, "polite");
+    if (!preserveStatus) {
+      setStatusMessage(clean);
+    }
+    // In Screen-Reader First mode, NEVER auto-play Kokoro over NVDA/JAWS speech
+    if (screenReaderModeRef.current) {
+      return;
+    }
+    const controller = controllerRef.current;
+    if (!controller) return;
     const requestId = ++playRequestIdRef.current;
     const curLang = langRef.current;
     continuousRef.current = false;
@@ -2219,9 +2258,6 @@ export function WorkspaceShell() {
     setIsGeneratingTutor(false);
     setIsPaused(false);
     setIsSynthesizing(true);
-    if (!preserveStatus) {
-      setStatusMessage(clean);
-    }
     void controller.play(
       {
         text: clean,
@@ -4012,6 +4048,7 @@ export function WorkspaceShell() {
     jumpPageOpen,
     uploadOpen,
     samplesOpen,
+    visionSettings.screenReaderMode,
     handleTogglePlay,
     handleContinueAfterDiagram,
     handleNextBlock,
@@ -4320,7 +4357,58 @@ export function WorkspaceShell() {
   ) : (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       {/* Top Utility Header */}
-      <header className="relative z-40 shrink-0 min-h-14 lg:min-h-16 border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-3 sm:px-5 py-2">
+      <header
+        aria-label={lang === "hi" ? "रीडर शीर्ष पट्टी" : "Reader header"}
+        className="relative z-40 shrink-0 min-h-14 lg:min-h-16 border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-3 sm:px-5 py-2"
+      >
+        {/* Persistent Screen-Reader First toggle reachable immediately after the Skip Link */}
+        <div className="max-w-[1600px] mx-auto mb-1.5 flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border-muted)]">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !visionSettings.screenReaderMode;
+              updateVisionSetting({
+                screenReaderMode: next,
+                lensStyle: next ? "off" : visionSettings.lensStyle,
+                reducedMotion: next ? true : visionSettings.reducedMotion,
+              });
+              if (next) {
+                setMagnifierOpen(false);
+                magnifierOpenRef.current = false;
+              }
+              const msg = next
+                ? lang === "hi"
+                  ? "स्क्रीन-रीडर प्रथम मोड (NVDA / JAWS) चालू। शॉर्टकट अब Alt+Shift के साथ काम करेंगे और ऑटो-स्पीच बंद है।"
+                  : "Screen-Reader First mode (NVDA / JAWS) ON. Shortcuts now require Alt+Shift and auto-speech is off."
+                : lang === "hi"
+                  ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
+                  : "Screen-Reader First mode OFF. Single-key shortcuts enabled.";
+              setStatusMessage(msg);
+              announceToScreenReader(msg, "polite");
+            }}
+            aria-pressed={visionSettings.screenReaderMode}
+            className={`min-h-7 px-2.5 py-0.5 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              visionSettings.screenReaderMode
+                ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+            }`}
+          >
+            <span>
+              {lang === "hi"
+                ? `स्क्रीन-रीडर प्रथम (NVDA / JAWS): ${visionSettings.screenReaderMode ? "चालू" : "बंद"}`
+                : `Screen-Reader First (NVDA / JAWS): ${visionSettings.screenReaderMode ? "ON" : "OFF"}`}
+            </span>
+          </button>
+          <span className="hidden md:inline text-[11px] mono-data text-[var(--ink-secondary)]">
+            {visionSettings.screenReaderMode
+              ? lang === "hi"
+                ? "Alt+Shift शॉर्टकट · Alt+Shift+5 पढ़ें · ऑटो-स्पीच बंद"
+                : "Alt+Shift shortcuts · Alt+Shift+5 Play · Auto-speech off"
+              : lang === "hi"
+                ? "NVDA / JAWS के लिए चालू करें"
+                : "Enable for zero NVDA / JAWS Browse Mode collisions"}
+          </span>
+        </div>
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
           {/* Brand Wordmark + Back to Library Escape Hatch + File Context (xl+ only) */}
           <div className="flex items-center gap-2.5 min-w-0">
@@ -4982,6 +5070,7 @@ export function WorkspaceShell() {
       {/* Main Split Workspace */}
       <main
         id="reader-main"
+        aria-label={lang === "hi" ? "पाठ्यपुस्तक रीडर कार्यक्षेत्र" : "Textbook reader workspace"}
         tabIndex={-1}
         className="flex-1 lg:min-h-0 w-full max-w-[1600px] mx-auto px-3 sm:px-5 py-3 lg:py-4 lg:overflow-hidden"
       >
@@ -5044,6 +5133,7 @@ export function WorkspaceShell() {
                 activeSentenceIndex={activeTourBlockId ? -1 : activeSentenceIndex}
                 inspectedBlockId={inspectedBlock?.block_id ?? null}
                 isPlaying={isPlaying}
+                screenReaderMode={visionSettings.screenReaderMode}
                 onSelectBlock={handleSelectBlockFromPage}
                 onInspectBlock={handleInspectBlock}
                 onOpenMathBraille={(blk) => {
@@ -5164,10 +5254,10 @@ export function WorkspaceShell() {
         }}
       />
 
-      {/* Slim single-row End-of-page voice choice strip */}
+      {/* Slim single-row End-of-page voice choice strip (live region owned by SrAnnouncer) */}
       {pageComplete && (
         <div
-          aria-live="polite"
+          aria-live="off"
           className="shrink-0 w-full border-t-2 border-[var(--accent)] bg-[var(--accent-soft)] px-3 sm:px-5 py-1.5"
         >
           <div className="max-w-[1600px] mx-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">

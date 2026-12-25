@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { MathView } from "@/components/MathView";
+import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { VerificationBadge } from "@/components/VerificationBadge";
 import { SonifyEngine, type SonifySpeed } from "@/lib/sonifyEngine";
 import {
@@ -132,7 +133,6 @@ export function DiagramInspectorPanel({
   const [isSonifying, setIsSonifying] = useState(false);
   const [sonifyProgress, setSonifyProgress] = useState(0);
   const [sonifySpeed, setSonifySpeed] = useState<SonifySpeed>("normal");
-  const [sonifyAnnouncement, setSonifyAnnouncement] = useState("");
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const stepRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
@@ -159,8 +159,9 @@ export function DiagramInspectorPanel({
     setIsSonifying(false);
     setSonifyProgress(0);
     if (announceStop) {
-      setSonifyAnnouncement(
-        lang === "hi" ? "ध्वनि रूपांतरण रोका गया।" : "Diagram sonification stopped."
+      announceToScreenReader(
+        lang === "hi" ? "ध्वनि रूपांतरण रोका गया।" : "Diagram sonification stopped.",
+        "polite"
       );
     }
   }, [lang]);
@@ -215,8 +216,9 @@ export function DiagramInspectorPanel({
         sonifyEngineRef.current = null;
         setIsSonifying(false);
         setSonifyProgress(0);
-        setSonifyAnnouncement(
-          lang === "hi" ? "ध्वनि रूपांतरण पूरा हुआ।" : "Diagram sonification complete."
+        announceToScreenReader(
+          lang === "hi" ? "ध्वनि रूपांतरण पूरा हुआ।" : "Diagram sonification complete.",
+          "polite"
         );
       },
       onError: () => {
@@ -224,10 +226,11 @@ export function DiagramInspectorPanel({
         sonifyEngineRef.current = null;
         setIsSonifying(false);
         setSonifyProgress(0);
-        setSonifyAnnouncement(
+        announceToScreenReader(
           lang === "hi"
             ? "इस ब्राउज़र में वेब ऑडियो ध्वनि उपलब्ध नहीं है।"
-            : "Audio sonification is unavailable in this browser."
+            : "Audio sonification is unavailable in this browser.",
+          "assertive"
         );
       },
     });
@@ -242,10 +245,11 @@ export function DiagramInspectorPanel({
           : lang === "hi"
             ? "निरंतर वक्र"
             : "continuous contour";
-      setSonifyAnnouncement(
+      announceToScreenReader(
         lang === "hi"
           ? `आरेख ध्वनि चल रही है (${speedLabel}, ${peakText})। रोकने के लिए Escape दबाएँ।`
-          : `Playing diagram sonification (${speedLabel}, ${peakText}). Press Escape to stop.`
+          : `Playing diagram sonification (${speedLabel}, ${peakText}). Press Escape to stop.`,
+        "polite"
       );
     }
   }, [block, isSonifying, lang, sonifySpeed, stopSonify, tourSteps]);
@@ -253,10 +257,11 @@ export function DiagramInspectorPanel({
   const handleToggleSonifySpeed = useCallback(() => {
     setSonifySpeed((prev) => {
       const next: SonifySpeed = prev === "normal" ? "slow" : "normal";
-      setSonifyAnnouncement(
+      announceToScreenReader(
         lang === "hi"
           ? `ध्वनि गति: ${next === "slow" ? "धीमी" : "सामान्य"}`
-          : `Sonification sweep speed set to ${next}.`
+          : `Sonification sweep speed set to ${next}.`,
+        "polite"
       );
       return next;
     });
@@ -511,9 +516,6 @@ export function DiagramInspectorPanel({
           : "border-[var(--border-strong)]"
       }`}
     >
-      <output aria-live="polite" className="sr-only">
-        {sonifyAnnouncement}
-      </output>
       {/* Header */}
       <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-2">

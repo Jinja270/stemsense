@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2-Stage Hardware Probe for STEMSense TTS provider selection (stdlib only).
+"""2-Stage Hardware Probe & Installer Check for STEMSense TTS provider selection (stdlib only).
 
 Stage 1 (Static Pre-Check):
   - 64-bit architecture
@@ -11,6 +11,13 @@ Stage 2 (Live Kokoro RTF Calibration with --benchmark):
   - Synthesizes a short ~3s calibration sentence using kokoro_onnx
   - Measures Real-Time Factor (RTF = inference_seconds / audio_duration_seconds)
   - Passes only if RTF <= 0.85
+
+Installer Check (--installer-check):
+  - Emits deterministic JSON inspecting OS architecture, CPU logical/physical cores,
+    AVX2/SIMD support, total & available RAM (GB), and free disk space (GB).
+  - Computes kokoro_supported (bool), kokoro_tier ("optimal" | "compatible" | "fallback_recommended"),
+    and human-readable reason.
+  - Optional --bench-kokoro runs live RTF benchmark when Kokoro weights are already present.
 """
 
 from __future__ import annotations
@@ -23,6 +30,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import subprocess
 import sys
 import time
 from typing import Any
@@ -38,7 +46,13 @@ MIN_CPU_CORES = 4
 MIN_TOTAL_RAM_GB = 4.0
 MIN_AVAIL_RAM_GB = 1.5
 MIN_FREE_DISK_MB = 500.0
+MIN_INSTALLER_FREE_DISK_GB = 2.5
+OPTIMAL_TOTAL_RAM_GB = 8.0
+OPTIMAL_AVAIL_RAM_GB = 3.0
 MAX_KOKORO_RTF = 0.85
+
+PF_AVX2_INSTRUCTIONS_AVAILABLE = 40
+SUPPORTED_KOKORO_ARCHS = {"x64", "ARM64"}
 
 
 def _get_ram_gb() -> tuple[float, float]:
@@ -75,6 +89,109 @@ def _get_ram_gb() -> tuple[float, float]:
             gib = 1024.0 ** 2
             return round(total_kb / gib, 2), round(avail_kb / gib, 2)
     return 0.0, 0.0
+
+
+def _get_os_arch() -> str:
+    """Return normalized OS architecture string ('x64', 'ARM64', 'x86', etc.)."""
+    raw = (
+        os.environ.get("PROCESSOR_ARCHITEW6432")
+        or os.environ.get("PROCESSOR_ARCHITECTURE")
+        or platform.machine()
+        or ""
+    ).strip().lower()
+    if raw in {"amd64", "x86_64", "x64"}:
+        return "x64"
+    if raw in {"arm64", "aarch64"}:
+        return "ARM64"
+    if raw in {"x86", "i386", "i686"}:
+        return "x86"
+    return raw.upper() if raw else "UNKNOWN"
+
+
+def _get_cpu_counts() -> tuple[int, int]:
+    """Return (logical_cores, physical_cores) using stdlib/OS fallbacks."""
+    logical = int(os.cpu_count() or 1)
+    physical = 0
+
+    if sys.platform == "win32":
+        try:
+            res = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "(Get-CimInstance -ClassName Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
+            )
+            out = res.stdout.strip()
+            if out.isdigit() and int(out) > 0:
+                physical = int(out)
+        except Exception:
+            physical = 0
+    else:
+        cpuinfo = Path("/proc/cpuinfo")
+        if cpuinfo.is_file():
+            try:
+                core_pairs: set[tuple[str, str]] = set()
+                phys_id = ""
+                core_id = ""
+                for line in cpuinfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if line.startswith("physical id"):
+                        phys_id = line.split(":", 1)[1].strip()
+                    elif line.startswith("core id"):
+                        core_id = line.split(":", 1)[1].strip()
+                    elif not line.strip() and phys_id and core_id:
+                        core_pairs.add((phys_id, core_id))
+                        phys_id = ""
+                        core_id = ""
+                if phys_id and core_id:
+                    core_pairs.add((phys_id, core_id))
+                if core_pairs:
+                    physical = len(core_pairs)
+            except Exception:
+                physical = 0
+
+    if physical <= 0:
+        physical = max(1, logical // 2) if logical >= 2 else 1
+    return logical, min(physical, logical)
+
+
+def _detect_avx2() -> bool:
+    """Detect AVX2 instruction support via ctypes/OS info with safe stdlib fallback."""
+    arch = _get_os_arch()
+    if arch == "ARM64":
+        return False
+
+    if sys.platform == "win32":
+        try:
+            is_present = ctypes.windll.kernel32.IsProcessorFeaturePresent
+            is_present.argtypes = [ctypes.c_uint32]
+            is_present.restype = ctypes.c_int
+            return bool(is_present(PF_AVX2_INSTRUCTIONS_AVAILABLE))
+        except Exception:
+            return False
+
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.is_file():
+        try:
+            text = cpuinfo.read_text(encoding="utf-8", errors="ignore")
+            return bool(re.search(r"\bavx2\b", text, re.IGNORECASE))
+        except Exception:
+            return False
+    return False
+
+
+def _get_free_disk_gb(target_dir: Path) -> float:
+    """Return free disk space in GiB for target_dir (or its nearest existing parent)."""
+    probe_path = target_dir.resolve()
+    while not probe_path.exists() and probe_path.parent != probe_path:
+        probe_path = probe_path.parent
+    return round(shutil.disk_usage(probe_path).free / (1024.0 ** 3), 2)
 
 
 def run_stage1(target_dir: Path = ROOT_DIR) -> dict[str, Any]:
@@ -154,6 +271,98 @@ def run_stage2_benchmark() -> dict[str, Any]:
         }
 
 
+def run_installer_check(
+    target_dir: Path = ROOT_DIR,
+    bench_kokoro: bool = False,
+) -> dict[str, Any]:
+    """Run deterministic system requirements probe for the Windows installer."""
+    arch = _get_os_arch()
+    is_64bit = sys.maxsize > 2**32 or arch in SUPPORTED_KOKORO_ARCHS
+    logical_cores, physical_cores = _get_cpu_counts()
+    avx2_supported = _detect_avx2()
+    total_ram_gb, avail_ram_gb = _get_ram_gb()
+    free_disk_gb = _get_free_disk_gb(target_dir)
+
+    arch_ok = arch in SUPPORTED_KOKORO_ARCHS and is_64bit
+    cpu_ok = logical_cores >= MIN_CPU_CORES
+    total_ram_ok = total_ram_gb >= MIN_TOTAL_RAM_GB
+    avail_ram_ok = avail_ram_gb >= MIN_AVAIL_RAM_GB
+    disk_ok = free_disk_gb >= MIN_INSTALLER_FREE_DISK_GB
+
+    failure_reasons: list[str] = []
+    if not arch_ok:
+        failure_reasons.append(f"Unsupported architecture '{arch}' (Windows x64 or ARM64 required)")
+    if not cpu_ok:
+        failure_reasons.append(f"CPU logical cores {logical_cores} < {MIN_CPU_CORES}")
+    if not total_ram_ok:
+        failure_reasons.append(f"Total RAM {total_ram_gb:.2f} GB < {MIN_TOTAL_RAM_GB:.1f} GB")
+    if not avail_ram_ok:
+        failure_reasons.append(f"Available RAM {avail_ram_gb:.2f} GB < {MIN_AVAIL_RAM_GB:.1f} GB")
+    if not disk_ok:
+        failure_reasons.append(f"Free disk {free_disk_gb:.2f} GB < {MIN_INSTALLER_FREE_DISK_GB:.1f} GB")
+
+    kokoro_supported = len(failure_reasons) == 0
+    if not kokoro_supported:
+        kokoro_tier = "fallback_recommended"
+        reason = "Kokoro offline TTS not recommended: " + "; ".join(failure_reasons) + "."
+    elif (
+        (avx2_supported or arch == "ARM64")
+        and total_ram_gb >= OPTIMAL_TOTAL_RAM_GB
+        and avail_ram_gb >= OPTIMAL_AVAIL_RAM_GB
+    ):
+        kokoro_tier = "optimal"
+        simd_note = "AVX2 enabled for fast INT8 ONNX" if avx2_supported else "ARM64 NEON SIMD available"
+        reason = (
+            f"Hardware meets optimal Kokoro INT8 requirements "
+            f"({arch}, {logical_cores} logical cores, {total_ram_gb:.1f} GB RAM, {free_disk_gb:.1f} GB free disk; {simd_note})."
+        )
+    else:
+        kokoro_tier = "compatible"
+        simd_note = "AVX2 present" if avx2_supported else "AVX2 not detected (slower INT8 inference)"
+        reason = (
+            f"Hardware meets minimum Kokoro INT8 requirements "
+            f"({arch}, {logical_cores} logical cores, {total_ram_gb:.1f} GB RAM, {free_disk_gb:.1f} GB free disk; {simd_note})."
+        )
+
+    result: dict[str, Any] = {
+        "os": platform.platform(),
+        "platform": sys.platform,
+        "arch": arch,
+        "is_64bit": is_64bit,
+        "cpu_logical_cores": logical_cores,
+        "cpu_physical_cores": physical_cores,
+        "avx2_supported": avx2_supported,
+        "total_ram_gb": total_ram_gb,
+        "avail_ram_gb": avail_ram_gb,
+        "free_disk_gb": free_disk_gb,
+        "target_dir": str(target_dir.resolve()),
+        "kokoro_supported": kokoro_supported,
+        "kokoro_tier": kokoro_tier,
+        "reason": reason,
+        "checks": {
+            "arch_ok": arch_ok,
+            "cpu_ok": cpu_ok,
+            "total_ram_ok": total_ram_ok,
+            "avail_ram_ok": avail_ram_ok,
+            "disk_ok": disk_ok,
+            "avx2_ok": avx2_supported,
+        },
+        "benchmark": None,
+    }
+
+    if bench_kokoro and KOKORO_ONNX_FILE.is_file() and KOKORO_VOICES_FILE.is_file():
+        result["benchmark"] = run_stage2_benchmark()
+    elif bench_kokoro:
+        result["benchmark"] = {
+            "ran": False,
+            "passed": False,
+            "rtf": None,
+            "reason": "Kokoro weights not present in models/kokoro/",
+        }
+
+    return result
+
+
 def update_env_tts_provider(provider: str, env_path: Path = DEFAULT_ENV_PATH) -> None:
     """Safely update or append ONLY TTS_PREFERRED_PROVIDER in .env without touching other keys."""
     if provider not in {"kokoro", "groq", "edge", "auto"}:
@@ -175,17 +384,28 @@ def update_env_tts_provider(provider: str, env_path: Path = DEFAULT_ENV_PATH) ->
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="STEMSense 2-stage TTS hardware probe")
     parser.add_argument("--benchmark", action="store_true", help="Run Stage 2 live Kokoro RTF calibration")
+    parser.add_argument("--bench-kokoro", action="store_true", help="Run Kokoro RTF benchmark if weights exist")
+    parser.add_argument("--installer-check", action="store_true", help="Emit deterministic JSON probe for installer")
+    parser.add_argument("--target-dir", type=Path, default=ROOT_DIR, help="Install directory for free disk check")
     parser.add_argument("--write-env", action="store_true", help="Update TTS_PREFERRED_PROVIDER in .env")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON only")
     parser.add_argument("--output", type=Path, default=DEFAULT_PROFILE_PATH, help="Output profile JSON path")
     args = parser.parse_args(argv)
 
-    stage1 = run_stage1(ROOT_DIR)
+    if args.installer_check:
+        installer_result = run_installer_check(
+            target_dir=args.target_dir,
+            bench_kokoro=args.bench_kokoro or args.benchmark,
+        )
+        print(json.dumps(installer_result, indent=2))
+        return 0
+
+    stage1 = run_stage1(args.target_dir)
     stage2: dict[str, Any] = {"ran": False, "passed": False, "rtf": None, "reason": "Not requested"}
-    if stage1["passed"] and args.benchmark:
+    if stage1["passed"] and (args.benchmark or args.bench_kokoro):
         stage2 = run_stage2_benchmark()
 
-    if stage1["passed"] and (stage2["passed"] if args.benchmark else True):
+    if stage1["passed"] and (stage2["passed"] if (args.benchmark or args.bench_kokoro) else True):
         selected_tts = "kokoro"
     else:
         selected_tts = "groq"

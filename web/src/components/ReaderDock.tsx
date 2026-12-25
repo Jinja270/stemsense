@@ -231,6 +231,15 @@ export function ReaderDock({
                 onSeekBlock(Number(e.target.value));
               }}
               aria-label={lang === "hi" ? "पृष्ठ अनुभाग प्रगति" : "Reading block progress"}
+              aria-valuetext={
+                totalBlocks > 0
+                  ? lang === "hi"
+                    ? `अनुभाग ${displayIndex} / ${totalBlocks}`
+                    : `Section ${displayIndex} of ${totalBlocks}`
+                  : lang === "hi"
+                    ? "कोई अनुभाग लोड नहीं"
+                    : "No sections loaded"
+              }
               className={`reader-progress flex-1 min-w-[90px] ${FOCUS_RING_CLS}`}
             />
           </div>
@@ -359,10 +368,8 @@ export function ReaderDock({
           </div>
         </div>
 
-        {/* Visually hidden live readout for screen readers */}
-        <div aria-live="polite" aria-atomic="true" className="sr-only">
-          {statusMessage}
-        </div>
+        {/* Status readout is announced through the persistent global SrAnnouncer */}
+        {statusMessage ? <span className="sr-only" data-status-snapshot="true" aria-hidden="true">{statusMessage}</span> : null}
       </div>
     </footer>
   );

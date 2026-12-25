@@ -46,6 +46,7 @@ interface TextbookPageViewProps {
   activeSentenceIndex: number;
   inspectedBlockId: string | null;
   isPlaying: boolean;
+  screenReaderMode?: boolean;
   onSelectBlock: (block: PageBlock, wordIndex?: number) => void;
   onInspectBlock: (block: PageBlock, focusTree?: boolean) => void;
   onOpenMathBraille?: (block: PageBlock) => void;
@@ -80,6 +81,7 @@ export function TextbookPageView({
   activeSentenceIndex,
   inspectedBlockId,
   isPlaying,
+  screenReaderMode = false,
   onSelectBlock,
   onInspectBlock,
   onOpenMathBraille,
@@ -843,13 +845,10 @@ export function TextbookPageView({
                     onInspectBlock(block, false);
                   }}
                   onKeyDown={(e) => {
-                    if (
-                      (e.key === "e" || e.key === "E") &&
-                      !e.ctrlKey &&
-                      !e.metaKey &&
-                      !e.altKey &&
-                      !shouldIgnoreBlockKeyEvent(e)
-                    ) {
+                    const isExploreShortcut = screenReaderMode
+                      ? e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === "e" || e.key === "E")
+                      : !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "e" || e.key === "E");
+                    if (isExploreShortcut && !shouldIgnoreBlockKeyEvent(e)) {
                       e.preventDefault();
                       e.stopPropagation();
                       setExploringEqId(block.block_id);
@@ -915,7 +914,15 @@ export function TextbookPageView({
                         else exploreTriggerRefs.current.delete(block.block_id);
                       }}
                       type="button"
-                      aria-label={lang === "hi" ? "गणित ट्री एक्सप्लोर करें (E)" : "Explore Math (E)"}
+                      aria-label={
+                        lang === "hi"
+                          ? screenReaderMode
+                            ? "गणित ट्री एक्सप्लोर करें (Alt+Shift+E)"
+                            : "गणित ट्री एक्सप्लोर करें (E)"
+                          : screenReaderMode
+                            ? "Explore Math (Alt+Shift+E)"
+                            : "Explore Math (E)"
+                      }
                       aria-expanded={exploringEqId === block.block_id}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -924,7 +931,15 @@ export function TextbookPageView({
                       className="min-h-8 inline-flex items-center gap-1.5 px-3 py-1 border-[1.5px] border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] motion-safe:transition-colors"
                     >
                       <GitFork className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{lang === "hi" ? "गणित ट्री (E)" : "Explore Math (E)"}</span>
+                      <span>
+                        {lang === "hi"
+                          ? screenReaderMode
+                            ? "गणित ट्री (Alt+Shift+E)"
+                            : "गणित ट्री (E)"
+                          : screenReaderMode
+                            ? "Explore Math (Alt+Shift+E)"
+                            : "Explore Math (E)"}
+                      </span>
                     </button>
                     <button
                       type="button"

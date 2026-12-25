@@ -13,7 +13,9 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { MathView } from "@/components/MathView";
+import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import { buildMathTree } from "@/lib/mathTree";
 import { getDefaultVoice, synthesizeSpeech } from "@/lib/ttsClient";
 import type { LanguageCode } from "@/types/stemsense";
@@ -49,9 +51,11 @@ export function MathTreeExplorer({
   );
 
   const [activeId, setActiveId] = useState<string>(tree.root.id);
-  const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [copiedBraille, setCopiedBraille] = useState(false);
+
+  // Contain NVDA Browse Mode & JAWS Virtual Cursor inside the modal dialog
+  useBackgroundInert(true);
 
   const activeNode = tree.byId[activeId] ?? tree.root;
   const breadcrumb = useMemo(() => tree.getBreadcrumb(activeNode.id), [tree, activeNode.id]);
@@ -141,8 +145,9 @@ export function MathTreeExplorer({
   useEffect(() => {
     setActiveId(tree.root.id);
     const hint = tree.getNavigationHint(tree.root.id);
-    setLiveAnnouncement(
-      `${tree.root.roleLabel}: ${tree.root.spoken}${hint ? `. ${hint}` : ""}`
+    announceToScreenReader(
+      `${tree.root.roleLabel}: ${tree.root.spoken}${hint ? `. ${hint}` : ""}`,
+      "assertive"
     );
   }, [tree]);
 
@@ -167,8 +172,9 @@ export function MathTreeExplorer({
       if (!node) return;
       setActiveId(node.id);
       const hint = tree.getNavigationHint(node.id);
-      setLiveAnnouncement(
-        `${node.roleLabel}: ${node.spoken}${hint ? `. ${hint}` : ""}`
+      announceToScreenReader(
+        `${node.roleLabel}: ${node.spoken}${hint ? `. ${hint}` : ""}`,
+        "assertive"
       );
     },
     [tree]
@@ -223,7 +229,7 @@ export function MathTreeExplorer({
         if (firstChild) {
           navigateTo(firstChild.id);
         } else {
-          setLiveAnnouncement(`No sub-terms inside ${activeNode.roleLabel}`);
+          announceToScreenReader(`No sub-terms inside ${activeNode.roleLabel}`, "assertive");
         }
         return;
       }
@@ -234,7 +240,7 @@ export function MathTreeExplorer({
         if (parentNode) {
           navigateTo(parentNode.id);
         } else {
-          setLiveAnnouncement("Already at full equation");
+          announceToScreenReader("Already at full equation", "assertive");
         }
         return;
       }
@@ -245,7 +251,7 @@ export function MathTreeExplorer({
         if (prevSibling) {
           navigateTo(prevSibling.id);
         } else {
-          setLiveAnnouncement("First term in this group");
+          announceToScreenReader("First term in this group", "assertive");
         }
         return;
       }
@@ -256,7 +262,7 @@ export function MathTreeExplorer({
         if (nextSibling) {
           navigateTo(nextSibling.id);
         } else {
-          setLiveAnnouncement("Last term in this group");
+          announceToScreenReader("Last term in this group", "assertive");
         }
         return;
       }
@@ -297,7 +303,7 @@ export function MathTreeExplorer({
     }
   }, [activeNode.nemeth]);
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       onClick={(e) => {
@@ -313,15 +319,6 @@ export function MathTreeExplorer({
         onKeyDown={handleKeyDown}
         className="relative m-0 w-full max-w-3xl max-h-[90vh] overflow-y-auto border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xl flex flex-col p-0"
       >
-        {/* Screen-reader assertive live region for instant math-tree navigation readout */}
-        <output
-          aria-live="assertive"
-          aria-atomic="true"
-          className="sr-only"
-        >
-          {liveAnnouncement}
-        </output>
-
         {/* Header */}
         <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-5 py-3.5 flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -539,4 +536,9 @@ export function MathTreeExplorer({
       </dialog>
     </div>
   );
+
+  if (typeof document === "undefined") {
+    return modalContent;
+  }
+  return createPortal(modalContent, document.body);
 }

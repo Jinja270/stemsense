@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Atkinson_Hyperlegible, JetBrains_Mono, Noto_Sans_Devanagari } from "next/font/google";
+import { SrAnnouncerProvider } from "@/components/SrAnnouncer";
 import "./globals.css";
 
 const atkinson = Atkinson_Hyperlegible({
@@ -45,7 +46,7 @@ export default function RootLayout({
         <a href="#reader-main" className="skip-link">
           Skip to Textbook Reader
         </a>
-        {children}
+        <SrAnnouncerProvider>{children}</SrAnnouncerProvider>
       </body>
     </html>
   );

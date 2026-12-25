@@ -14,6 +14,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { announceToScreenReader } from "@/components/SrAnnouncer";
 import {
   type LibraryCatalogItem,
   type SearchResultItem,
@@ -223,6 +224,16 @@ export function LibraryHub({
   const [showCatalog, setShowCatalog] = useState(false);
   const [subjectFilter, setSubjectFilter] = useState<string>("All");
   const [statusMsg, setStatusMsg] = useState("");
+  const reportStatus = useCallback(
+    (msg: string, priority: "polite" | "assertive" = "polite", speakViaKokoro = false) => {
+      setStatusMsg(msg);
+      announceToScreenReader(msg, priority);
+      if (speakViaKokoro && !screenReaderMode) {
+        onSpeak(msg);
+      }
+    },
+    [onSpeak, screenReaderMode],
+  );
   const [ttsHealth, setTtsHealth] = useState<TtsHealthState>({
     label: "Kokoro Ready",
     labelHi: "कोकोरो तैयार",
@@ -374,6 +385,7 @@ export function LibraryHub({
           ? `स्टेमसेंस पुस्तकालय। ${items.length} आइटम उपलब्ध। नेविगेट करने के लिए ऊपर नीचे तीर दबाएँ, खोलने के लिए एंटर, खोज के लिए स्लैश, अपलोड के लिए यू, और सहायता के लिए शून्य दबाएँ।`
           : `STEMSense Library. ${items.length} items available. Focused on ${items[0]?.label || "Continue Reading"}. Use Up and Down arrows to browse, Enter to open, Slash to search, U to upload, or 0 for help.`;
         setStatusMsg(msg);
+        announceToScreenReader(msg, "polite");
       }
     }, 60);
     return () => window.clearTimeout(t);
@@ -389,10 +401,9 @@ export function LibraryHub({
       const msg = isHi
         ? `${clamped + 1} / ${items.length}: ${target.label}. ${target.meta}.`
         : `${clamped + 1} of ${items.length}: ${target.label}. ${target.meta}.`;
-      setStatusMsg(msg);
-      onSpeak(msg);
+      reportStatus(msg, "polite", true);
     },
-    [isHi, items, onSpeak],
+    [isHi, items, reportStatus],
   );
 
   const runSearch = useCallback(
@@ -414,15 +425,14 @@ export function LibraryHub({
             : isHi
               ? `${q} के लिए कोई परिणाम नहीं मिला।`
               : `No results found for ${q}.`;
-        setStatusMsg(msg);
-        onSpeak(msg);
+        reportStatus(msg, "polite", true);
       } catch {
-        setStatusMsg(isHi ? "खोज विफल रही।" : "Search failed.");
+        reportStatus(isHi ? "खोज विफल रही।" : "Search failed.", "assertive", false);
       } finally {
         setSearching(false);
       }
     },
-    [isHi, onSpeak, searchQuery],
+    [isHi, reportStatus, searchQuery],
   );
 
   const toggleVoiceSearch = useCallback(async () => {
@@ -449,13 +459,11 @@ export function LibraryHub({
             await runSearch(text);
           } else {
             const msg = isHi ? "कोई आवाज़ नहीं सुनी गई।" : "No speech detected.";
-            setStatusMsg(msg);
-            onSpeak(msg);
+            reportStatus(msg, "polite", true);
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Voice search failed.";
-          setStatusMsg(msg);
-          onSpeak(msg);
+          reportStatus(msg, "assertive", true);
         }
       };
       recorderRef.current = rec;
@@ -464,14 +472,12 @@ export function LibraryHub({
       const msg = isHi
         ? "सुन रहा हूँ... रोकने के लिए फिर दबाएँ।"
         : "Listening for search query. Press Mic or M again to search.";
-      setStatusMsg(msg);
-      onSpeak(msg);
+      reportStatus(msg, "polite", true);
     } catch {
       const msg = isHi ? "माइक्रोफ़ोन अनुमति नहीं मिली।" : "Microphone access denied.";
-      setStatusMsg(msg);
-      onSpeak(msg);
+      reportStatus(msg, "assertive", true);
     }
-  }, [isHi, isRecording, lang, onSpeak, runSearch]);
+  }, [isHi, isRecording, lang, reportStatus, runSearch]);
 
   const handleGlobalKey = useCallback(
     (e: KeyboardEvent) => {
@@ -498,7 +504,44 @@ export function LibraryHub({
         }
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey) {
+      if (e.ctrlKey || e.metaKey) {
+        return;
+      }
+
+      // In Screen-Reader First mode (NVDA / JAWS Browse Mode), never intercept bare single keys
+      // or arrow keys. Require Alt+Shift+<key> strictly.
+      if (screenReaderMode) {
+        if (!(e.altKey && e.shiftKey)) return;
+        const lower = e.key.toLowerCase();
+        if (lower === "/" || lower === "?") {
+          e.preventDefault();
+          searchInputRef.current?.focus();
+        } else if (lower === "m") {
+          e.preventDefault();
+          void toggleVoiceSearch();
+        } else if (lower === "u") {
+          e.preventDefault();
+          fileInputRef.current?.click();
+        } else if (lower === "s") {
+          e.preventDefault();
+          onOpenParitySuite();
+        } else if (lower === "0" || lower === "i") {
+          e.preventDefault();
+          const help = isHi
+            ? `पुस्तकालय में ${items.length} आइटम हैं। स्क्रीन-रीडर प्रथम मोड चालू है। शॉर्टकट के लिए Alt+Shift के साथ स्लैश (खोज), U (अपलोड), S (सुइट), या 1–9 दबाएँ।`
+            : `STEMSense Library. ${items.length} items. Screen-Reader First mode is ON. Use Alt+Shift+Slash to search, Alt+Shift+U to upload, Alt+Shift+S for Parity Suite, or Alt+Shift+1 through 9 to open a book.`;
+          reportStatus(help, "polite", false);
+        } else if (/^[1-9]$/.test(e.key)) {
+          const idx = Number(e.key) - 1;
+          if (idx >= 0 && idx < items.length) {
+            e.preventDefault();
+            activateItem(items[idx]);
+          }
+        }
+        return;
+      }
+
+      if (e.altKey) {
         return;
       }
 
@@ -538,8 +581,7 @@ export function LibraryHub({
         const help = isHi
           ? `पुस्तकालय में ${items.length} आइटम हैं। वर्तमान चयन: ${items[focusedIdx]?.label || ""}। ऊपर/नीचे तीर से बदलें, एंटर से खोलें, स्लैश से खोजें, यू से फ़ाइल अपलोड करें।`
           : `STEMSense Library. ${items.length} items. Currently on ${focusedIdx + 1}: ${items[focusedIdx]?.label || ""}. Keys: Up/Down browse, Enter open, 1 to ${Math.min(9, items.length)} quick open, Slash search all chapters, U upload PDF or EPUB or DOCX, S Parity Suite.`;
-        setStatusMsg(help);
-        onSpeak(help);
+        reportStatus(help, "polite", true);
       } else if (/^[1-9]$/.test(e.key)) {
         const idx = Number(e.key) - 1;
         if (idx >= 0 && idx < items.length) {
@@ -555,7 +597,8 @@ export function LibraryHub({
       items,
       moveFocus,
       onOpenParitySuite,
-      onSpeak,
+      reportStatus,
+      screenReaderMode,
       shortcutsDisabled,
       toggleVoiceSearch,
     ],
@@ -586,7 +629,55 @@ export function LibraryHub({
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] overflow-x-clip">
       {/* Editorial Desktop Top Bar (single row on lg:, wraps on narrow/400% zoom) */}
-      <header className="border-b-[1.5px] border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 sm:px-6 py-3">
+      <header
+        aria-label={isHi ? "पुस्तकालय शीर्ष पट्टी" : "Library header"}
+        className="border-b-[1.5px] border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 sm:px-6 py-3"
+      >
+        {/* Persistent Screen-Reader First toggle reachable immediately after the Skip Link */}
+        {onToggleScreenReaderMode && (
+          <div className="max-w-5xl mx-auto mb-2 flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-muted)]">
+            <button
+              type="button"
+              onClick={() => {
+                const nextState = !screenReaderMode;
+                onToggleScreenReaderMode();
+                reportStatus(
+                  nextState
+                    ? isHi
+                      ? "स्क्रीन-रीडर प्रथम मोड (NVDA / JAWS) चालू। शॉर्टकट अब Alt+Shift के साथ काम करेंगे।"
+                      : "Screen-Reader First mode (NVDA / JAWS) ON. Shortcuts now use Alt+Shift."
+                    : isHi
+                      ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
+                      : "Screen-Reader First mode OFF. Single-key shortcuts enabled.",
+                  "polite",
+                  false,
+                );
+              }}
+              aria-pressed={screenReaderMode}
+              className={`min-h-8 px-3 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors ${
+                screenReaderMode
+                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {isHi
+                  ? `स्क्रीन-रीडर प्रथम (NVDA / JAWS): ${screenReaderMode ? "चालू" : "बंद"}`
+                  : `Screen-Reader First (NVDA / JAWS): ${screenReaderMode ? "ON" : "OFF"}`}
+              </span>
+            </button>
+            <span className="hidden sm:inline text-[11px] mono-data text-[var(--ink-secondary)]">
+              {screenReaderMode
+                ? isHi
+                  ? "Alt+Shift शॉर्टकट सक्रिय · ऑटो-स्पीच बंद"
+                  : "Alt+Shift shortcuts active · Auto-speech off"
+                : isHi
+                  ? "NVDA / JAWS ब्राउज़ मोड सुरक्षित करने के लिए चालू करें"
+                  : "Enable for zero NVDA / JAWS Browse Mode collisions"}
+            </span>
+          </div>
+        )}
         <div className="max-w-5xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
           <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 min-w-0">
             <h1 className="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2 whitespace-nowrap">
@@ -702,7 +793,12 @@ export function LibraryHub({
         </div>
       </header>
 
-      <main id="reader-main" tabIndex={-1} className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-6">
+      <main
+        id="reader-main"
+        aria-label={isHi ? "STEMSense पुस्तकालय" : "STEMSense library"}
+        tabIndex={-1}
+        className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-6"
+      >
         {/* Aligned Search & Upload Toolbar */}
         <section
           aria-label={isHi ? "खोज और अपलोड" : "Search and upload"}
@@ -1191,10 +1287,8 @@ export function LibraryHub({
           )}
         </footer>
 
-        {/* Live screen-reader status region */}
-        <div aria-live="polite" aria-atomic="true" className="sr-only">
-          {statusMsg}
-        </div>
+        {/* Status snapshot (announced exclusively via global SrAnnouncer) */}
+        {statusMsg ? <span className="sr-only" data-library-status="true" aria-hidden="true">{statusMsg}</span> : null}
       </main>
     </div>
   );
