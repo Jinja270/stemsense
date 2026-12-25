@@ -791,6 +791,7 @@ async def _synthesize_sentence_edge(
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}"
     try:
         tmp.write_bytes(data)

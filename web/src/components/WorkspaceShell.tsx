@@ -637,26 +637,53 @@ export function WorkspaceShell() {
       setSelectedVoice(defaultVoice);
     });
 
-    void fetch("/api/v1/samples", { signal: samplesAbort.signal })
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => {
+    return () => {
+      cancelled = true;
+      samplesAbort.abort();
+    };
+  }, []);
+
+  // Fetch curated OpenStax/NCERT samples with short retries so Library Hub recovers
+  // automatically if :3000 loads slightly before :8000 or returns to Library with an empty list.
+  useEffect(() => {
+    if (samples.length > 0) return;
+    let cancelled = false;
+    const ctrl = new AbortController();
+    let retryTimer: number | null = null;
+    const retryDelays = [800, 1500, 2500, 4000];
+
+    const loadSamples = async (attempt: number) => {
+      try {
+        const res = await fetch("/api/v1/samples", { signal: ctrl.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
         if (cancelled) return;
         const list = Array.isArray(data)
           ? data
           : Array.isArray(data?.samples)
             ? data.samples
             : [];
-        setSamples(list as NcertSampleInfo[]);
-      })
-      .catch(() => {
-        // Offline / backend not running yet: keep empty list cleanly
-      });
+        if (list.length > 0) {
+          setSamples(list as NcertSampleInfo[]);
+          return;
+        }
+      } catch {
+        if (cancelled) return;
+      }
+      if (attempt < retryDelays.length && !cancelled) {
+        retryTimer = window.setTimeout(() => {
+          void loadSamples(attempt + 1);
+        }, retryDelays[attempt]);
+      }
+    };
 
+    void loadSamples(0);
     return () => {
       cancelled = true;
-      samplesAbort.abort();
+      ctrl.abort();
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
     };
-  }, []);
+  }, [appScreen, samples.length]);
 
   // Hydrate persisted Vision Profile & Study Tools settings once on mount
   useEffect(() => {
