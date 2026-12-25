@@ -336,6 +336,8 @@ def run_installer_check(
         "avail_ram_gb": avail_ram_gb,
         "free_disk_gb": free_disk_gb,
         "target_dir": str(target_dir.resolve()),
+        "supertonic_supported": kokoro_supported,
+        "supertonic_tier": kokoro_tier,
         "kokoro_supported": kokoro_supported,
         "kokoro_tier": kokoro_tier,
         "reason": reason,
@@ -365,7 +367,7 @@ def run_installer_check(
 
 def update_env_tts_provider(provider: str, env_path: Path = DEFAULT_ENV_PATH) -> None:
     """Safely update or append ONLY TTS_PREFERRED_PROVIDER in .env without touching other keys."""
-    if provider not in {"kokoro", "groq", "edge", "auto"}:
+    if provider not in {"supertonic", "kokoro", "groq", "edge", "auto"}:
         raise ValueError(f"Unsupported provider: {provider}")
     line = f"TTS_PREFERRED_PROVIDER={provider}"
     if env_path.is_file():

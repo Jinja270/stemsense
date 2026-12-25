@@ -24,6 +24,15 @@ import weakref
 import edge_tts
 
 from .humanizer import SentenceChunk, split_into_sentences
+from .supertonic_engine import (
+    SUPERTONIC_SAMPLE_RATE,
+    get_executor as _get_supertonic_executor,
+    is_supertonic_runtime_ready,
+    is_supertonic_voice_id,
+    parse_supertonic_voice_id,
+    schedule_supertonic_warm,
+    synthesize_waveform_sync as _synthesize_supertonic_waveform_sync,
+)
 
 __all__ = [
     "CACHE_KEY_RE",
@@ -36,9 +45,11 @@ __all__ = [
     "get_cached_audio_path",
     "get_effective_tts_provider",
     "is_kokoro_runtime_ready",
+    "is_supertonic_runtime_ready",
     "list_supported_voices",
     "resolve_voice",
     "resolve_voice_async",
+    "schedule_supertonic_warm",
     "synthesize_speech",
     "synthesize_speech_async",
 ]
@@ -87,13 +98,145 @@ _INFLIGHT_SYNTHESIS: weakref.WeakKeyDictionary[
 
 SUPPORTED_VOICES: tuple[dict[str, Any], ...] = (
     {
+        "id": "supertonic:F1",
+        "label": "F1 (Offline, Supertonic 3)",
+        "short_label": "F1 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Female",
+        "default": True,
+        "provider": "supertonic",
+        "fallback": "en-US-AvaMultilingualNeural",
+    },
+    {
+        "id": "supertonic:F2",
+        "label": "F2 (Offline, Supertonic 3)",
+        "short_label": "F2 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Female",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AvaMultilingualNeural",
+    },
+    {
+        "id": "supertonic:F3",
+        "label": "F3 (Offline, Supertonic 3)",
+        "short_label": "F3 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Female",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AvaMultilingualNeural",
+    },
+    {
+        "id": "supertonic:F4",
+        "label": "F4 (Offline, Supertonic 3)",
+        "short_label": "F4 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Female",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AvaMultilingualNeural",
+    },
+    {
+        "id": "supertonic:F5",
+        "label": "F5 (Offline, Supertonic 3)",
+        "short_label": "F5 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Female",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AvaMultilingualNeural",
+    },
+    {
+        "id": "supertonic:M1",
+        "label": "M1 (Offline, Supertonic 3)",
+        "short_label": "M1 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Male",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AndrewNeural",
+    },
+    {
+        "id": "supertonic:M2",
+        "label": "M2 (Offline, Supertonic 3)",
+        "short_label": "M2 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Male",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AndrewNeural",
+    },
+    {
+        "id": "supertonic:M3",
+        "label": "M3 (Offline, Supertonic 3)",
+        "short_label": "M3 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Male",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AndrewNeural",
+    },
+    {
+        "id": "supertonic:M4",
+        "label": "M4 (Offline, Supertonic 3)",
+        "short_label": "M4 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Male",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AndrewNeural",
+    },
+    {
+        "id": "supertonic:M5",
+        "label": "M5 (Offline, Supertonic 3)",
+        "short_label": "M5 (Supertonic)",
+        "lang": "en",
+        "locale": "en-US",
+        "gender": "Male",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "en-US-AndrewNeural",
+    },
+    {
+        "id": "supertonic:hi:F1",
+        "label": "F1 HI (Offline, Supertonic 3)",
+        "short_label": "F1 HI (Supertonic)",
+        "lang": "hi",
+        "locale": "hi-IN",
+        "gender": "Female",
+        "default": True,
+        "provider": "supertonic",
+        "fallback": "hi-IN-SwaraNeural",
+    },
+    {
+        "id": "supertonic:hi:M1",
+        "label": "M1 HI (Offline, Supertonic 3)",
+        "short_label": "M1 HI (Supertonic)",
+        "lang": "hi",
+        "locale": "hi-IN",
+        "gender": "Male",
+        "default": False,
+        "provider": "supertonic",
+        "fallback": "hi-IN-MadhurNeural",
+    },
+    {
         "id": "kokoro:af_heart",
         "label": "Heart (Offline, Kokoro INT8)",
         "short_label": "Heart (Kokoro)",
         "lang": "en",
         "locale": "en-US",
         "gender": "Female",
-        "default": True,
+        "default": False,
         "provider": "kokoro",
         "fallback": "en-US-AvaMultilingualNeural",
     },
@@ -254,8 +397,8 @@ SUPPORTED_VOICES: tuple[dict[str, Any], ...] = (
 )
 
 DEFAULT_VOICES: dict[str, str] = {
-    "en": "kokoro:af_heart",
-    "hi": "kokoro:hf_alpha",
+    "en": "supertonic:F1",
+    "hi": "supertonic:hi:F1",
     "ta": "ta-IN-PallaviNeural",
     "te": "te-IN-ShrutiNeural",
     "ml": "ml-IN-SobhanaNeural",
@@ -430,14 +573,18 @@ def is_kokoro_runtime_ready() -> bool:
 
 
 def get_effective_tts_provider(preferred: str | None = None) -> str:
-    """Resolve effective primary TTS provider ('kokoro', 'groq', or 'edge')."""
+    """Resolve effective primary TTS provider ('supertonic', 'kokoro', 'groq', or 'edge')."""
     if preferred is None:
-        try:
-            from api.app.config import get_settings
+        env_pref = os.environ.get("TTS_PREFERRED_PROVIDER")
+        if env_pref and env_pref.strip():
+            preferred = env_pref
+        else:
+            try:
+                from api.app.config import get_settings
 
-            preferred = get_settings().TTS_PREFERRED_PROVIDER
-        except Exception:
-            preferred = "auto"
+                preferred = get_settings().TTS_PREFERRED_PROVIDER
+            except Exception:
+                preferred = "auto"
     pref = str(preferred or "auto").strip().lower()
     if pref == "edge":
         return "edge"
@@ -445,7 +592,13 @@ def get_effective_tts_provider(preferred: str | None = None) -> str:
         return "groq"
     if pref == "kokoro":
         return "kokoro"
-    return "kokoro" if is_kokoro_runtime_ready() else "groq"
+    if pref == "supertonic":
+        return "supertonic"
+    if is_supertonic_runtime_ready():
+        return "supertonic"
+    if is_kokoro_runtime_ready():
+        return "kokoro"
+    return "groq"
 
 
 def _default_voice_for_provider(norm_lang: str, provider: str) -> str:
@@ -461,20 +614,32 @@ def _default_voice_for_provider(norm_lang: str, provider: str) -> str:
         if norm_lang == "hi":
             return "hi-IN-SwaraNeural"
         return DEFAULT_VOICES.get(norm_lang, "en-US-AvaMultilingualNeural")
-    return DEFAULT_VOICES.get(norm_lang, "kokoro:af_heart")
+    if provider == "kokoro":
+        if norm_lang == "en":
+            return "kokoro:af_heart"
+        if norm_lang == "hi":
+            return "kokoro:hf_alpha"
+        return DEFAULT_VOICES.get(norm_lang, "en-US-AvaMultilingualNeural")
+    return DEFAULT_VOICES.get(norm_lang, "supertonic:F1")
 
 
 def list_supported_voices(preferred_provider: str | None = None) -> list[dict[str, Any]]:
     """Return curated neural voice definitions ordered for the active TTS provider."""
     provider = get_effective_tts_provider(preferred_provider)
+    supertonic_ready = is_supertonic_runtime_ready()
     out: list[dict[str, Any]] = []
     for v in SUPPORTED_VOICES:
-        if provider in {"groq", "edge"} and v.get("provider") == "kokoro":
+        v_provider = v.get("provider")
+        if provider in {"groq", "edge"} and v_provider in {"supertonic", "kokoro"}:
+            continue
+        if provider == "kokoro" and v_provider == "supertonic" and not supertonic_ready:
             continue
         item = dict(v)
         item_lang = str(item.get("lang", "en"))
         item["default"] = item["id"] == _default_voice_for_provider(item_lang, provider)
         out.append(item)
+    if provider == "kokoro":
+        out.sort(key=lambda item: (0 if item.get("provider") == "kokoro" else 1))
     return out
 
 
@@ -489,6 +654,13 @@ def _pick_candidate_voice(
         cleaned = voice.strip()
         if cleaned in _VOICE_MAP or cleaned in _FALLBACK_IDS:
             return cleaned
+        if is_supertonic_voice_id(cleaned):
+            preset = parse_supertonic_voice_id(cleaned, norm_lang=norm_lang)
+            if norm_lang == "hi" and f"supertonic:hi:{preset}" in _VOICE_MAP:
+                return f"supertonic:hi:{preset}"
+            if f"supertonic:{preset}" in _VOICE_MAP:
+                return f"supertonic:{preset}"
+            return f"supertonic:{preset}"
     return _default_voice_for_provider(norm_lang, provider)
 
 
@@ -1208,6 +1380,141 @@ def _proportional_word_timings(
     return sentences, timings
 
 
+def _synthesize_supertonic_block_sync(
+    chunks: list[SentenceChunk],
+    voice_id: str,
+    norm_lang: str,
+    rate: float,
+) -> tuple[bytes, float, list[SentenceTiming], list[WordTiming], str]:
+    """Synthesize sentence chunks offline using Supertonic 3 ONNX with real pauses and word timings."""
+    import numpy as np
+
+    preset = parse_supertonic_voice_id(voice_id, norm_lang=norm_lang)
+    pcm_parts: list[bytes] = []
+    sentences: list[SentenceTiming] = []
+    word_timings: list[WordTiming] = []
+    spoken_parts: list[str] = []
+    offset_ms = 0.0
+    output_sr = SUPERTONIC_SAMPLE_RATE
+
+    for idx, chunk in enumerate(chunks):
+        text = chunk.text.strip()
+        if not text:
+            continue
+        spoken_parts.append(text)
+        arr, sr, dur_ms, _used_preset = _synthesize_supertonic_waveform_sync(
+            text,
+            voice=preset,
+            lang=norm_lang,
+            speed=rate,
+            silence_duration=0.0,
+        )
+        output_sr = int(sr) if sr else SUPERTONIC_SAMPLE_RATE
+        pcm_int16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2")
+        pcm_bytes = pcm_int16.tobytes()
+
+        sent_start = offset_ms
+        sent_end = sent_start + dur_ms
+        sentences.append(
+            SentenceTiming(
+                index=idx,
+                text=text,
+                display_text=chunk.display_text,
+                start_ms=round(sent_start, 2),
+                end_ms=round(sent_end, 2),
+                pause_after_ms=chunk.pause_after_ms,
+            )
+        )
+
+        # Proportional word-level timestamps preserving Devanagari combining matras (Mc/Mn).
+        words = [w for w in text.split() if w]
+        if words and dur_ms > 0:
+            weights = [
+                max(
+                    1,
+                    sum(
+                        1
+                        for ch in w
+                        if not unicodedata.category(ch).startswith(("P", "Z"))
+                    ),
+                )
+                for w in words
+            ]
+            total_w = float(sum(weights))
+            cursor = sent_start
+            for w_text, w_wt in zip(words, weights):
+                w_dur = dur_ms * (w_wt / total_w)
+                word_timings.append(
+                    WordTiming(
+                        word=w_text,
+                        start_ms=round(cursor, 2),
+                        end_ms=round(cursor + w_dur, 2),
+                        sentence_index=idx,
+                    )
+                )
+                cursor += w_dur
+
+        pcm_parts.append(pcm_bytes)
+        offset_ms = sent_end
+
+        if chunk.pause_after_ms > 0 and idx < len(chunks) - 1:
+            silence_samples = int(output_sr * (chunk.pause_after_ms / 1000.0))
+            if silence_samples > 0:
+                pcm_parts.append(b"\x00\x00" * silence_samples)
+                offset_ms += (silence_samples / float(output_sr)) * 1000.0
+
+    tail_samples = int(output_sr * (FINAL_TAIL_SILENCE_MS / 1000.0))
+    pcm_parts.append(b"\x00\x00" * tail_samples)
+    offset_ms += FINAL_TAIL_SILENCE_MS
+
+    full_pcm = b"".join(pcm_parts)
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "s16le",
+            "-ar",
+            str(output_sr),
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-codec:a",
+            "libmp3lame",
+            "-q:a",
+            "4",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ],
+        input=full_pcm,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    return proc.stdout, offset_ms, sentences, word_timings, " ".join(spoken_parts)
+
+
+async def _synthesize_supertonic_block_async(
+    chunks: list[SentenceChunk],
+    voice_id: str,
+    norm_lang: str,
+    rate: float,
+) -> tuple[bytes, float, list[SentenceTiming], list[WordTiming], str]:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        _get_supertonic_executor(),
+        _synthesize_supertonic_block_sync,
+        chunks,
+        voice_id,
+        norm_lang,
+        rate,
+    )
+
+
 def _get_kokoro_model() -> Any:
     """Lazily load local Kokoro-82M INT8 ONNX model (thread-safe singleton)."""
     global _KOKORO_INSTANCE
@@ -1673,7 +1980,74 @@ async def _synthesize_speech_uncached_async(
     word_timings: list[WordTiming] = []
     spoken_text = ""
 
-    if requested_voice.startswith("kokoro:"):
+    if is_supertonic_voice_id(requested_voice):
+        meta = _VOICE_MAP.get(requested_voice)
+        fallback_voice = (
+            str(meta["fallback"])
+            if meta and meta.get("fallback")
+            else ("hi-IN-SwaraNeural" if norm_lang == "hi" else "en-US-AvaMultilingualNeural")
+        )
+        try:
+            mp3_out, total_duration_ms, sentences, word_timings, spoken_text = (
+                await _synthesize_supertonic_block_async(
+                    chunks,
+                    requested_voice,
+                    norm_lang,
+                    clamped_rate,
+                )
+            )
+        except Exception as exc:
+            logger.warning(
+                "Supertonic TTS (%s) failed (%s); falling back down provider chain.",
+                requested_voice,
+                exc,
+            )
+            # Fall back to Kokoro-82M -> Groq Orpheus -> Edge Neural.
+            if is_kokoro_runtime_ready():
+                kokoro_fallback_id = "kokoro:hf_alpha" if norm_lang == "hi" else "kokoro:af_heart"
+                kokoro_voice_name = kokoro_fallback_id.split(":", 1)[1]
+                try:
+                    mp3_out, total_duration_ms, sentences, word_timings, spoken_text = (
+                        await _synthesize_kokoro_block_async(
+                            chunks,
+                            kokoro_voice_name,
+                            norm_lang,
+                            clamped_rate,
+                        )
+                    )
+                    resolved_voice = kokoro_fallback_id
+                except Exception as k_exc:
+                    logger.warning(
+                        "Kokoro fallback (%s) failed (%s); continuing to cloud/Edge fallback.",
+                        kokoro_fallback_id,
+                        k_exc,
+                    )
+            if not mp3_out and norm_lang == "en" and _orpheus_is_available():
+                orpheus_fb_id = "orpheus:hannah"
+                try:
+                    mp3_out, total_duration_ms, sentences, word_timings, spoken_text = (
+                        await _synthesize_orpheus_block_async(
+                            chunks,
+                            "hannah",
+                            clamped_rate,
+                            skip_timestamps=skip_timestamps,
+                        )
+                    )
+                    resolved_voice = orpheus_fb_id
+                except Exception as o_exc:
+                    cooldown_s = _parse_orpheus_cooldown_seconds(o_exc)
+                    if cooldown_s is not None:
+                        _trip_orpheus_cooldown(cooldown_s, o_exc, orpheus_fb_id)
+                    else:
+                        logger.warning(
+                            "Orpheus fallback (%s) failed (%s); falling back to Edge TTS.",
+                            orpheus_fb_id,
+                            o_exc,
+                        )
+            if not mp3_out:
+                resolved_voice = fallback_voice
+
+    if not mp3_out and requested_voice.startswith("kokoro:"):
         meta = _VOICE_MAP.get(requested_voice)
         fallback_voice = (
             str(meta["fallback"])
@@ -1763,11 +2137,11 @@ async def _synthesize_speech_uncached_async(
     if not mp3_out:
         raise RuntimeError("TTS synthesis produced empty audio output.")
 
-    # Never poison an orpheus:* cache key with Edge fallback audio (causes mid-page voice switching).
+    # Never poison a primary provider cache key with fallback audio (causes mid-page voice switching).
     is_fallback_substitution = bool(fallback_voice and resolved_voice != requested_voice)
     stored_key = cache_key
     if is_fallback_substitution:
-        fb_key = _compute_cache_key(text.strip(), norm_lang, fallback_voice, clamped_rate)
+        fb_key = _compute_cache_key(text.strip(), norm_lang, resolved_voice, clamped_rate)
         stored_key = fb_key
 
     mp3_path = _write_cache_entry(

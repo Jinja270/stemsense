@@ -16,8 +16,8 @@ export function normalizeStudyLang(raw?: string | null): StudyLanguageCode {
 }
 
 export const REGIONAL_DEFAULT_VOICES: Record<StudyLanguageCode, string> = {
-  en: "kokoro:af_heart",
-  hi: "kokoro:hf_alpha",
+  en: "supertonic:F1",
+  hi: "supertonic:hi:F1",
   ta: "ta-IN-PallaviNeural",
   te: "te-IN-ShrutiNeural",
   ml: "ml-IN-SobhanaNeural",
@@ -26,38 +26,143 @@ export const REGIONAL_DEFAULT_VOICES: Record<StudyLanguageCode, string> = {
   kn: "kn-IN-SapnaNeural",
 };
 
+export function isLocalOfflineVoice(voiceId?: string | null): boolean {
+  return Boolean(voiceId && (voiceId.startsWith("supertonic:") || voiceId.startsWith("kokoro:")));
+}
+
 export const DEFAULT_VOICES: TtsVoiceInfo[] = [
+  {
+    id: "supertonic:F1",
+    label: "F1 (Offline, Supertonic 3)",
+    short_label: "F1 (Supertonic)",
+    lang: "en",
+    gender: "female",
+    provider: "supertonic",
+    default: true,
+  },
+  {
+    id: "supertonic:F2",
+    label: "F2 (Offline, Supertonic 3)",
+    short_label: "F2 (Supertonic)",
+    lang: "en",
+    gender: "female",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:F3",
+    label: "F3 (Offline, Supertonic 3)",
+    short_label: "F3 (Supertonic)",
+    lang: "en",
+    gender: "female",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:F4",
+    label: "F4 (Offline, Supertonic 3)",
+    short_label: "F4 (Supertonic)",
+    lang: "en",
+    gender: "female",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:F5",
+    label: "F5 (Offline, Supertonic 3)",
+    short_label: "F5 (Supertonic)",
+    lang: "en",
+    gender: "female",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:M1",
+    label: "M1 (Offline, Supertonic 3)",
+    short_label: "M1 (Supertonic)",
+    lang: "en",
+    gender: "male",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:M2",
+    label: "M2 (Offline, Supertonic 3)",
+    short_label: "M2 (Supertonic)",
+    lang: "en",
+    gender: "male",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:M3",
+    label: "M3 (Offline, Supertonic 3)",
+    short_label: "M3 (Supertonic)",
+    lang: "en",
+    gender: "male",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:M4",
+    label: "M4 (Offline, Supertonic 3)",
+    short_label: "M4 (Supertonic)",
+    lang: "en",
+    gender: "male",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:M5",
+    label: "M5 (Offline, Supertonic 3)",
+    short_label: "M5 (Supertonic)",
+    lang: "en",
+    gender: "male",
+    provider: "supertonic",
+  },
+  {
+    id: "supertonic:hi:F1",
+    label: "F1 HI (Offline, Supertonic 3)",
+    short_label: "F1 HI (Supertonic)",
+    lang: "hi",
+    gender: "female",
+    provider: "supertonic",
+    default: true,
+  },
+  {
+    id: "supertonic:hi:M1",
+    label: "M1 HI (Offline, Supertonic 3)",
+    short_label: "M1 HI (Supertonic)",
+    lang: "hi",
+    gender: "male",
+    provider: "supertonic",
+  },
   {
     id: "kokoro:af_heart",
     label: "Heart (Offline, Kokoro INT8)",
     lang: "en",
     gender: "female",
-    default: true,
+    provider: "kokoro",
   },
   {
     id: "kokoro:af_bella",
     label: "Bella (Offline, Kokoro INT8)",
     lang: "en",
     gender: "female",
+    provider: "kokoro",
   },
   {
     id: "kokoro:am_adam",
     label: "Adam (Offline, Kokoro INT8)",
     lang: "en",
     gender: "male",
+    provider: "kokoro",
   },
   {
     id: "kokoro:bf_emma",
     label: "Emma UK (Offline, Kokoro INT8)",
     lang: "en",
     gender: "female",
+    provider: "kokoro",
   },
   {
     id: "kokoro:hf_alpha",
     label: "Alpha HI (Offline, Kokoro INT8)",
     lang: "hi",
     gender: "female",
-    default: true,
+    provider: "kokoro",
   },
   {
     id: "orpheus:autumn",
@@ -145,12 +250,14 @@ function normalizeVoiceEntry(raw: Record<string, unknown>): TtsVoiceInfo | null 
   const short_label = typeof raw.short_label === "string" ? raw.short_label : undefined;
   const genderRaw = typeof raw.gender === "string" ? raw.gender.toLowerCase() : "";
   const gender: "female" | "male" = genderRaw.includes("male") && !genderRaw.includes("female") ? "male" : "female";
+  const provider = typeof raw.provider === "string" ? raw.provider : undefined;
   return {
     id,
     label,
     short_label,
     lang,
     gender,
+    provider,
     default: Boolean(raw.default),
   };
 }
@@ -745,7 +852,7 @@ export class UnifiedSpeechController {
       return p;
     };
 
-    // Sequential 2-chunk lookahead prefetch so Kokoro's single worker never starves chunk[0]
+    // Sequential 2-chunk lookahead prefetch so local TTS workers (Supertonic 3 / Kokoro) never starve chunk[0]
     let prefetchCursor = 1;
     let prefetchInFlight = false;
     const pumpLookahead = (currentIdx: number) => {

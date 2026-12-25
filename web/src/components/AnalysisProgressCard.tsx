@@ -47,8 +47,8 @@ const ANALYSIS_STAGES: StageDef[] = [
   {
     id: "narrating",
     threshold: 88,
-    labelEn: "Preparing Teacher Mode & Kokoro audio",
-    labelHi: "टीचर मोड और Kokoro ऑडियो तैयार किया जा रहा है",
+    labelEn: "Preparing Teacher Mode & offline audio",
+    labelHi: "टीचर मोड और ऑफ़लाइन ऑडियो तैयार किया जा रहा है",
   },
 ];
 

@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     TEMP_DIR: Path = Field(default_factory=_default_temp_dir)
     SESSION_TTL_SECONDS: int = Field(default=1800, ge=60)
     MAX_CONCURRENT_EXTRACTIONS: int = Field(default=1, ge=1, le=16)
-    TTS_PREFERRED_PROVIDER: Literal["auto", "kokoro", "groq", "edge"] = Field(
+    TTS_PREFERRED_PROVIDER: Literal["auto", "supertonic", "kokoro", "groq", "edge"] = Field(
         default="auto",
         description="Preferred primary TTS provider determined by hardware probe or user override",
     )

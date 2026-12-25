@@ -173,6 +173,7 @@ export interface TtsVoiceInfo {
   short_label?: string;
   lang: StudyLanguageCode;
   gender: "female" | "male";
+  provider?: string;
   default?: boolean;
 }
 

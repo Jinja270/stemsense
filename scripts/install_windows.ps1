@@ -11,13 +11,15 @@
       5. ML Models (DocLayout-YOLO ONNX + hardware-gated Kokoro-82M INT8 ONNX & voices)
       6. Desktop & Start Menu shortcuts pointing to Launch_STEMSense.bat
 
-    Supports flags: -DryRun, -CheckOnly, -SkipKokoro, -ForceKokoro, -InstallDir
+    Supports flags: -DryRun, -CheckOnly, -SkipSupertonic, -ForceSupertonic, -SkipKokoro, -ForceKokoro, -InstallDir
 #>
 
 [CmdletBinding()]
 param(
     [switch]$DryRun,
     [switch]$CheckOnly,
+    [switch]$SkipSupertonic,
+    [switch]$ForceSupertonic,
     [switch]$SkipKokoro,
     [switch]$ForceKokoro,
     [string]$InstallDir = ""
@@ -214,10 +216,12 @@ function Get-FallbackProbeJson {
         total_ram_gb       = $totalRamGb
         avail_ram_gb       = $availRamGb
         free_disk_gb       = $freeDiskGb
-        target_dir         = $TargetPath
-        kokoro_supported   = $supported
-        kokoro_tier        = $tier
-        reason             = $reason
+        target_dir           = $TargetPath
+        supertonic_supported = $supported
+        supertonic_tier      = $tier
+        kokoro_supported     = $supported
+        kokoro_tier          = $tier
+        reason               = $reason
         checks             = [ordered]@{
             arch_ok      = $archOk
             cpu_ok       = $cpuOk
@@ -519,8 +523,42 @@ if ((Test-Path $docLayoutDest) -or (Test-Path $docLayoutCacheDest)) {
 
 $probeJsonText = Invoke-HardwareProbe -PythonExe $detectedPython
 $probeObj = $probeJsonText | ConvertFrom-Json
-Write-Status "INFO" "Hardware probe result: tier=$($probeObj.kokoro_tier), kokoro_supported=$($probeObj.kokoro_supported)."
+$supertonicSupported = if ($null -ne $probeObj.supertonic_supported) { [bool]$probeObj.supertonic_supported } else { [bool]$probeObj.kokoro_supported }
+$supertonicTier = if ($probeObj.supertonic_tier) { $probeObj.supertonic_tier } else { $probeObj.kokoro_tier }
+Write-Status "INFO" "Hardware probe result: supertonic_tier=$supertonicTier, supertonic_supported=$supertonicSupported, tier=$($probeObj.kokoro_tier), kokoro_supported=$($probeObj.kokoro_supported)."
 Write-Status "INFO" $probeObj.reason
+
+if ($SkipSupertonic) {
+    Write-Status "SKIP" "Skipping Supertonic 3 pre-cache because -SkipSupertonic was specified."
+    Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "false" -Path $EnvFile
+} elseif ($supertonicSupported -or $ForceSupertonic) {
+    if ($ForceSupertonic -and -not $supertonicSupported) {
+        Write-Status "WARN" "Proceeding with Supertonic 3 pre-cache despite hardware check because -ForceSupertonic was specified."
+    }
+    if ($DryRun) {
+        Write-Status "DRY-RUN" "Would ensure supertonic, onnxruntime, soundfile packages are installed."
+        Write-Status "DRY-RUN" "Would pre-cache Supertonic 3 ONNX weights into the user cache and set SUPERTONIC_ENABLED=true in $EnvFile."
+    } else {
+        try {
+            & $detectedPython -m pip install supertonic onnxruntime soundfile
+            if ($LASTEXITCODE -ne 0) {
+                throw "pip install for supertonic failed."
+            }
+            & $detectedPython -c "from supertonic import TTS; TTS(model='supertonic-3', auto_download=True)"
+            if ($LASTEXITCODE -ne 0) {
+                throw "Supertonic 3 weight pre-cache failed."
+            }
+            Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "true" -Path $EnvFile
+            Write-Status "OK" "Supertonic 3 offline TTS weights cached."
+        } catch {
+            Write-Status "WARN" "Supertonic 3 setup failed ($($_.Exception.Message)). Falling back to Kokoro / cloud / Web Speech TTS."
+            Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "false" -Path $EnvFile
+        }
+    }
+} else {
+    Write-Status "SKIP" "Skipping Supertonic 3 pre-cache: $($probeObj.reason)"
+    Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "false" -Path $EnvFile
+}
 
 if ($SkipKokoro) {
     Write-Status "SKIP" "Skipping Kokoro-82M download because -SkipKokoro was specified."

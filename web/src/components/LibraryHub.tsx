@@ -235,8 +235,8 @@ export function LibraryHub({
     [onSpeak, screenReaderMode],
   );
   const [ttsHealth, setTtsHealth] = useState<TtsHealthState>({
-    label: "Kokoro Ready",
-    labelHi: "कोकोरो तैयार",
+    label: "TTS Ready",
+    labelHi: "TTS तैयार",
     provider: "unknown",
     online: true,
   });
@@ -260,7 +260,9 @@ export function LibraryHub({
       .then((data: { tts_effective_provider?: string } | null) => {
         if (!active || !data) return;
         const p = (data.tts_effective_provider || "").toLowerCase();
-        if (p === "kokoro") {
+        if (p === "supertonic") {
+          setTtsHealth({ label: "Supertonic Offline", labelHi: "सुपरटॉनिक ऑफ़लाइन", provider: "supertonic", online: true });
+        } else if (p === "kokoro") {
           setTtsHealth({ label: "Kokoro Offline", labelHi: "कोकोरो ऑफ़लाइन", provider: "kokoro", online: true });
         } else if (p === "groq") {
           setTtsHealth({ label: "Groq Cloud", labelHi: "ग्रोक क्लाउड", provider: "groq", online: true });

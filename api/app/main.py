@@ -221,7 +221,11 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
             + ([cfg.GROQ_API_KEY.strip()] if cfg.GROQ_API_KEY.strip() else [])
         )
     )
-    from api.app.tts.engine import get_effective_tts_provider, is_kokoro_runtime_ready
+    from api.app.tts.engine import (
+        get_effective_tts_provider,
+        is_kokoro_runtime_ready,
+        is_supertonic_runtime_ready,
+    )
 
     return {
         "status": "ok",
@@ -234,6 +238,7 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
         "groq_keys_configured": len(cfg_keys),
         "tts_preferred_provider": cfg.TTS_PREFERRED_PROVIDER,
         "tts_effective_provider": get_effective_tts_provider(cfg.TTS_PREFERRED_PROVIDER),
+        "supertonic_available": is_supertonic_runtime_ready(),
         "kokoro_available": is_kokoro_runtime_ready(),
     }
 
@@ -511,7 +516,18 @@ async def analyze_sample_endpoint(
 @app.get("/api/v1/tts/voices")
 def list_tts_voices_endpoint() -> dict[str, Any]:
     """Return curated English and Hindi neural TTS voices."""
-    return {"voices": list_supported_voices()}
+    from api.app.tts.engine import (
+        get_effective_tts_provider,
+        is_kokoro_runtime_ready,
+        is_supertonic_runtime_ready,
+    )
+
+    return {
+        "voices": list_supported_voices(),
+        "active_provider": get_effective_tts_provider(),
+        "supertonic_available": is_supertonic_runtime_ready(),
+        "kokoro_available": is_kokoro_runtime_ready(),
+    }
 
 
 @app.post("/api/v1/tutor/narrate")

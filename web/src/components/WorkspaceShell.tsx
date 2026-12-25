@@ -99,6 +99,7 @@ import {
   fetchTtsVoices,
   getDefaultVoice,
   getFirstSpeechChunk,
+  isLocalOfflineVoice,
   synthesizeSpeech,
   UnifiedSpeechController,
 } from "@/lib/ttsClient";
@@ -2126,14 +2127,14 @@ export function WorkspaceShell() {
     };
   }, [cancelPrefetch]);
 
-  // Sequential whole-book background audio warmer (Kokoro INT8 is local & unlimited).
+  // Sequential whole-book background audio warmer (Supertonic 3 / Kokoro INT8 are local & unlimited).
   // Walks page 2 -> 3 -> ... -> N (and current page's remaining blocks) strictly 1 request
   // at a time so it NEVER piles up behind live playback or triggers Browser Fallback.
   const warmedAudioPagesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const activeVoice = selectedVoice;
-    if (!activeVoice.startsWith("kokoro:")) return;
+    if (!isLocalOfflineVoice(activeVoice)) return;
     if (!bookSession || bookSession.totalPages < 1) return;
 
     let cancelled = false;
