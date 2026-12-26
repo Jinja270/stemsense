@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en" data-theme="standard">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>STEMSense — Live Judge Playground</title>
+  <meta name="description" content="Zero-install, offline-first interactive preview of STEMSense: clock-face diagram tours, Math Tree with exact Nemeth Braille, stereo Web Audio sonification, BANA Tactile SVG/BRF exporter, and live classroom sync." />
+  <link rel="icon" type="image/svg+xml" href="assets/stemsense-logo.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#sandbox" data-i18n="skipLink">Skip to interactive sandbox</a>
+
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <header class="top-header">
+    <div class="container toolbar">
+      <a class="brand" href="#top">
+        <img src="assets/stemsense-logo.svg" alt="STEMSense open-book logo" width="30" height="30" />
+        <span>STEMSense</span>
+        <span class="brand-sub" data-i18n="brandSub">Live Judge Playground</span>
+      </a>
+
+      <nav class="toolbar-controls" aria-label="Accessibility and language controls">
+        <div class="control-group" role="group" aria-label="Vision profile selector">
+          <button type="button" class="chip-btn" data-set-theme="standard" aria-pressed="true" data-i18n="themeStandard">Standard Paper</button>
+          <button type="button" class="chip-btn" data-set-theme="dark" aria-pressed="false" data-i18n="themeDark">Dark Anti-Glare</button>
+          <button type="button" class="chip-btn" data-set-theme="high-contrast" aria-pressed="false" data-i18n="themeHC">High Contrast</button>
+          <button type="button" class="chip-btn" data-set-theme="dyslexia" aria-pressed="false" data-i18n="themeDyslexia">Dyslexia &amp; ADHD</button>
+        </div>
+
+        <div class="control-group" role="group" aria-label="Interface language selector">
+          <button type="button" class="chip-btn" data-set-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="chip-btn" data-set-lang="hi" aria-pressed="false">हिन्दी</button>
+        </div>
+
+        <button type="button" class="sr-toggle" id="btn-sr-first" aria-pressed="false" data-i18n="srToggle">NVDA / JAWS Mode</button>
+      </nav>
+    </div>
+
+    <div class="sr-banner" id="sr-banner" hidden>
+      <div class="container" data-i18n="srBanner">
+        Screen-Reader First active: single-key tour shortcuts are remapped to Alt+Shift+1 / 2 / 3 / 5 so Browse Mode never collides. Auto-speech on step change is suppressed.
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container">
+        <span class="hero-eyebrow" data-i18n="heroEyebrow">GHCI 27 · Problem Statement 2 — Accessible Learning</span>
+        <h1 id="hero-title" data-i18n="heroTitle">Any STEM Textbook. Truly Accessible.</h1>
+        <p class="hero-lead" data-i18n="heroLead">
+          A zero-install, 100% client-side preview of STEMSense. Explore verified clock-face diagram tours, arrow-key Math Trees with exact Nemeth Braille, real-time stereo Web Audio sonification, BANA tactile SVG/.BRF exports, and live Teacher↔Student classroom sync.
+        </p>
+
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href="#sandbox" data-i18n="ctaSandbox">Try Interactive Sandbox ↓</a>
+          <a class="btn" href="https://github.com/Jinja270/stemsense/releases" target="_blank" rel="noopener noreferrer" data-i18n="ctaDownload">Download Windows Installer (v1.0.0 · 13.63 MB)</a>
+          <a class="btn" href="https://github.com/Jinja270/stemsense" target="_blank" rel="noopener noreferrer" data-i18n="ctaGithub">GitHub Repository</a>
+        </div>
+
+        <ul class="kpi-strip" aria-label="Verified repository metrics">
+          <li class="kpi-card">
+            <span class="kpi-value" data-i18n="kpi1Val">275 Pytest Specs</span>
+            <span class="kpi-label" data-i18n="kpi1Lab">21 modules (274 pass, 1 skipped offline)</span>
+          </li>
+          <li class="kpi-card">
+            <span class="kpi-value" data-i18n="kpi2Val">0 WCAG AA Violations</span>
+            <span class="kpi-label" data-i18n="kpi2Lab">23/23 Playwright accessibility specs</span>
+          </li>
+          <li class="kpi-card">
+            <span class="kpi-value" data-i18n="kpi3Val">42/42 STEM Pages</span>
+            <span class="kpi-label" data-i18n="kpi3Lab">OpenStax benchmark across 4 fields</span>
+          </li>
+          <li class="kpi-card">
+            <span class="kpi-value" data-i18n="kpi4Val">100% Offline Core</span>
+            <span class="kpi-label" data-i18n="kpi4Lab">Supertonic 3 · DocLayout-YOLO ONNX</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="sandbox-section" id="sandbox" aria-labelledby="sandbox-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="sandbox-heading" data-i18n="sandboxTitle">Interactive 5-Tab Live Sandbox</h2>
+          <p class="section-note" data-i18n="sandboxNote">Use Left / Right / Home / End on the tab bar. Runs 100% locally in your browser.</p>
+        </div>
+
+        <div class="tablist" role="tablist" aria-label="STEMSense interactive demos">
+          <button type="button" class="tab-btn" role="tab" id="tab-tour" aria-selected="true" aria-controls="panel-tour" tabindex="0">
+            <span class="tab-num" aria-hidden="true">1</span>
+            <span data-i18n="tab1">Diagram &amp; Guided Tour</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" id="tab-math" aria-selected="false" aria-controls="panel-math" tabindex="-1">
+            <span class="tab-num" aria-hidden="true">2</span>
+            <span data-i18n="tab2">Math Tree &amp; Nemeth</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" id="tab-sonify" aria-selected="false" aria-controls="panel-sonify" tabindex="-1">
+            <span class="tab-num" aria-hidden="true">3</span>
+            <span data-i18n="tab3">Stereo Sonification</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" id="tab-tactile" aria-selected="false" aria-controls="panel-tactile" tabindex="-1">
+            <span class="tab-num" aria-hidden="true">4</span>
+            <span data-i18n="tab4">BANA Tactile &amp; .BRF</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" id="tab-sync" aria-selected="false" aria-controls="panel-sync" tabindex="-1">
+            <span class="tab-num" aria-hidden="true">5</span>
+            <span data-i18n="tab5">Live Classroom Sync</span>
+          </button>
+        </div>
+
+        <!-- TAB 1: Diagram & Clock-Face Guided Tour -->
+        <section class="panel" role="tabpanel" id="panel-tour" aria-labelledby="tab-tour">
+          <div class="panel-head">
+            <div>
+              <h3 class="panel-title" data-i18n="t1Title">Verified Diagram &amp; Clock-Face Guided Tour</h3>
+              <p class="panel-desc" data-i18n="t1Desc">Step through spatial regions with clock-face cues and browser Web Speech narration.</p>
+            </div>
+            <div class="control-row">
+              <span class="badge-verified" id="tour-diagram-badge">VERIFIED · TIER 3</span>
+              <label for="tour-diagram-select" class="sr-only" data-i18n="t1DiagLabel">Diagram</label>
+              <select id="tour-diagram-select" class="select-input">
+                <option value="kirchhoff">Kirchhoff's Junction Rule</option>
+                <option value="interference">Wave Interference (Fig. 3.4)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="split-grid">
+            <div class="diagram-frame" id="tour-diagram-container"></div>
+
+            <div class="tour-panel">
+              <div class="narration-card">
+                <span class="clock-pill" id="tour-clock-pill">Center · 1/5</span>
+                <h4 class="narration-step-title" id="tour-step-title">Junction Node P</h4>
+                <p class="narration-text" id="tour-step-text"></p>
+              </div>
+
+              <div class="control-row">
+                <button type="button" class="btn btn-sm" id="btn-tour-prev"><span data-i18n="t1Prev">Prev</span> <span class="kbd" id="kbd-prev">1</span></button>
+                <button type="button" class="btn btn-sm" id="btn-tour-repeat"><span data-i18n="t1Repeat">Repeat</span> <span class="kbd" id="kbd-repeat">2</span></button>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-tour-next"><span data-i18n="t1Next">Next</span> <span class="kbd" id="kbd-next">3</span></button>
+                <button type="button" class="btn btn-sm" id="btn-tour-play"><span data-i18n="t1Play">Play Tour</span> <span class="kbd" id="kbd-play">5</span></button>
+                <button type="button" class="btn btn-sm" id="btn-tour-mute" data-i18n="t1Mute">Stop Speech</button>
+                <label class="checkbox-label" for="tour-speed">
+                  <span data-i18n="t1Speed">Speed</span>
+                  <select id="tour-speed" class="select-input">
+                    <option value="0.85">0.85×</option>
+                    <option value="1.0" selected>1.0×</option>
+                    <option value="1.25">1.25×</option>
+                    <option value="1.5">1.5×</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="shortcut-bar" id="tour-shortcut-hint">Shortcuts: 1 Prev · 2 Repeat · 3 Next · 5 Play/Pause</div>
+              <div class="status-line" id="speech-status" aria-live="polite"></div>
+              <ul class="tour-steps-list" id="tour-steps-list"></ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: Math Tree Explorer & Nemeth Braille -->
+        <section class="panel" role="tabpanel" id="panel-math" aria-labelledby="tab-math" hidden>
+          <div class="panel-head">
+            <div>
+              <h3 class="panel-title" data-i18n="t2Title">Interactive Math Tree Explorer &amp; Nemeth Braille</h3>
+              <p class="panel-desc" data-i18n="t2Desc">Navigate real AST nodes generated by api/app/accessibility/math_braille.py.</p>
+            </div>
+            <div class="control-row">
+              <label for="math-eq-select" class="sr-only" data-i18n="t2EqLabel">Equation</label>
+              <select id="math-eq-select" class="select-input">
+                <option value="kirchhoff">∑ I_in = ∑ I_out (Kirchhoff)</option>
+                <option value="refraction">BC = v₁τ (Refraction)</option>
+                <option value="integral">∫_a^b f(x) dx (Integral)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="math-explorer-zone" tabindex="0" aria-label="Math tree keyboard zone. Use arrow keys, Home, and Space.">
+            <div class="math-display-box">
+              <div id="math-display"></div>
+              <code id="math-latex-source" class="brf-code"></code>
+            </div>
+
+            <div class="control-row" style="margin-bottom:0.75rem;">
+              <button type="button" class="btn btn-sm" id="btn-math-into" data-i18n="t2Into">↓ Into</button>
+              <button type="button" class="btn btn-sm" id="btn-math-out" data-i18n="t2Out">↑ Out</button>
+              <button type="button" class="btn btn-sm" id="btn-math-prev" data-i18n="t2PrevSib">← Prev</button>
+              <button type="button" class="btn btn-sm" id="btn-math-next" data-i18n="t2NextSib">Next →</button>
+              <button type="button" class="btn btn-sm" id="btn-math-root" data-i18n="t2Root">Home Root</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-math-speak" data-i18n="t2Speak">Speak Node</button>
+            </div>
+
+            <nav class="breadcrumb-trail" id="math-breadcrumb" aria-label="Equation AST breadcrumb"></nav>
+
+            <div class="split-grid">
+              <div style="display:flex;flex-direction:column;gap:0.75rem;">
+                <div class="narration-card">
+                  <span class="clock-pill" id="math-node-role">expression · n_0</span>
+                  <p class="narration-text" id="math-node-speech"></p>
+                </div>
+
+                <div>
+                  <p class="section-note" style="font-weight:700;margin-bottom:0.35rem;" data-i18n="t2ChildrenLabel">Child Nodes (Click or press ↓)</p>
+                  <div class="tree-node-pills" id="math-children"></div>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:0.75rem;">
+                <div class="braille-box">
+                  <div class="braille-label">
+                    <span data-i18n="t2NemethLabel">Unicode Nemeth Braille (Exact Repo Output)</span>
+                    <button type="button" class="btn btn-sm" id="btn-copy-braille" data-i18n="t2Copy">Copy Braille</button>
+                  </div>
+                  <p class="braille-cells" id="math-nemeth-unicode"></p>
+                  <p class="brf-code" id="math-nemeth-brf"></p>
+                  <div class="status-line" id="math-copy-status" aria-live="polite"></div>
+                </div>
+
+                <div class="braille-box">
+                  <div class="braille-label">
+                    <span data-i18n="t2UebLabel">UEB Math Braille &amp; ASCII BRF</span>
+                  </div>
+                  <p class="braille-cells" style="font-size:1.05rem;" id="math-ueb-unicode"></p>
+                  <p class="brf-code" id="math-ueb-brf"></p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: Real-Time Stereo Web Audio Sonification -->
+        <section class="panel" role="tabpanel" id="panel-sonify" aria-labelledby="tab-sonify" hidden>
+          <div class="panel-head">
+            <div>
+              <h3 class="panel-title" data-i18n="t3Title">Real-Time Stereo Web Audio Sonification</h3>
+              <p class="panel-desc" data-i18n="t3Desc">Live browser synthesis via StereoPannerNode + lowpass triangle OscillatorNode (220–880 Hz, pan -0.8 to +0.8).</p>
+            </div>
+            <div class="control-row">
+              <label for="sonify-curve-select" class="sr-only" data-i18n="t3CurveLabel">Curve</label>
+              <select id="sonify-curve-select" class="select-input">
+                <option value="wave" data-i18n="t3CurveWave">Constructive vs. Destructive Waves</option>
+                <option value="parabola" data-i18n="t3CurvePara">Parabolic Curve (y = x²)</option>
+              </select>
+              <select id="sonify-speed-select" class="select-input" aria-label="Sonification speed">
+                <option value="normal" data-i18n="t3SpeedNormal">Normal (3.2 s)</option>
+                <option value="slow" data-i18n="t3SpeedSlow">Slow (6.0 s)</option>
+              </select>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-sonify-play" data-i18n="t3Play">Play Sweep</button>
+            </div>
+          </div>
+
+          <div class="sonify-stage" id="sonify-stage"></div>
+
+          <div class="sonify-metrics">
+            <div class="metric-tile">
+              <span class="label" data-i18n="t3Pitch">Pitch</span>
+              <span class="val" id="sonify-hz">440 Hz</span>
+            </div>
+            <div class="metric-tile">
+              <span class="label" data-i18n="t3Pan">Stereo Pan</span>
+              <span class="val" id="sonify-pan">-0.80</span>
+            </div>
+            <div class="metric-tile">
+              <span class="label" data-i18n="t3Progress">Sweep</span>
+              <span class="val" id="sonify-pct">0%</span>
+            </div>
+          </div>
+
+          <div class="pan-meter" aria-hidden="true">
+            <div class="pan-labels">
+              <span data-i18n="t3Left">L ◄ Stereo Sweep</span>
+              <span data-i18n="t3Right">Stereo Sweep ► R</span>
+            </div>
+            <div class="pan-track">
+              <div class="pan-thumb" id="pan-thumb"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: BANA Tactile SVG & .BRF Exporter -->
+        <section class="panel" role="tabpanel" id="panel-tactile" aria-labelledby="tab-tactile" hidden>
+          <div class="panel-head">
+            <div>
+              <h3 class="panel-title" data-i18n="t4Title">BANA Tactile SVG &amp; .BRF Exporter</h3>
+              <p class="panel-desc" data-i18n="t4Desc">Swell-paper high-contrast black-on-white tactile sheet with collision-free callouts and verified Braille legend.</p>
+            </div>
+            <div class="control-row">
+              <label for="tactile-preset-select" class="sr-only" data-i18n="t4PresetLabel">Preset</label>
+              <select id="tactile-preset-select" class="select-input">
+                <option value="kirchhoff">Kirchhoff's Junction Rule</option>
+                <option value="interference">Wave Interference</option>
+              </select>
+              <label for="tactile-size-select" class="sr-only" data-i18n="t4SizeLabel">Paper</label>
+              <select id="tactile-size-select" class="select-input">
+                <option value="letter">US Letter (8.5×11")</option>
+                <option value="a4">A4 (210×297 mm)</option>
+              </select>
+              <label class="checkbox-label"><input type="checkbox" id="tactile-dot-grid" checked /> <span data-i18n="t4DotGrid">Embosser dot grid</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="tactile-show-legend" checked /> <span data-i18n="t4ShowLegend">Braille legend layer</span></label>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-dl-svg" data-i18n="t4DlSvg">Download .svg</button>
+              <button type="button" class="btn btn-sm" id="btn-dl-brf" data-i18n="t4DlBrf">Download .brf</button>
+            </div>
+          </div>
+
+          <div class="split-grid">
+            <div class="tactile-preview-wrap" id="tactile-preview"></div>
+            <div style="display:flex;flex-direction:column;gap:0.75rem;">
+              <div class="status-line" id="tactile-status" aria-live="polite"></div>
+              <div class="table-scroll">
+                <table class="braille-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="t4ColKey">Key</th>
+                      <th data-i18n="t4ColLabel">Print Label</th>
+                      <th data-i18n="t4ColCode">Braille Code</th>
+                      <th data-i18n="t4ColUnicode">Unicode Braille</th>
+                      <th data-i18n="t4ColBrf">ASCII BRF</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tactile-legend-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 5: Live Classroom Sync Simulator -->
+        <section class="panel" role="tabpanel" id="panel-sync" aria-labelledby="tab-sync" hidden>
+          <div class="panel-head">
+            <div>
+              <h3 class="panel-title" data-i18n="t5Title">Live Classroom Sync Simulator (Teacher ↔ Student)</h3>
+              <p class="panel-desc" data-i18n="t5Desc">Independent accessibility profiles: Teacher moves never override Student theme or language.</p>
+            </div>
+            <div class="latency-pill"><span data-i18n="t5Latency">Measured Sync Latency</span>: <strong id="sync-latency-val">0.40 ms</strong></div>
+          </div>
+
+          <div class="equal-grid">
+            <!-- Teacher Panel (Standard Locked) -->
+            <div class="sync-pane pane-teacher" aria-label="Teacher control panel">
+              <div class="sync-pane-head">
+                <h3 data-i18n="t5TeacherTitle">Teacher Console (Locked Standard)</h3>
+                <span class="sync-role-badge">ROOM · 4821</span>
+              </div>
+              <div class="sync-card">
+                <p class="sync-card-title" id="sync-teacher-diag"></p>
+                <p class="sync-card-title" style="font-size:0.88rem;" id="sync-teacher-step-title"></p>
+                <p class="sync-card-body" id="sync-teacher-step-body"></p>
+              </div>
+              <div class="control-row">
+                <button type="button" class="sync-btn sync-btn-accent" id="btn-sync-next" data-i18n="t5NextStep">Next Step</button>
+                <button type="button" class="sync-btn" id="btn-sync-switch-diag" data-i18n="t5SwitchDiag">Switch Diagram</button>
+                <button type="button" class="sync-btn" id="btn-sync-quiz" data-i18n="t5PushQuiz">Push Live Quiz</button>
+              </div>
+              <p class="sync-card-body"><strong data-i18n="t5RepeatCount">Student Repeat Requests</strong>: <strong id="sync-repeat-count">0</strong></p>
+            </div>
+
+            <!-- Student Panel (Independent Profile) -->
+            <div class="sync-pane pane-student" id="sync-student-pane" data-student-theme="dark-hc" aria-label="Student live view">
+              <div class="sync-pane-head">
+                <h3 id="sync-student-title">Student View (Independent Profile)</h3>
+                <span class="sync-role-badge">STUDENT</span>
+              </div>
+
+              <div class="control-row">
+                <button type="button" class="sync-btn" id="btn-sync-st-theme">Standard Paper</button>
+                <button type="button" class="sync-btn" id="btn-sync-st-lang">हिन्दी</button>
+                <button type="button" class="sync-btn" id="btn-sync-explore" aria-pressed="false">Explore Independently</button>
+                <button type="button" class="sync-btn sync-btn-accent" id="btn-sync-req-repeat">Request Repeat</button>
+              </div>
+
+              <div class="sync-buffer-banner" id="sync-buffer-banner" hidden>
+                <span id="sync-buffer-text">Teacher moved to Step 2</span>
+                <button type="button" class="sync-btn sync-btn-accent" id="btn-sync-banner-resync">Re-Sync to Teacher</button>
+              </div>
+
+              <div class="sync-card">
+                <p class="sync-card-title" id="sync-student-diag"></p>
+                <p class="sync-card-title" style="font-size:0.88rem;" id="sync-student-step-title"></p>
+                <p class="sync-card-body" id="sync-student-step-body"></p>
+              </div>
+
+              <div class="sync-quiz-box" id="sync-quiz-box" hidden>
+                <strong id="sync-quiz-heading">Live Teacher Quiz</strong>
+                <p id="sync-quiz-text" style="margin:0.35rem 0;"></p>
+                <div class="control-row">
+                  <button type="button" class="sync-btn sync-btn-accent" id="btn-sync-quiz-ans">Reveal Answer</button>
+                  <span id="sync-quiz-ans" style="font-weight:700;"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="pipeline-section" aria-labelledby="pipeline-heading">
+      <div class="container">
+        <h2 id="pipeline-heading" style="margin:0;font-size:1.25rem;font-weight:800;" data-i18n="pipeTitle">4-Stage Deterministic Offline Pipeline</h2>
+        <ol class="pipeline-grid">
+          <li class="pipeline-step">
+            <span class="step-tag" data-i18n="p1Tag">Stage 1 · Ingest</span>
+            <h3 data-i18n="p1Title">Multi-Format Ingest</h3>
+            <p data-i18n="p1Desc">300-DPI OpenStax/NCERT PDFs &amp; photos with PyMuPDF anchoring.</p>
+          </li>
+          <li class="pipeline-step">
+            <span class="step-tag" data-i18n="p2Tag">Stage 2 · Layout</span>
+            <h3 data-i18n="p2Title">DocLayout-YOLO ONNX</h3>
+            <p data-i18n="p2Desc">Class 8 isolate_formula routing with deterministic PyMuPDF fallback.</p>
+          </li>
+          <li class="pipeline-step">
+            <span class="step-tag" data-i18n="p3Tag">Stage 3 · Verify</span>
+            <h3 data-i18n="p3Title">3-Tier Safety Gate</h3>
+            <p data-i18n="p3Desc">Syntax (latex2mathml), symbolic (SymPy), and graph-edge repair.</p>
+          </li>
+          <li class="pipeline-step">
+            <span class="step-tag" data-i18n="p4Tag">Stage 4 · Output</span>
+            <h3 data-i18n="p4Title">Supertonic 3 / Multimodal</h3>
+            <p data-i18n="p4Desc">Supertonic 3 → Kokoro-82M → Groq Orpheus → Edge Neural → Web Speech, Math Tree, Audio &amp; BANA SVG.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p style="margin:0;" data-i18n="footerText">Built for AnitaB.org India GHCI 27 Hackathon · Open-source MIT · Zero external CDNs or API keys required in this playground.</p>
+      <div class="footer-links">
+        <a href="https://github.com/Jinja270/stemsense/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerInstaller">Releases (v1.0.0)</a>
+        <a href="https://github.com/Jinja270/stemsense" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">Source Code</a>
+        <a href="https://github.com/Jinja270/stemsense/blob/main/docs/NVDA_JAWS_GUIDE.md" target="_blank" rel="noopener noreferrer" data-i18n="footerGuide">NVDA / JAWS Guide</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

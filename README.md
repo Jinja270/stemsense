@@ -1,6 +1,9 @@
 # STEMSense
 
 [![CI](https://github.com/Jinja270/stemsense/actions/workflows/ci.yml/badge.svg)](https://github.com/Jinja270/stemsense/actions/workflows/ci.yml)
+[![Try Live Judge Playground](https://img.shields.io/badge/Live_Judge_Playground-Try_Now-0F4C3A?style=flat-square)](https://jinja270.github.io/stemsense/)
+
+> **Zero-Install Demo:** [Try the Live Judge Playground](https://jinja270.github.io/stemsense/) — 100% client-side interactive preview (Clock-Face Tours, Math Tree + Nemeth Braille, Stereo Sonification, BANA Tactile SVG/`.BRF`, and Live Classroom Sync).
 
 **Blind-first, multilingual accessible STEM textbook reader** built for AnitaB.org India GHCI 27 Hackathon (Problem Statement 2 — Accessible Learning).
 
