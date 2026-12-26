@@ -8,6 +8,7 @@ import re
 from typing import Any
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import PlainTextResponse, Response
@@ -26,6 +27,7 @@ from api.app.ingest.multi_format import (
     SUPPORTED_MULTI_EXTS,
     fetch_url_html_safe,
     parse_multi_format_bytes,
+    sanitize_upload_filename,
 )
 from api.app.storage.db import (
     backup_database,
@@ -249,7 +251,7 @@ async def api_import_multi_format(
     file: UploadFile = File(...),
     lang: str = Form(default="en"),
 ) -> dict[str, Any]:
-    filename = file.filename or "document.txt"
+    filename = sanitize_upload_filename(file.filename, default="document.txt")
     ext = Path(filename).suffix.lower()
     if ext not in SUPPORTED_MULTI_EXTS:
         raise HTTPException(
@@ -261,7 +263,17 @@ async def api_import_multi_format(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     try:
         doc = parse_multi_format_bytes(data, filename=filename, lang=lang)
-    except (zipfile.BadZipFile, ET.ParseError, KeyError, OSError, UnicodeDecodeError, ValueError) as exc:
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        zlib.error,
+        RuntimeError,
+        ET.ParseError,
+        KeyError,
+        OSError,
+        UnicodeDecodeError,
+        ValueError,
+    ) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Could not parse uploaded file. The document may be corrupted or invalid.",
@@ -294,7 +306,17 @@ def api_import_url(payload: ImportUrlRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail="Could not fetch URL.") from exc
     try:
         doc = parse_multi_format_bytes(raw, filename=fname, lang=payload.lang)
-    except (zipfile.BadZipFile, ET.ParseError, KeyError, OSError, UnicodeDecodeError, ValueError) as exc:
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        zlib.error,
+        RuntimeError,
+        ET.ParseError,
+        KeyError,
+        OSError,
+        UnicodeDecodeError,
+        ValueError,
+    ) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Could not parse fetched document content.",
@@ -312,7 +334,8 @@ def api_import_url(payload: ImportUrlRequest) -> dict[str, Any]:
 
 @router.post("/api/v1/sessions/import-html")
 def api_import_html(payload: ImportHtmlRequest) -> dict[str, Any]:
-    safe_name = f"{payload.title[:48].strip().replace(' ', '_') or 'web_article'}.html"
+    safe_stem = sanitize_upload_filename(payload.title[:48].strip().replace(" ", "_"), default="web_article")
+    safe_name = f"{safe_stem}.html"
     try:
         doc = parse_multi_format_bytes(payload.html.encode("utf-8"), filename=safe_name, lang=payload.lang)
     except (ValueError, UnicodeDecodeError) as exc:

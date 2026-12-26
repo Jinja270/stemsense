@@ -1,8 +1,10 @@
 # STEMSense
 
+[![CI](https://github.com/Jinja270/stemsense/actions/workflows/ci.yml/badge.svg)](https://github.com/Jinja270/stemsense/actions/workflows/ci.yml)
+
 **Blind-first, multilingual accessible STEM textbook reader** built for AnitaB.org India GHCI 27 Hackathon (Problem Statement 2 — Accessible Learning).
 
-STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboard-controlled, voice-guided learning workspace with verified equations, clock-face spatial diagram tours, synchronized word highlighting, adaptive low-vision profiles, offline study-pack exports, and a smartphone swipe-tour remote companion.
+STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboard-controlled, voice-guided learning workspace with verified equations, clock-face spatial diagram tours, synchronized word highlighting, adaptive low-vision profiles, offline study-pack exports, live classroom sync, and a smartphone swipe-tour remote companion.
 
 ---
 
@@ -10,22 +12,22 @@ STEMSense converts real OpenStax & NCERT PDFs and textbook photos into a keyboar
 
 ```mermaid
 flowchart LR
-  A["PDF / Image Ingest & PyMuPDF Anchoring"] --> B["DocLayout-YOLO Segmentation (300 DPI)"]
+  A["PDF / Image Ingest & PyMuPDF Anchoring"] --> B["DocLayout-YOLO ONNX (isolate_formula + PyMuPDF Fallback)"]
   B --> C["Tier 1-3 Verification Gate (Syntax / SymPy / Graph)"]
   C --> D["SSE Progressive Streaming (block_ready)"]
-  D --> E["Kokoro-82M INT8 TTS (Cloud Failover)"]
+  D --> E["Supertonic 3 ONNX TTS (Kokoro -> Orpheus -> Edge -> Web Speech)"]
   D --> F["Interactive Math Tree & Nemeth / UEB Braille"]
   D --> G["Web Audio Diagram Sonification"]
   D --> H["BANA Tactile SVG (Swell-Paper + Braille)"]
-  D --> I["NVDA & JAWS Screen-Reader First Mode"]
+  D --> I["NVDA & JAWS Mode + Live Classroom Sync"]
 ```
 
 ---
 
 ## Verified Engineering Proof
-- **Backend tests:** `238` pytest tests **PASS** (`.venv\Scripts\pytest -q`, including installer, SSE streaming, caption fallback, adversarial fuzz resilience, BANA Tactile SVG generation, fresh-clone parity with zero `models/` or `data/ncert/`, and session path-traversal security tests).
-- **Accessibility & E2E audit:** `22/22` Playwright tests **PASS** (`0` WCAG 2.2 AA violations across all 8 vision/accessibility themes, open modals, and `320×640` 400%-zoom reflow — `6/6` `test:a11y`, `1/1` `keyboard.spec.ts`, `1/1` `screenreader.spec.ts`, `14/14` `wcag_matrix.spec.ts`).
-- **Frontend quality:** `0` ESLint errors, `0` TypeScript errors (`tsc --noEmit`), clean production build (`next build`)
+- **Backend tests:** `275` passed across `21` modules (`.venv\Scripts\pytest -q` default env: `275 passed`; `STEMSENSE_DISABLE_YOLO=1`: `274 passed, 1 skipped` — including `tests/test_hardening.py`, installer, SSE streaming, Supertonic 3 fallback chain, DocLayout-YOLO ONNX, Live Classroom Sync rooms, caption fallback, adversarial fuzz resilience, BANA Tactile SVG generation, fresh-clone parity with `STEMSENSE_DISABLE_YOLO=1` and zero `models/` or `data/ncert/`, and session path-traversal security tests).
+- **Accessibility & E2E audit:** `23/23` Playwright tests **PASS** (`0` WCAG 2.2 AA violations across all 8 vision/accessibility themes, open modals, Classroom Sync, and `320×640` 400%-zoom reflow — `6/6` `test:a11y`, `1/1` `keyboard.spec.ts`, `1/1` `screenreader.spec.ts`, `14/14` `wcag_matrix.spec.ts`, `1/1` `classroom_sync.spec.ts`).
+- **Frontend quality:** `0` ESLint errors, `0` TypeScript errors (`tsc --noEmit`), clean production build (`next build`) — enforced on `push`/`pull_request` to `main` via `.github/workflows/ci.yml`.
 - **Live SSE streaming:** First `block_ready` delivered in **`3.08 s`** on uncached OpenStax Wave Optics page 3 (`13.31 s` total); cached SSE replay **`< 100 ms`**
 - **OpenStax 42-page benchmark:** `453` blocks, `70` diagrams, `247` Guided Tour steps, `42/42` narration ok, `0` crashes/truncations (`reports/openstax_full_benchmark.md`)
 
@@ -56,13 +58,14 @@ flowchart LR
 ---
 
 ## Key Features
-- **300-DPI Ingestion & Layout Segmentation (`api/app/ingest/`)**: Extracts text, diagrams, equations, and tables from PDFs/images without dropping visual figures.
+- **300-DPI Ingestion & DocLayout-YOLO ONNX Segmentation (`api/app/ingest/layout.py`)**: Extracts text, diagrams, equations, and tables from PDFs/images using **DocLayout-YOLO ONNX** (DocStructBench 10-class model, routing class `8` `isolate_formula` directly to equations) with automatic deterministic **PyMuPDF fallback** when weights are absent or `STEMSENSE_DISABLE_YOLO=1` (and PDF vector-cluster coverage checks so missed diagrams are never dropped).
 - **Multimodal Extraction + 3-Tier Verification (`api/app/extract/`, `api/app/verify/`)**: Uses Groq vision extraction (with multi-key pool rotation, `Retry-After` backoff, and equation token optimization) plus deterministic syntax (`latex2mathml`), symbolic (`sympy` / `latex2sympy2` with Tier-2 support for physics/Dirac LaTeX macros), and structural checks (including automatic dangling graph-edge repair and summary synthesis).
 - **Bilingual Teacher Mode & Clock-Face Guided Tours (`api/app/tutor/`)**: Generates simplified narration leading with macro shape and clock-face positions (`center`, `12 o'clock`, `3 o'clock`, etc.), compact retry/fallback protection against empty LLM narration, plus interactive **Equation Drill-Down**.
-- **Hardware-Aware Adaptive TTS (`scripts/hardware_probe.py`, `api/app/tts/`)**:
+- **Live Classroom Sync (`api/app/rooms.py`, `web/src/components/ClassroomStudentBar.tsx`)**: Ephemeral in-memory 4-digit Teacher → Student WebSocket rooms (`POST /api/rooms`, `GET /api/rooms/{code}`, `WS /ws/rooms/{code}`) with zero stored student identities/PII, 2-hour idle TTL, max 200 concurrent rooms, and 64 KB frame caps. Students can toggle **Explore Independently / Re-Sync to Teacher** (buffering updates and pausing sync announcements while exploring), send **Request Repeat**, and open teacher-pushed quizzes. Bind to local school Wi-Fi with `Launch_STEMSense.bat --lan` (or `STEMSENSE_LAN_HOST=1`); default stays `127.0.0.1`.
+- **Hardware-Aware Adaptive TTS (`api/app/tts/supertonic_engine.py`, `api/app/tts/engine.py`, `scripts/hardware_probe.py`)**:
+  - **Primary offline neural TTS:** **Supertonic 3 ONNX** (`supertonic>=1.3.1`, 44.1 kHz, 10 voice presets `F1`–`F5` / `M1`–`M5`, `0.75–2.0×` speed, `auto_download=False` for fresh-clone parity, 31 native languages including English and Hindi).
+  - **Automatic fallback chain:** **Supertonic 3** → **Kokoro-82M INT8** (optional local offline fallback; measured **`RTF = 0.392`**, ~2.55× faster than real-time on Intel i9-13900H) → **Groq Orpheus** (`canopylabs/orpheus-v1-english`, English only with in-memory rate-limit circuit breaker) → **Edge Neural** (`edge-tts`, also the direct default for the 6 regional Indian languages outside Supertonic 3's native set). On low-spec PCs, the Windows installer (`scripts/install_windows.ps1`) sets `TTS_FALLBACK=web_speech` to recommend **Web Speech** fallback.
   - 2-stage hardware probe (`Stage 1` CPU/RAM/disk pre-check + `Stage 2` live Kokoro INT8 RTF calibration).
-  - Measured **`RTF = 0.392`** (~2.55× faster than real-time on Intel i9-13900H) for offline **Kokoro-82M INT8**.
-  - Automatic **Cloud Groq Orpheus + Edge Neural** failover for older school PCs.
   - Up to **`2.0×` live playback** with 1-block-ahead TTS audio prefetch, ALL-CAPS speech normalization, user Pronunciation Dictionary, and downloadable MP3 page audio.
 - **Accessibility & Multilingual Delivery**:
   - **8 Indian study/voice languages:** English, Hindi, Tamil, Telugu, Malayalam, Bengali, Marathi, and Kannada.
@@ -101,7 +104,7 @@ Generated by `scripts/benchmark_ncert.py` → `reports/ncert_benchmark.md`:
 ### One-Click Windows Installer
 - **Automated bootstrap (`Install_STEMSense.bat` -> `scripts/install_windows.ps1`):** Double-click `Install_STEMSense.bat` (keyboard & screen-reader accessible, idempotent, resumable). Automatically installs or verifies Python 3.11/3.12, Node.js LTS (>= 20), a dedicated **Chrome for Testing** binary in `runtime/chrome/chrome-win64/chrome.exe` (automatically discovered by `launch_stemsense.py`), backend `.venv`, frontend build, and DocLayout-YOLO weights.
 - **Hardware-gated Kokoro TTS detection:** Runs `scripts/hardware_probe.py --installer-check` (OS arch, CPU cores, AVX2 SIMD, RAM, free disk) to choose `optimal` / `compatible` offline **Kokoro-82M INT8** (`KOKORO_ENABLED=true`) or automatic `fallback_recommended` Web Speech fallback (`KOKORO_ENABLED=false`, `TTS_FALLBACK=web_speech`). Supports `-DryRun`, `-CheckOnly`, `-SkipKokoro`, `-ForceKokoro`, and `-InstallDir`.
-- **Launch:** Double-click `Launch_STEMSense.bat` to open STEMSense as a standalone **Chromium `--app` desktop window** (automatically shuts down `:8000` and `:3000` on close). Use `Launch_STEMSense.bat --console` for logs or `--print-browser` to inspect the detected browser path.
+- **Launch:** Double-click `Launch_STEMSense.bat` to open STEMSense as a standalone **Chromium `--app` desktop window** (automatically shuts down `:8000` and `:3000` on close). Use `Launch_STEMSense.bat --console` for logs, `--lan` (or `STEMSENSE_LAN_HOST=1`) to bind `0.0.0.0` for trusted classroom Wi-Fi / LAN sync, or `--print-browser` to inspect the detected browser path.
 - **Native `.exe` wrapper:** Ready-to-compile Inno Setup script at `packaging/stemsense.iss`.
 
 ### NVDA & JAWS Screen-Reader Support
@@ -153,6 +156,7 @@ node scripts/capture_pitch_screenshots.mjs
 - `POST /api/v1/tutor/narrate` · `POST /api/v1/tutor/narrate-page` · `POST /api/v1/tutor/ask` · `POST /api/v1/tutor/quiz` · `POST /api/v1/tutor/dictate-math`
 - `POST /api/v1/stt/transcribe`
 - `GET /api/v1/tactile/lan-ip` · `POST /api/v1/tactile/sync` · `GET /api/v1/tactile/{pair_code}`
+- `POST /api/rooms` · `GET /api/rooms/{code}` · `WS /ws/rooms/{code}`
 
 ---
 

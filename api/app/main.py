@@ -897,8 +897,13 @@ async def dictate_math_endpoint(
     spoken = payload.spoken_text.strip()
     fallback_latex = _fallback_spoken_to_latex(spoken)
 
-    explicit_key = cfg.GROQ_API_KEY.strip() or None
-    pool_keys = available_keys(cfg.GROQ_TUTOR_MODEL, explicit_key=explicit_key) or get_configured_keys()
+    explicit_key = cfg.GROQ_API_KEY.strip()
+    if not explicit_key and not cfg.GROQ_API_KEYS.strip():
+        return {"latex": fallback_latex, "spoken": spoken, "source": "deterministic"}
+    pool_keys = (
+        available_keys(cfg.GROQ_TUTOR_MODEL, explicit_key=explicit_key or None)
+        or get_configured_keys(explicit_key=explicit_key or None)
+    )
     if not pool_keys:
         return {"latex": fallback_latex, "spoken": spoken, "source": "deterministic"}
 

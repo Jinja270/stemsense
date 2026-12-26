@@ -234,6 +234,15 @@ def _extract_html(data: bytes) -> tuple[str, list[list[dict[str, str]]]]:
     return title or "Web Article", _chunk_blocks_into_pages(blocks)
 
 
+def sanitize_upload_filename(raw_name: str | None, default: str = "document.txt") -> str:
+    """Strip directory traversal, path separators, and null bytes from an uploaded filename."""
+    cleaned = (raw_name or "").replace("\\", "/").replace("\x00", "")
+    base = Path(cleaned).name.replace("..", "").strip(" .")
+    if not base or base in {"/", "\\"}:
+        return default
+    return base
+
+
 def _extract_archive_images(data: bytes, prefix_hints: tuple[str, ...], limit: int = 8) -> list[dict[str, str]]:
     """Extract embedded raster images from EPUB/DOCX/PPTX ZIP archives as data URLs."""
     images: list[dict[str, str]] = []
@@ -245,6 +254,9 @@ def _extract_archive_images(data: bytes, prefix_hints: tuple[str, ...], limit: i
                 if not low.endswith(valid_exts):
                     continue
                 if prefix_hints and not any(h in low for h in prefix_hints):
+                    continue
+                info = zf.getinfo(name)
+                if info.file_size < 1024 or info.file_size > 2_500_000:
                     continue
                 raw = zf.read(name)
                 if len(raw) < 1024 or len(raw) > 2_500_000:
@@ -267,7 +279,8 @@ def _extract_archive_images(data: bytes, prefix_hints: tuple[str, ...], limit: i
 
 def parse_multi_format_bytes(data: bytes, filename: str, lang: str = "en") -> dict[str, Any]:
     """Parse EPUB/DOCX/PPTX/HTML/MD/TXT bytes into a STEMSense DocumentAnalysisResponse dict."""
-    ext = Path(filename or "doc.txt").suffix.lower()
+    filename = sanitize_upload_filename(filename, default="document.txt")
+    ext = Path(filename).suffix.lower()
     embedded_images: list[dict[str, str]] = []
     if ext == ".epub":
         title, raw_pages = _extract_epub(data)

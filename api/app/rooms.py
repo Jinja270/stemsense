@@ -42,6 +42,18 @@ MAX_QUIZ_TEXT_LEN = 2000
 MAX_QUIZ_OPTIONS = 6
 MAX_NODE_PATH_LEN = 64
 
+_SCRIPT_STYLE_BLOCK_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?>")
+_CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _sanitize_room_text(value: str) -> str:
+    """Strip HTML/script tags and control characters while keeping plain math text intact."""
+    cleaned = _CTRL_CHAR_RE.sub("", value)
+    cleaned = _SCRIPT_STYLE_BLOCK_RE.sub("", cleaned)
+    cleaned = _HTML_TAG_RE.sub("", cleaned)
+    return cleaned.strip()
+
 WS_CLOSE_INVALID = 4400
 WS_CLOSE_UNAUTHORIZED = 4403
 WS_CLOSE_NOT_FOUND = 4404
@@ -180,7 +192,7 @@ def _normalize_optional_str(value: Any, max_len: int = MAX_FIELD_STR_LEN) -> str
         return None
     if not isinstance(value, str):
         raise ValueError("Expected string or null.")
-    trimmed = value.strip()
+    trimmed = _sanitize_room_text(value)
     if not trimmed:
         return None
     if len(trimmed) > max_len:
@@ -202,7 +214,7 @@ def _normalize_node_path(value: Any) -> str | list[str | int] | None:
     if value is None:
         return None
     if isinstance(value, str):
-        trimmed = value.strip()
+        trimmed = _sanitize_room_text(value)
         return trimmed[:MAX_FIELD_STR_LEN] if trimmed else None
     if isinstance(value, list) and len(value) <= MAX_NODE_PATH_LEN:
         normalized: list[str | int] = []
@@ -212,7 +224,7 @@ def _normalize_node_path(value: Any) -> str | list[str | int] | None:
             if isinstance(item, int):
                 normalized.append(item)
             elif isinstance(item, str):
-                normalized.append(item[:64])
+                normalized.append(_sanitize_room_text(item)[:64])
             else:
                 raise ValueError("Invalid math_node_path element.")
         return normalized
@@ -223,7 +235,10 @@ def _normalize_quiz(raw_quiz: Any) -> dict[str, Any]:
     if not isinstance(raw_quiz, dict):
         raise ValueError("Quiz payload must be a JSON object.")
     question = raw_quiz.get("question")
-    if not isinstance(question, str) or not question.strip():
+    if not isinstance(question, str):
+        raise ValueError("Quiz 'question' must be a non-empty string.")
+    clean_question = _sanitize_room_text(question)
+    if not clean_question:
         raise ValueError("Quiz 'question' must be a non-empty string.")
 
     raw_options = raw_quiz.get("options")
@@ -231,9 +246,12 @@ def _normalize_quiz(raw_quiz: Any) -> dict[str, Any]:
         raise ValueError(f"Quiz 'options' must be a list of 2 to {MAX_QUIZ_OPTIONS} strings.")
     options: list[str] = []
     for opt in raw_options:
-        if not isinstance(opt, str) or not opt.strip():
+        if not isinstance(opt, str):
             raise ValueError("Each quiz option must be a non-empty string.")
-        options.append(opt.strip()[:MAX_QUIZ_TEXT_LEN])
+        clean_opt = _sanitize_room_text(opt)
+        if not clean_opt:
+            raise ValueError("Each quiz option must be a non-empty string.")
+        options.append(clean_opt[:MAX_QUIZ_TEXT_LEN])
 
     correct_index = raw_quiz.get("correct_index")
     if correct_index is not None:
@@ -246,17 +264,17 @@ def _normalize_quiz(raw_quiz: Any) -> dict[str, Any]:
     if explanation is not None:
         if not isinstance(explanation, str):
             raise ValueError("Quiz 'explanation' must be a string.")
-        explanation = explanation.strip()[:MAX_QUIZ_TEXT_LEN]
+        explanation = _sanitize_room_text(explanation)[:MAX_QUIZ_TEXT_LEN]
 
     quiz_id = raw_quiz.get("id")
-    if not isinstance(quiz_id, str) or not quiz_id.strip():
+    if not isinstance(quiz_id, str) or not _sanitize_room_text(quiz_id):
         quiz_id = secrets.token_hex(6)
     else:
-        quiz_id = quiz_id.strip()[:64]
+        quiz_id = _sanitize_room_text(quiz_id)[:64]
 
     return {
         "id": quiz_id,
-        "question": question.strip()[:MAX_QUIZ_TEXT_LEN],
+        "question": clean_question[:MAX_QUIZ_TEXT_LEN],
         "options": options,
         "correct_index": correct_index,
         "explanation": explanation or "",
@@ -592,7 +610,11 @@ class ClassroomRoomManager:
                 initial_sync = {}
                 initial_tally = {}
             elif normalized_role == "teacher" and (
-                not token or not secrets.compare_digest(token, room.teacher_token)
+                not token
+                or not secrets.compare_digest(
+                    token.encode("utf-8"),
+                    room.teacher_token.encode("utf-8"),
+                )
             ):
                 reject_code = WS_CLOSE_UNAUTHORIZED
                 reject_reason = "Unauthorized"

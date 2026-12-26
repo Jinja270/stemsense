@@ -17,6 +17,7 @@ from api.app.accessibility.math_braille import (
 )
 
 _MATH_HINT_RE = re.compile(r"(\\[a-zA-Z]+|[\^_{}=<>±×÷√∫∑])")
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def _to_tactile_braille(text: str) -> tuple[str, str]:
@@ -221,10 +222,14 @@ def generate_bana_tactile_svg(
     cx = margin + art_w * 0.50
     cy = diagram_top + diagram_h * 0.50
 
-    clean_title = (title or "").strip() or "STEM Diagram"
+    clean_title = _XML_CTRL_RE.sub("", title or "").strip() or "STEM Diagram"
     title_braille, title_code = _to_tactile_braille(clean_title)
     safe_labels = labels if isinstance(labels, list) else []
-    clean_labels = [str(lbl).strip() for lbl in safe_labels if lbl is not None and str(lbl).strip()][:10]
+    clean_labels = [
+        cleaned
+        for lbl in safe_labels
+        if lbl is not None and (cleaned := _XML_CTRL_RE.sub("", str(lbl)).strip())
+    ][:10]
     effective_labels = clean_labels if clean_labels else ["Main structure"]
 
     uid_seed = f"{canonical_size}|{clean_title}|{'|'.join(effective_labels)}|{include_braille_legend}"
