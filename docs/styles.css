@@ -483,7 +483,12 @@ a:hover {
 /* Main Sandbox Tabs */
 .sandbox-section {
   padding-block: 1.4rem 2rem;
-  scroll-margin-top: 5.5rem;
+  scroll-margin-top: 7.5rem;
+}
+
+#sandbox-heading,
+[role="tabpanel"] {
+  scroll-margin-top: 7.5rem;
 }
 
 .section-header {
@@ -611,6 +616,10 @@ a:hover {
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
   gap: 1rem;
   align-items: start;
+}
+
+.tactile-split {
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
 }
 
 .equal-grid {
@@ -990,6 +999,15 @@ a:hover {
   word-break: keep-all;
 }
 
+@media (min-width: 720px) {
+  .braille-table th,
+  .braille-table td:nth-child(2),
+  .braille-table td:nth-child(3),
+  .braille-table td:nth-child(5) {
+    white-space: nowrap;
+  }
+}
+
 .braille-table th {
   background: var(--bg-plate);
   font-weight: 800;
@@ -1102,6 +1120,12 @@ a:hover {
   margin: 0;
   font-size: 0.86rem;
   color: var(--pane-muted);
+}
+
+.sync-action-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
 }
 
 .sync-btn {
@@ -1250,6 +1274,19 @@ a:hover {
   .split-grid,
   .equal-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .theme-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .theme-group .chip-btn {
+    text-align: center;
+    justify-content: center;
   }
 }
 

@@ -22,7 +22,7 @@
       </a>
 
       <nav class="toolbar-controls" aria-label="Accessibility and language controls">
-        <div class="control-group" role="group" aria-label="Vision profile selector">
+        <div class="control-group theme-group" role="group" aria-label="Vision profile selector">
           <button type="button" class="chip-btn" data-set-theme="standard" aria-pressed="true" data-i18n="themeStandard">Standard Paper</button>
           <button type="button" class="chip-btn" data-set-theme="dark" aria-pressed="false" data-i18n="themeDark">Dark Anti-Glare</button>
           <button type="button" class="chip-btn" data-set-theme="high-contrast" aria-pressed="false" data-i18n="themeHC">High Contrast</button>
@@ -223,9 +223,11 @@
                 <div class="braille-box">
                   <div class="braille-label">
                     <span data-i18n="t2UebLabel">UEB Math Braille &amp; ASCII BRF</span>
+                    <button type="button" class="btn btn-sm" id="btn-copy-ueb" data-i18n="t2Copy">Copy Braille</button>
                   </div>
                   <p class="braille-cells" style="font-size:1.05rem;" id="math-ueb-unicode"></p>
                   <p class="brf-code" id="math-ueb-brf"></p>
+                  <div class="status-line" id="math-ueb-copy-status" aria-live="polite"></div>
                 </div>
               </div>
             </div>
@@ -306,7 +308,7 @@
             </div>
           </div>
 
-          <div class="split-grid">
+          <div class="split-grid tactile-split">
             <div class="tactile-preview-wrap" id="tactile-preview"></div>
             <div style="display:flex;flex-direction:column;gap:0.75rem;">
               <div class="status-line" id="tactile-status" aria-live="polite"></div>
@@ -365,11 +367,15 @@
                 <span class="sync-role-badge">STUDENT</span>
               </div>
 
-              <div class="control-row">
-                <button type="button" class="sync-btn" id="btn-sync-st-theme">Standard Paper</button>
-                <button type="button" class="sync-btn" id="btn-sync-st-lang">हिन्दी</button>
-                <button type="button" class="sync-btn" id="btn-sync-explore" aria-pressed="false">Explore Independently</button>
-                <button type="button" class="sync-btn sync-btn-accent" id="btn-sync-req-repeat">Request Repeat</button>
+              <div class="sync-action-stack">
+                <div class="control-row">
+                  <button type="button" class="sync-btn" id="btn-sync-st-theme">Switch: Paper</button>
+                  <button type="button" class="sync-btn" id="btn-sync-st-lang">Switch: हिन्दी</button>
+                </div>
+                <div class="control-row">
+                  <button type="button" class="sync-btn" id="btn-sync-explore" aria-pressed="false">Explore Independently</button>
+                  <button type="button" class="sync-btn sync-btn-accent" id="btn-sync-req-repeat">Request Repeat</button>
+                </div>
               </div>
 
               <div class="sync-buffer-banner" id="sync-buffer-banner" hidden>

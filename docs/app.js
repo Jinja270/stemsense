@@ -241,37 +241,37 @@ function buildDiagramSvg(diagramId) {
         <!-- Source S1 -->
         <g class="tour-region" data-region="w-s1" tabindex="0" role="button" aria-label="S₁ 10 o'clock Source">
           <circle class="region-halo" cx="110" cy="115" r="34" />
-          <circle cx="110" cy="115" r="16" fill="var(--svg-wave-a)" stroke="var(--svg-bg)" stroke-width="3" />
-          <text x="110" y="120" text-anchor="middle" fill="#FFFFFF" font-weight="800" font-size="12">S₁</text>
-          <text x="64" y="110" text-anchor="end" fill="var(--svg-stroke)" font-weight="700" font-size="13">10 o'clock</text>
+          <circle cx="110" cy="115" r="17" fill="var(--svg-wave-a)" stroke="var(--svg-bg)" stroke-width="3" />
+          <text x="110" y="121" text-anchor="middle" fill="#FFFFFF" font-weight="800" font-size="14">S₁</text>
+          <text x="86" y="110" text-anchor="end" fill="var(--svg-stroke)" font-weight="700" font-size="15.5">10 o'clock</text>
         </g>
         <!-- Source S2 -->
         <g class="tour-region" data-region="w-s2" tabindex="0" role="button" aria-label="S₂ 8 o'clock Source">
           <circle class="region-halo" cx="110" cy="225" r="34" />
-          <circle cx="110" cy="225" r="16" fill="var(--svg-wave-b)" stroke="var(--svg-bg)" stroke-width="3" />
-          <text x="110" y="230" text-anchor="middle" fill="#FFFFFF" font-weight="800" font-size="12">S₂</text>
-          <text x="64" y="230" text-anchor="end" fill="var(--svg-stroke)" font-weight="700" font-size="13">8 o'clock</text>
+          <circle cx="110" cy="225" r="17" fill="var(--svg-wave-b)" stroke="var(--svg-bg)" stroke-width="3" />
+          <text x="110" y="231" text-anchor="middle" fill="#FFFFFF" font-weight="800" font-size="14">S₂</text>
+          <text x="86" y="231" text-anchor="end" fill="var(--svg-stroke)" font-weight="700" font-size="15.5">8 o'clock</text>
         </g>
         <!-- Screen -->
         <g class="tour-region" data-region="w-screen" tabindex="0" role="button" aria-label="Observation Screen">
-          <rect class="region-halo" x="488" y="34" width="128" height="272" rx="10" />
+          <rect class="region-halo" x="488" y="34" width="136" height="272" rx="10" />
           <line x1="500" y1="42" x2="500" y2="298" stroke="var(--svg-stroke)" stroke-width="4" />
           <path d="M500 50 Q520 65 500 80 Q512 95 500 110 Q560 140 592 170 Q560 200 500 230 Q512 245 500 260 Q520 275 500 290" fill="none" stroke="var(--svg-wave-sum)" stroke-width="3.2" />
-          <text x="556" y="48" text-anchor="middle" fill="var(--svg-stroke)" font-weight="700" font-size="12">Screen</text>
+          <text x="556" y="46" text-anchor="middle" fill="var(--svg-stroke)" font-weight="700" font-size="14">Screen</text>
         </g>
         <!-- Constructive Peak -->
         <g class="tour-region" data-region="w-peak" tabindex="0" role="button" aria-label="Max (Δ=0) Constructive Peak">
-          <rect class="region-halo" x="470" y="146" width="144" height="48" rx="10" />
+          <rect class="region-halo" x="470" y="146" width="154" height="48" rx="10" />
           <circle cx="500" cy="170" r="8" fill="var(--svg-highlight)" />
-          <text x="515" y="174" fill="var(--svg-stroke)" font-weight="800" font-size="12">Max (Δ=0)</text>
+          <text x="514" y="175" fill="var(--svg-stroke)" font-weight="800" font-size="14">Max (Δ=0)</text>
         </g>
         <!-- Destructive Node -->
         <g class="tour-region" data-region="w-node" tabindex="0" role="button" aria-label="Node (Δ=λ/2) Destructive Node">
-          <rect class="region-halo" x="466" y="72" width="146" height="44" rx="10" />
+          <rect class="region-halo" x="466" y="72" width="158" height="44" rx="10" />
           <circle cx="500" cy="95" r="7" fill="var(--svg-bg)" stroke="var(--svg-stroke)" stroke-width="3" />
-          <text x="515" y="99" fill="var(--svg-stroke)" font-weight="700" font-size="12">Node (Δ=λ/2)</text>
+          <text x="514" y="100" fill="var(--svg-stroke)" font-weight="700" font-size="14">Node (Δ=λ/2)</text>
         </g>
-        <text x="110" y="175" text-anchor="middle" fill="var(--svg-stroke)" font-weight="700" font-size="12">d</text>
+        <text x="110" y="176" text-anchor="middle" fill="var(--svg-stroke)" font-weight="700" font-size="14">d</text>
         <line x1="110" y1="133" x2="110" y2="207" stroke="var(--svg-stroke)" stroke-width="1.6" stroke-dasharray="3 3" />
       </svg>`;
   }
@@ -287,28 +287,28 @@ function buildDiagramSvg(diagramId) {
       <rect x="0" y="0" width="640" height="340" rx="10" fill="var(--svg-bg)" />
       <!-- Subtle clock compass hint -->
       <circle cx="300" cy="155" r="112" fill="none" stroke="var(--svg-muted)" stroke-width="1.2" stroke-dasharray="4 6" opacity="0.5" />
-      <text x="300" y="29" text-anchor="middle" fill="var(--svg-muted)" font-size="13" font-weight="700">12</text>
-      <text x="428" y="159" text-anchor="middle" fill="var(--svg-muted)" font-size="13" font-weight="700">3</text>
+      <text x="300" y="30" text-anchor="middle" fill="var(--svg-muted)" font-size="15.5" font-weight="800">12</text>
+      <text x="430" y="160" text-anchor="middle" fill="var(--svg-muted)" font-size="15.5" font-weight="800">3</text>
       <!-- Incoming I1 -->
       <g class="tour-region" data-region="r-in" tabindex="0" role="button" aria-label="I₁ = 11 A (in) 9 o'clock →">
-        <rect class="region-halo" x="48" y="110" width="222" height="86" rx="12" />
+        <rect class="region-halo" x="46" y="106" width="224" height="94" rx="12" />
         <line x1="65" y1="155" x2="274" y2="155" stroke="var(--svg-accent)" stroke-width="5" marker-end="url(#arr-k)" />
-        <text x="158" y="136" text-anchor="middle" fill="var(--svg-stroke)" font-size="17" font-weight="800">I₁ = 11 A (in)</text>
-        <text x="158" y="182" text-anchor="middle" fill="var(--svg-muted)" font-size="13" font-weight="700">9 o'clock →</text>
+        <text x="158" y="134" text-anchor="middle" fill="var(--svg-stroke)" font-size="18.5" font-weight="800">I₁ = 11 A (in)</text>
+        <text x="158" y="186" text-anchor="middle" fill="var(--svg-muted)" font-size="16" font-weight="700">9 o'clock →</text>
       </g>
       <!-- Outgoing I2 -->
       <g class="tour-region" data-region="r-top" tabindex="0" role="button" aria-label="I₂ = 7 A (out) 2 o'clock ↗">
-        <rect class="region-halo" x="315" y="42" width="275" height="106" rx="12" />
+        <rect class="region-halo" x="315" y="42" width="282" height="112" rx="12" />
         <line x1="300" y1="155" x2="540" y2="66" stroke="var(--svg-accent-2)" stroke-width="4.5" marker-end="url(#arr-k)" />
-        <text x="476" y="122" text-anchor="middle" fill="var(--svg-stroke)" font-size="17" font-weight="800">I₂ = 7 A (out)</text>
-        <text x="476" y="141" text-anchor="middle" fill="var(--svg-muted)" font-size="13" font-weight="700">2 o'clock ↗</text>
+        <text x="480" y="122" text-anchor="middle" fill="var(--svg-stroke)" font-size="18.5" font-weight="800">I₂ = 7 A (out)</text>
+        <text x="480" y="145" text-anchor="middle" fill="var(--svg-muted)" font-size="16" font-weight="700">2 o'clock ↗</text>
       </g>
       <!-- Outgoing I3 -->
       <g class="tour-region" data-region="r-bottom" tabindex="0" role="button" aria-label="I₃ = 4 A (out) 5 o'clock ↘">
-        <rect class="region-halo" x="315" y="164" width="275" height="100" rx="12" />
-        <line x1="300" y1="155" x2="536" y2="208" stroke="var(--svg-accent-2)" stroke-width="4.5" marker-end="url(#arr-k)" />
-        <text x="448" y="232" text-anchor="middle" fill="var(--svg-stroke)" font-size="17" font-weight="800">I₃ = 4 A (out)</text>
-        <text x="448" y="252" text-anchor="middle" fill="var(--svg-muted)" font-size="13" font-weight="700">5 o'clock ↘</text>
+        <rect class="region-halo" x="315" y="164" width="282" height="104" rx="12" />
+        <line x1="300" y1="155" x2="536" y2="206" stroke="var(--svg-accent-2)" stroke-width="4.5" marker-end="url(#arr-k)" />
+        <text x="454" y="233" text-anchor="middle" fill="var(--svg-stroke)" font-size="18.5" font-weight="800">I₃ = 4 A (out)</text>
+        <text x="454" y="256" text-anchor="middle" fill="var(--svg-muted)" font-size="16" font-weight="700">5 o'clock ↘</text>
       </g>
       <!-- Junction P -->
       <g class="tour-region" data-region="r-center" tabindex="0" role="button" aria-label="P Junction Node">
@@ -819,16 +819,40 @@ function generateTactileSvgString() {
   const cy = diagramTop + diagramH * 0.5;
   const radius = Math.min(artW, diagramH) * 0.34;
   const count = preset.items.length;
-  const pad = 10;
-  const calloutH = Math.min(60, (diagramH - 28 - pad * (count - 1)) / count);
+  const calloutH = 60;
+  const slotTop = diagramTop + 20;
+  const slotSpan = diagramH - 40 - calloutH;
+  const slotStep = count > 1 ? slotSpan / (count - 1) : 0;
 
-  const nodes = preset.items.map((item, idx) => {
+  // Place pentagonal nodes, then order callout slots top-to-bottom so ZERO leader lines cross
+  // each other, the pentagon interior, or the center hatched circle.
+  const rawNodes = preset.items.map((item, idx) => {
     const angle = (2 * Math.PI * idx) / count - Math.PI / 2;
     const nx = cx + radius * Math.cos(angle);
     const ny = cy + radius * Math.sin(angle);
-    const bx = calloutX;
-    const by = diagramTop + 14 + idx * (calloutH + pad);
-    return { ...item, nx, ny, bx, by, bw: calloutW, bh: calloutH };
+    return { ...item, idx, nx, ny };
+  });
+
+  // Deterministic non-crossing vertical slot order for 5 pentagonal points:
+  // Slot 0 (topmost): idx 4 (top-left E) — exits straight UP above A
+  // Slot 1:           idx 0 (top A)      — exits straight RIGHT
+  // Slot 2:           idx 1 (right B)    — exits straight RIGHT
+  // Slot 3:           idx 2 (bot-right C)— exits straight RIGHT
+  // Slot 4 (bottom):  idx 3 (bot-left D) — exits straight DOWN below C
+  const slotOrder = count === 5 ? [4, 0, 1, 2, 3] : rawNodes.map((_, i) => i);
+  const slotIndexByNode = new Map();
+  slotOrder.forEach((nodeIdx, slotIdx) => slotIndexByNode.set(nodeIdx, slotIdx));
+
+  const nodes = rawNodes.map((n) => {
+    const slotIdx = slotIndexByNode.get(n.idx);
+    return {
+      ...n,
+      slotIdx,
+      bx: calloutX,
+      by: slotTop + slotIdx * slotStep,
+      bw: calloutW,
+      bh: calloutH,
+    };
   });
 
   const parts = [
@@ -871,40 +895,35 @@ function generateTactileSvgString() {
     parts.push(`  <line x1="${a.nx.toFixed(1)}" y1="${a.ny.toFixed(1)}" x2="${b.nx.toFixed(1)}" y2="${b.ny.toFixed(1)}" stroke="#000000" stroke-width="2.6" stroke-dasharray="14,13" />`);
   }
 
-  // Leader lines (route around center hatched circle when segment would cross it) + node markers + collision-free callouts
-  const clearR = radius * 0.62;
-  nodes.forEach((n, idx) => {
+  // Leader lines: ordered orthogonally with mathematically zero crossings across nodes,
+  // pentagon edges, central hatched circle, or sibling leaders in the callout gutter.
+  const orderedNodes = [...nodes].sort((a, b) => a.slotIdx - b.slotIdx);
+  orderedNodes.forEach((n) => {
     const tx = n.bx;
     const ty = n.by + n.bh / 2;
-    const dx = tx - n.nx;
-    const dy = ty - n.ny;
-    const dist = Math.hypot(dx, dy);
-    if (dist > 34) {
-      // Closest point on segment (n.nx,n.ny)->(tx,ty) to center (cx,cy)
-      const proj = Math.max(0, Math.min(1, ((cx - n.nx) * dx + (cy - n.ny) * dy) / (dist * dist)));
-      const px = n.nx + proj * dx;
-      const py = n.ny + proj * dy;
-      const cDist = Math.hypot(px - cx, py - cy);
-      if (cDist < clearR || n.nx < cx - 8) {
-        // Route cleanly around the outer perimeter above (top-left) or below (bottom-left) the circle
-        const goBottom = n.ny >= cy;
-        const rawRailY = goBottom
-          ? Math.max(cy + radius + 30, n.ny + 24, ty)
-          : Math.min(cy - radius - 30, n.ny - 24, ty);
-        const railY = Math.max(diagramTop + 10, Math.min(diagramTop + diagramH - 10, rawRailY));
-        const stubX = tx - 10 - (idx % 2) * 8;
-        const exitY = n.ny + (goBottom ? 15 : -15);
-        const pts = `${n.nx.toFixed(1)},${exitY.toFixed(1)} ${n.nx.toFixed(1)},${railY.toFixed(1)} ${stubX.toFixed(1)},${railY.toFixed(1)} ${stubX.toFixed(1)},${ty.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}`;
-        parts.push(`  <polyline points="${pts}" fill="none" stroke="#000000" stroke-width="2" stroke-linejoin="round" />`);
-      } else {
-        const ux = dx / dist;
-        const uy = dy / dist;
-        parts.push(`  <line x1="${(n.nx + ux * 18).toFixed(1)}" y1="${(n.ny + uy * 18).toFixed(1)}" x2="${(tx - ux * 4).toFixed(1)}" y2="${(ty - uy * 4).toFixed(1)}" stroke="#000000" stroke-width="2" />`);
-      }
+    if (count === 5 && n.idx === 4) {
+      // Top-left E: exit straight UP to slot 0 rail (strictly above node A), then RIGHT into box
+      const pts = `${n.nx.toFixed(1)},${(n.ny - 15).toFixed(1)} ${n.nx.toFixed(1)},${ty.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}`;
+      parts.push(`  <polyline points="${pts}" fill="none" stroke="#000000" stroke-width="2" stroke-linejoin="round" />`);
+    } else if (count === 5 && n.idx === 3) {
+      // Bottom-left D: exit straight DOWN to slot 4 rail (strictly below node C), then RIGHT into box
+      const pts = `${n.nx.toFixed(1)},${(n.ny + 15).toFixed(1)} ${n.nx.toFixed(1)},${ty.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}`;
+      parts.push(`  <polyline points="${pts}" fill="none" stroke="#000000" stroke-width="2" stroke-linejoin="round" />`);
+    } else {
+      // Right-facing A, B, C: exit RIGHT rim to dedicated elbow X in gutter, step cleanly to slot Y
+      const elbowX = tx - 26 - Math.max(0, 2 - n.slotIdx) * 14;
+      const pts = `${(n.nx + 15).toFixed(1)},${n.ny.toFixed(1)} ${elbowX.toFixed(1)},${n.ny.toFixed(1)} ${elbowX.toFixed(1)},${ty.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}`;
+      parts.push(`  <polyline points="${pts}" fill="none" stroke="#000000" stroke-width="2" stroke-linejoin="round" />`);
     }
+  });
+  nodes.forEach((n) => {
     parts.push(
       `  <circle cx="${n.nx.toFixed(1)}" cy="${n.ny.toFixed(1)}" r="15" fill="#ffffff" stroke="#000000" stroke-width="3" />`,
-      `  <text x="${n.nx.toFixed(1)}" y="${(n.ny + 5).toFixed(1)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#000000">${n.key}</text>`,
+      `  <text x="${n.nx.toFixed(1)}" y="${(n.ny + 5).toFixed(1)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#000000">${n.key}</text>`
+    );
+  });
+  orderedNodes.forEach((n) => {
+    parts.push(
       `  <rect x="${n.bx.toFixed(1)}" y="${n.by.toFixed(1)}" width="${n.bw.toFixed(1)}" height="${n.bh.toFixed(1)}" rx="4" fill="#ffffff" stroke="#000000" stroke-width="2" />`,
       `  <text x="${(n.bx + 10).toFixed(1)}" y="${(n.by + 20).toFixed(1)}" font-family="Arial, sans-serif" font-size="12" font-weight="700" fill="#000000">${n.key}: ${escapeXml(n.label.slice(0, 26))}</text>`,
       state.tactileShowLegend
@@ -1160,6 +1179,23 @@ function init() {
       }
       st.textContent = t("t2Copied");
       announce(t("t2Copied"));
+    } catch {
+      st.textContent = t("t2CopyFail");
+      announce(t("t2CopyFail"));
+    }
+  });
+  $("btn-copy-ueb").addEventListener("click", async () => {
+    const eq = getCurrentEquation();
+    const { node } = getNodeByPath(eq.tree, state.path);
+    const st = $("math-ueb-copy-status");
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(node.ueb);
+      } else {
+        throw new Error("no clipboard");
+      }
+      st.textContent = t("t2CopiedUeb");
+      announce(t("t2CopiedUeb"));
     } catch {
       st.textContent = t("t2CopyFail");
       announce(t("t2CopyFail"));
