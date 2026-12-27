@@ -65,6 +65,135 @@ export interface JoinClassResponse {
   active_room_code: string | null;
 }
 
+export interface QuizQuestionRecord {
+  id: string;
+  question: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+  points: number;
+}
+
+export interface CustomQuizRecord {
+  id: string;
+  class_id: string;
+  title: string;
+  time_limit_sec: number | null;
+  is_published: boolean;
+  questions: QuizQuestionRecord[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomQuizPayload {
+  title: string;
+  time_limit_sec?: number | null;
+  is_published?: boolean;
+  questions: Array<{
+    id?: string;
+    question: string;
+    options: string[];
+    correct_index: number;
+    explanation?: string;
+    points?: number;
+  }>;
+}
+
+export interface AssignmentRecord {
+  id: string;
+  class_id: string;
+  title: string;
+  description: string;
+  doc_id: string | null;
+  quiz_id: string | null;
+  due_at: string | null;
+  created_at: string;
+}
+
+export interface AssignmentPayload {
+  title: string;
+  description?: string;
+  doc_id?: string | null;
+  quiz_id?: string | null;
+  due_at?: string | null;
+}
+
+export interface QuestionBreakdownItem {
+  question_id: string;
+  chosen_index: number | null;
+  correct_index: number;
+  is_correct: boolean;
+  earned: number;
+  points: number;
+}
+
+export interface SubmissionRecord {
+  id: string;
+  class_id: string;
+  student_id: string;
+  student_name: string;
+  quiz_id: string | null;
+  assignment_id: string | null;
+  answers?: (number | null)[];
+  score: number | null;
+  max_score: number | null;
+  teacher_feedback: string;
+  submitted_at: string;
+  graded_at: string | null;
+  question_breakdown?: QuestionBreakdownItem[];
+}
+
+export interface SubmitWorkPayload {
+  student_id: string;
+  student_name: string;
+  quiz_id?: string | null;
+  assignment_id?: string | null;
+  answers?: (number | null)[];
+}
+
+export interface GradebookItem {
+  key: string;
+  kind: "quiz" | "assignment";
+  id: string;
+  title: string;
+  max_score: number | null;
+  due_at?: string | null;
+  quiz_id?: string | null;
+}
+
+export interface ClassGradebookResponse {
+  class_id: string;
+  class_name: string;
+  class_code: string;
+  students: RosterStudent[];
+  items: GradebookItem[];
+  submissions: SubmissionRecord[];
+  matrix: Record<string, Record<string, SubmissionRecord | null>>;
+  student_averages: Record<string, number | null>;
+  summary: {
+    enrolled_count: number;
+    submission_count: number;
+    graded_count: number;
+    class_average_pct: number | null;
+  };
+}
+
+export interface StudentWorkItem {
+  class_id: string;
+  class_name: string;
+  class_code: string;
+  kind: "quiz" | "assignment";
+  id: string;
+  title: string;
+  description?: string;
+  time_limit_sec?: number | null;
+  questions?: QuizQuestionRecord[];
+  doc_id?: string | null;
+  quiz_id?: string | null;
+  due_at?: string | null;
+  latest_submission: SubmissionRecord | null;
+}
+
 export class LmsApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -282,4 +411,248 @@ export async function deleteClass(
     );
   }
   return (await res.json()) as { deleted: boolean; id: string };
+}
+
+export async function listClassQuizzes(
+  classId: string,
+  serverBaseUrl?: string | null
+): Promise<CustomQuizRecord[]> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/quizzes`, serverBaseUrl),
+    { method: "GET", cache: "no-store" }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load quizzes (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { quizzes?: CustomQuizRecord[] };
+  return Array.isArray(data.quizzes) ? data.quizzes : [];
+}
+
+export async function createCustomQuiz(
+  classId: string,
+  payload: CustomQuizPayload,
+  serverBaseUrl?: string | null
+): Promise<CustomQuizRecord> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/quizzes`, serverBaseUrl),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to create quiz (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as CustomQuizRecord;
+}
+
+export async function updateCustomQuiz(
+  quizId: string,
+  payload: Partial<CustomQuizPayload>,
+  serverBaseUrl?: string | null
+): Promise<CustomQuizRecord> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/quizzes/${encodeURIComponent(quizId)}`, serverBaseUrl),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to update quiz (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as CustomQuizRecord;
+}
+
+export async function deleteCustomQuiz(
+  quizId: string,
+  serverBaseUrl?: string | null
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/quizzes/${encodeURIComponent(quizId)}`, serverBaseUrl),
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to delete quiz (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as { deleted: boolean; id: string };
+}
+
+export async function listClassAssignments(
+  classId: string,
+  serverBaseUrl?: string | null
+): Promise<AssignmentRecord[]> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/assignments`, serverBaseUrl),
+    { method: "GET", cache: "no-store" }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load assignments (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { assignments?: AssignmentRecord[] };
+  return Array.isArray(data.assignments) ? data.assignments : [];
+}
+
+export async function createAssignment(
+  classId: string,
+  payload: AssignmentPayload,
+  serverBaseUrl?: string | null
+): Promise<AssignmentRecord> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/assignments`, serverBaseUrl),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to create assignment (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as AssignmentRecord;
+}
+
+export async function deleteAssignment(
+  assignmentId: string,
+  serverBaseUrl?: string | null
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/assignments/${encodeURIComponent(assignmentId)}`, serverBaseUrl),
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to delete assignment (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as { deleted: boolean; id: string };
+}
+
+export async function submitClassWork(
+  classId: string,
+  payload: SubmitWorkPayload,
+  serverBaseUrl?: string | null
+): Promise<SubmissionRecord> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/submissions`, serverBaseUrl),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to submit work (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as SubmissionRecord;
+}
+
+export async function listClassSubmissions(
+  classId: string,
+  options?: { quizId?: string; assignmentId?: string; serverBaseUrl?: string | null }
+): Promise<SubmissionRecord[]> {
+  const params = new URLSearchParams();
+  if (options?.quizId) params.set("quiz_id", options.quizId);
+  if (options?.assignmentId) params.set("assignment_id", options.assignmentId);
+  const qs = params.toString();
+  const path = `/api/v1/classes/${encodeURIComponent(classId)}/submissions${qs ? `?${qs}` : ""}`;
+  const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load submissions (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { submissions?: SubmissionRecord[] };
+  return Array.isArray(data.submissions) ? data.submissions : [];
+}
+
+export async function gradeSubmission(
+  submissionId: string,
+  payload: { score: number; max_score: number; teacher_feedback: string },
+  serverBaseUrl?: string | null
+): Promise<SubmissionRecord> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/submissions/${encodeURIComponent(submissionId)}/grade`, serverBaseUrl),
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to save grade (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as SubmissionRecord;
+}
+
+export async function getClassGradebook(
+  classId: string,
+  serverBaseUrl?: string | null
+): Promise<ClassGradebookResponse> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/gradebook`, serverBaseUrl),
+    { method: "GET", cache: "no-store" }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load gradebook (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as ClassGradebookResponse;
+}
+
+export function getGradebookCsvUrl(classId: string, serverBaseUrl?: string | null): string {
+  return buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/gradebook.csv`, serverBaseUrl);
+}
+
+export async function listStudentWork(
+  studentId: string,
+  options?: { classId?: string | null; serverBaseUrl?: string | null }
+): Promise<StudentWorkItem[]> {
+  const qs = options?.classId ? `?class_id=${encodeURIComponent(options.classId)}` : "";
+  const path = `/api/v1/students/${encodeURIComponent(studentId)}/work${qs}`;
+  const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load student work (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { items?: StudentWorkItem[] };
+  return Array.isArray(data.items) ? data.items : [];
 }

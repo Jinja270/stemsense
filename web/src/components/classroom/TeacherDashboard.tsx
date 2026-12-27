@@ -18,8 +18,11 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
+import { GradebookPanel } from "@/components/classroom/GradebookPanel";
 import {
   type ClassRecord,
+  type CustomQuizRecord,
   LmsApiError,
   type RosterStudent,
   createClass,
@@ -50,6 +53,7 @@ interface TeacherDashboardProps {
   onToggleScreenReaderMode: () => void;
   onLaunchLiveClass: (cls: ClassRecord) => Promise<void>;
   onOpenLibrary: () => void;
+  onPushQuizLive?: (quiz: CustomQuizRecord, cls: ClassRecord) => Promise<void>;
 }
 
 export function TeacherDashboard({
@@ -63,6 +67,7 @@ export function TeacherDashboard({
   onToggleScreenReaderMode,
   onLaunchLiveClass,
   onOpenLibrary,
+  onPushQuizLive,
 }: TeacherDashboardProps) {
   const isHi = lang === "hi";
   const [activeTab, setActiveTab] = useState<TeacherTab>("classes");
@@ -392,7 +397,11 @@ export function TeacherDashboard({
           })}
         </nav>
 
-        <main id="reader-main" tabIndex={-1} className="space-y-5 min-w-0">
+        <main
+          id="reader-main"
+          tabIndex={-1}
+          className="space-y-5 min-w-0 p-2 sm:p-3 -m-2 sm:-m-3 lms-surface focus:outline-none focus-visible:outline-[3px] focus-visible:outline-offset-4"
+        >
           {errorMsg && (
             <div
               role="alert"
@@ -708,39 +717,16 @@ export function TeacherDashboard({
           )}
 
           {activeTab === "assignments" && (
-            <section className="lms-card bg-[var(--bg-surface)] p-6 space-y-2">
-              <h2 className="text-xl font-bold tracking-tight">
-                {isHi ? "असाइनमेंट व प्रश्नोत्तरी" : "Assignments & Quizzes"}
-              </h2>
-              <p className="text-sm text-[var(--ink-secondary)]">
-                {isHi
-                  ? `सक्रिय असाइनमेंट: ${totalAssignments} · प्रश्नोत्तरी: ${totalQuizzes}`
-                  : `Active assignments: ${totalAssignments} · Quizzes: ${totalQuizzes}`}
-              </p>
-              <p className="text-xs text-[var(--ink-secondary)]">
-                {isHi
-                  ? "किसी कक्षा से लाइव पाठ शुरू करें और तुरंत प्रश्नोत्तरी पुश करें या पाठ्यपुस्तक पुस्तकालय से अभ्यास चुनें।"
-                  : "Launch a live class to push instant quizzes, or open the Textbook Library to prepare chapter exercises."}
-              </p>
-            </section>
+            <CustomQuizBuilder
+              lang={lang}
+              classes={classes}
+              onCountsChanged={() => void loadClasses()}
+              onPushQuizLive={onPushQuizLive}
+            />
           )}
 
           {activeTab === "gradebook" && (
-            <section className="lms-card bg-[var(--bg-surface)] p-6 space-y-2">
-              <h2 className="text-xl font-bold tracking-tight">
-                {isHi ? "ग्रेडबुक व उपस्थिति" : "Gradebook & Attendance"}
-              </h2>
-              <p className="text-sm text-[var(--ink-secondary)]">
-                {isHi
-                  ? `कुल कक्षाएँ: ${classes.length} · नामांकित छात्र: ${totalStudents}`
-                  : `Total classes: ${classes.length} · Enrolled students: ${totalStudents}`}
-              </p>
-              <p className="text-xs text-[var(--ink-secondary)]">
-                {isHi
-                  ? "प्रत्येक छात्र की उपस्थिति और जमा कार्य देखने के लिए 'मेरी कक्षाएँ' में 'छात्र सूची' खोलें।"
-                  : "Open View Roster on any class card to inspect attendance and submission totals per student."}
-              </p>
-            </section>
+            <GradebookPanel lang={lang} classes={classes} />
           )}
 
           {activeTab === "doubts" && (
