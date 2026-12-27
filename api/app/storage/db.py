@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import sqlite3
 import time
@@ -15,8 +16,18 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent.parent.parent / "data" 
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
 
 
+def resolve_db_path(db_path: Path | None = None) -> Path:
+    """Resolve explicit db_path, STEMSENSE_DB_PATH env override, or DEFAULT_DB_PATH."""
+    if db_path is not None:
+        return Path(db_path)
+    env_override = os.getenv("STEMSENSE_DB_PATH", "").strip()
+    if env_override:
+        return Path(env_override)
+    return DEFAULT_DB_PATH
+
+
 def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    target = db_path or DEFAULT_DB_PATH
+    target = resolve_db_path(db_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(target), timeout=15.0)
     conn.row_factory = sqlite3.Row
@@ -88,6 +99,9 @@ def init_db(db_path: Path | None = None) -> None:
             );
             """
         )
+    from api.app.storage.classroom_db import init_classroom_db
+
+    init_classroom_db(db_path=db_path)
 
 
 def _hash_password(password: str) -> str:

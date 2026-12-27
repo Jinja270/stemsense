@@ -344,8 +344,17 @@ def main(argv: list[str] | None = None) -> int:
             "(also enabled by STEMSENSE_LAN_HOST=1). Default stays 127.0.0.1."
         ),
     )
+    parser.add_argument(
+        "--edition",
+        choices=["teacher", "student", "both"],
+        default=os.getenv("STEMSENSE_EDITION", "both").strip().lower()
+        if os.getenv("STEMSENSE_EDITION", "").strip().lower() in {"teacher", "student", "both"}
+        else "both",
+        help="Runtime edition mode: teacher, student, or both (default: both).",
+    )
     args = parser.parse_args(argv)
 
+    edition: str = args.edition
     lan_enabled = _is_lan_enabled(args.lan)
     bind_host = "0.0.0.0" if lan_enabled else "127.0.0.1"
     lan_ip = _detect_local_lan_ip() if lan_enabled else "127.0.0.1"
@@ -373,12 +382,18 @@ def main(argv: list[str] | None = None) -> int:
         popen_kwargs["stderr"] = log_file
 
     api_env = dict(os.environ)
+    api_env["STEMSENSE_EDITION"] = edition
+    if edition == "teacher" and not api_env.get("STEMSENSE_DB_PATH", "").strip():
+        api_env["STEMSENSE_DB_PATH"] = str(ROOT_DIR / "data" / "stemsense_teacher.db")
+    elif edition == "student" and not api_env.get("STEMSENSE_DB_PATH", "").strip():
+        api_env["STEMSENSE_DB_PATH"] = str(ROOT_DIR / "data" / "stemsense_student.db")
     if lan_enabled:
         api_env["STEMSENSE_LAN_HOST"] = "1"
     popen_kwargs["env"] = api_env
 
     web_popen_kwargs = dict(popen_kwargs)
     web_env = dict(node_env) if node_env is not None else dict(os.environ)
+    web_env["NEXT_PUBLIC_STEMSENSE_EDITION"] = edition
     if lan_enabled:
         web_env["STEMSENSE_LAN_HOST"] = "1"
     web_popen_kwargs["env"] = web_env
@@ -407,8 +422,9 @@ def main(argv: list[str] | None = None) -> int:
             if log_file is not None:
                 build_kwargs["stdout"] = log_file
                 build_kwargs["stderr"] = log_file
-            if node_env is not None:
-                build_kwargs["env"] = node_env
+            build_env = dict(node_env) if node_env is not None else dict(os.environ)
+            build_env["NEXT_PUBLIC_STEMSENSE_EDITION"] = edition
+            build_kwargs["env"] = build_env
             subprocess.run([npm_cmd, "run", "build"], **build_kwargs)  # type: ignore[arg-type]
 
         if not api_ready:

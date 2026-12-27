@@ -136,7 +136,17 @@ export function isValidRoomCode(code: string): boolean {
   return /^\d{4}$/.test(code);
 }
 
-export function getBackendHttpBase(): string {
+export function normalizeServerBaseUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `http://${trimmed}`;
+}
+
+export function getBackendHttpBase(serverBaseUrl?: string | null): string {
+  const override = normalizeServerBaseUrl(serverBaseUrl);
+  if (override) return override;
   if (typeof window === "undefined") {
     return "http://127.0.0.1:8000";
   }
@@ -148,8 +158,18 @@ export function getBackendHttpBase(): string {
 export function buildRoomWsUrl(
   code: string,
   role: RoomRole,
-  teacherToken?: string | null
+  teacherToken?: string | null,
+  serverBaseUrl?: string | null
 ): string {
+  const override = normalizeServerBaseUrl(serverBaseUrl);
+  const params = new URLSearchParams({ role });
+  if (role === "teacher" && teacherToken) {
+    params.set("token", teacherToken);
+  }
+  if (override) {
+    const wsOverride = override.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+    return `${wsOverride}/ws/rooms/${encodeURIComponent(code)}?${params.toString()}`;
+  }
   const wsProto =
     typeof window !== "undefined" && window.location.protocol === "https:"
       ? "wss:"
@@ -158,10 +178,6 @@ export function buildRoomWsUrl(
     typeof window !== "undefined" && window.location.hostname
       ? window.location.hostname
       : "127.0.0.1";
-  const params = new URLSearchParams({ role });
-  if (role === "teacher" && teacherToken) {
-    params.set("token", teacherToken);
-  }
   return `${wsProto}//${hostname}:8000/ws/rooms/${encodeURIComponent(code)}?${params.toString()}`;
 }
 
@@ -179,8 +195,11 @@ export function buildLocalJoinUrl(code: string, fallbackJoinUrl?: string): strin
   return fallbackJoinUrl || `http://127.0.0.1:3000/?room=${encodeURIComponent(code)}`;
 }
 
-export async function createRoom(): Promise<CreateRoomResponse> {
-  const body: { origin_host?: string } = {};
+export async function createRoom(options?: {
+  classId?: string | null;
+  serverBaseUrl?: string | null;
+}): Promise<CreateRoomResponse> {
+  const body: { origin_host?: string; class_id?: string } = {};
   if (typeof window !== "undefined") {
     const host = window.location.hostname;
     // Pass LAN host when accessed over LAN; omit on localhost so backend returns detected LAN IP if enabled
@@ -188,7 +207,12 @@ export async function createRoom(): Promise<CreateRoomResponse> {
       body.origin_host = host;
     }
   }
-  const res = await fetch("/api/rooms", {
+  if (options?.classId) {
+    body.class_id = options.classId;
+  }
+  const override = normalizeServerBaseUrl(options?.serverBaseUrl);
+  const endpoint = override ? `${override}/api/rooms` : "/api/rooms";
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -212,9 +236,16 @@ export async function createRoom(): Promise<CreateRoomResponse> {
   return (await res.json()) as CreateRoomResponse;
 }
 
-export async function getRoomStatus(code: string): Promise<RoomStatusResponse> {
+export async function getRoomStatus(
+  code: string,
+  serverBaseUrl?: string | null
+): Promise<RoomStatusResponse> {
   const clean = sanitizeRoomCode(code);
-  const res = await fetch(`/api/rooms/${encodeURIComponent(clean)}`, {
+  const override = normalizeServerBaseUrl(serverBaseUrl);
+  const endpoint = override
+    ? `${override}/api/rooms/${encodeURIComponent(clean)}`
+    : `/api/rooms/${encodeURIComponent(clean)}`;
+  const res = await fetch(endpoint, {
     method: "GET",
     cache: "no-store",
   });
@@ -328,7 +359,8 @@ export function connectClassroomSocket(
   code: string,
   role: RoomRole,
   teacherToken: string | null | undefined,
-  handlers: ClassroomSocketHandlers
+  handlers: ClassroomSocketHandlers,
+  serverBaseUrl?: string | null
 ): ClassroomSocketHandle {
   let disposed = false;
   let ws: WebSocket | null = null;
@@ -350,7 +382,7 @@ export function connectClassroomSocket(
   const openSocket = () => {
     if (disposed || typeof window === "undefined") return;
     handlers.onStatusChange?.(retryAttempt === 0 ? "connecting" : "reconnecting");
-    const url = buildRoomWsUrl(code, role, teacherToken);
+    const url = buildRoomWsUrl(code, role, teacherToken, serverBaseUrl);
     let socket: WebSocket;
     try {
       socket = new WebSocket(url);

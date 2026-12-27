@@ -55,6 +55,10 @@ class Settings(BaseSettings):
         default="auto",
         description="Preferred primary TTS provider determined by hardware probe or user override",
     )
+    STEMSENSE_EDITION: Literal["both", "teacher", "student"] = Field(
+        default="both",
+        description="Runtime edition mode: both, teacher, or student",
+    )
 
     @field_validator("TEMP_DIR", mode="before")
     @classmethod

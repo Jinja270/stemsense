@@ -29,6 +29,7 @@ from api.app.rooms import (
     is_lan_hosting_enabled,
     router as rooms_router,
 )
+from api.app.routes_lms import router as lms_router
 from api.app.routes_parity import router as parity_router
 from api.app.samples import list_available_samples, load_sample_pdf_bytes
 from api.app.schemas import DocumentAnalysisResponse
@@ -58,6 +59,7 @@ app = FastAPI(
 
 app.include_router(parity_router)
 app.include_router(rooms_router)
+app.include_router(lms_router)
 
 _cors_kwargs: dict[str, Any] = {
     "allow_origins": [
