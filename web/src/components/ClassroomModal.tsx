@@ -20,6 +20,7 @@ import {
   sanitizeRoomCode,
   isValidRoomCode,
 } from "@/lib/classroomSync";
+import type { CustomQuizRecord } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 export type ClassroomConnectionStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
@@ -46,6 +47,8 @@ interface ClassroomModalProps {
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onPushQuiz: () => void;
+  savedQuizzes?: CustomQuizRecord[];
+  onPushCustomQuiz?: (quiz: CustomQuizRecord) => void;
   onClearRepeatRequests: () => void;
   onEndRoom: () => void;
   onLeaveRoom: () => void;
@@ -117,6 +120,8 @@ export function ClassroomModal({
   onCreateRoom,
   onJoinRoom,
   onPushQuiz,
+  savedQuizzes = [],
+  onPushCustomQuiz,
   onClearRepeatRequests,
   onEndRoom,
   onLeaveRoom,
@@ -136,6 +141,7 @@ export function ClassroomModal({
 
   const [joinCode, setJoinCode] = useState(() => sanitizeRoomCode(initialJoinCode));
   const [localError, setLocalError] = useState<string | null>(null);
+  const [selectedCustomQuizId, setSelectedCustomQuizId] = useState<string>("");
   const [copiedTarget, setCopiedTarget] = useState<"code" | "link" | null>(null);
   const [feedback, setFeedback] = useState<string>("");
 
@@ -573,6 +579,34 @@ export function ClassroomModal({
                       ? "प्रश्नोत्तरी बनाने और भेजने के लिए पहले रीडर में कोई अध्याय पृष्ठ खोलें।"
                       : "Open a chapter page in the Reader to generate and push a quiz."}
                   </p>
+                )}
+
+                {savedQuizzes.length > 0 && onPushCustomQuiz && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <select
+                      aria-label={isHi ? "सहेजी गई प्रश्नोत्तरी चुनें" : "Select saved custom quiz"}
+                      value={selectedCustomQuizId || savedQuizzes[0]?.id || ""}
+                      onChange={(e) => setSelectedCustomQuizId(e.target.value)}
+                      className="flex-1 min-w-[160px] min-h-9 px-2.5 lms-control border border-[var(--border-muted)] bg-[var(--bg-canvas)] text-xs font-semibold"
+                    >
+                      {savedQuizzes.map((qz) => (
+                        <option key={qz.id} value={qz.id}>
+                          {qz.title} ({qz.questions.length} Q)
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target =
+                          savedQuizzes.find((qz) => qz.id === (selectedCustomQuizId || savedQuizzes[0]?.id)) ?? null;
+                        if (target) onPushCustomQuiz(target);
+                      }}
+                      className="min-h-9 px-3 lms-control border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold hover:bg-[var(--accent-soft)]"
+                    >
+                      {isHi ? "चयनित क्विज़ भेजें" : "Push Saved Quiz"}
+                    </button>
+                  </div>
                 )}
 
                 {activePushedQuiz && (

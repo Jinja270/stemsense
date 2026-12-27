@@ -4,6 +4,15 @@ import type { LanguageCode } from "@/types/stemsense";
 
 export type RoomRole = "teacher" | "student";
 
+export interface PushedQuizQuestion {
+  id?: string;
+  question: string;
+  options: string[];
+  correct_index: number | null;
+  explanation?: string;
+  points?: number;
+}
+
 export interface PushedQuiz {
   id: string;
   question: string;
@@ -11,6 +20,11 @@ export interface PushedQuiz {
   correct_index: number | null;
   explanation: string;
   pushed_at: string;
+  title?: string;
+  time_limit_sec?: number | null;
+  class_id?: string | null;
+  custom_quiz_id?: string | null;
+  questions?: PushedQuizQuestion[];
 }
 
 export interface RoomState {
@@ -57,6 +71,11 @@ export type PushQuizPayload = {
   options: string[];
   correct_index?: number | null;
   explanation?: string;
+  title?: string;
+  time_limit_sec?: number | null;
+  class_id?: string | null;
+  custom_quiz_id?: string | null;
+  questions?: PushedQuizQuestion[];
 };
 
 export type ServerWsMessage =

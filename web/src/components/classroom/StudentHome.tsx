@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmentsPanel";
 import { isValidRoomCode, normalizeServerBaseUrl, sanitizeRoomCode } from "@/lib/classroomSync";
 import {
   type ClassRecord,
@@ -537,6 +538,12 @@ export function StudentHome({
             </button>
           </section>
         </div>
+
+        <StudentAssignmentsPanel
+          lang={lang}
+          studentName={studentName || "Student"}
+          serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+        />
       </main>
     </div>
   );

@@ -21,6 +21,7 @@ import {
   sanitizeRoomCode,
   statesEqual,
 } from "@/lib/classroomSync";
+import type { CustomQuizRecord } from "@/lib/lmsClient";
 import type { LanguageCode, StudyLanguageCode } from "@/types/stemsense";
 
 const EMPTY_TALLY: RoomTally = {
@@ -520,6 +521,58 @@ export function useClassroomSync({
     }
   }, [hasReadablePage, pageContext, studyLang]);
 
+  const pushCustomQuizToClass = useCallback((quiz: CustomQuizRecord, classId?: string | null) => {
+    if (roleRef.current !== "teacher" || !socketRef.current) return false;
+    const isHi = langRef.current === "hi";
+    const first = quiz.questions[0];
+    if (!first) return false;
+    const quizId = `quiz-${Date.now()}`;
+    const questions = quiz.questions.slice(0, 30).map((q) => ({
+      id: q.id,
+      question: q.question,
+      options: q.options.slice(0, 6),
+      correct_index: q.correct_index,
+      explanation: q.explanation || "",
+      points: q.points ?? 1,
+    }));
+    const pushed: PushedQuiz = {
+      id: quizId,
+      question: first.question,
+      options: first.options.slice(0, 6),
+      correct_index: first.correct_index,
+      explanation: first.explanation || "",
+      pushed_at: new Date().toISOString(),
+      title: quiz.title,
+      time_limit_sec: quiz.time_limit_sec,
+      class_id: classId ?? quiz.class_id,
+      custom_quiz_id: quiz.id,
+      questions,
+    };
+    const sent = socketRef.current.send({
+      type: "push_quiz",
+      quiz: {
+        id: pushed.id,
+        question: pushed.question,
+        options: pushed.options,
+        correct_index: pushed.correct_index,
+        explanation: pushed.explanation,
+        title: pushed.title,
+        time_limit_sec: pushed.time_limit_sec,
+        class_id: pushed.class_id,
+        custom_quiz_id: pushed.custom_quiz_id,
+        questions,
+      },
+    });
+    if (sent) {
+      setActivePushedQuiz(pushed);
+      setTally((prev) => ({ ...prev, quiz_answered_count: 0, quiz_correct_count: 0 }));
+      onNoticeRef.current?.(
+        isHi ? `प्रश्नोत्तरी "${quiz.title}" कक्षा को भेजी गई।` : `Pushed "${quiz.title}" to the class.`
+      );
+    }
+    return sent;
+  }, []);
+
   const clearRepeatRequests = useCallback(() => {
     if (roleRef.current !== "teacher") return;
     socketRef.current?.send({ type: "clear_repeat_pings" });
@@ -639,6 +692,7 @@ export function useClassroomSync({
     createAndHostRoom,
     joinRoomAsStudent,
     pushQuizToClass,
+    pushCustomQuizToClass,
     clearRepeatRequests,
     endRoom,
     leaveRoom,

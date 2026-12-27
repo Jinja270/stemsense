@@ -234,17 +234,17 @@ def _normalize_node_path(value: Any) -> str | list[str | int] | None:
     raise ValueError("Invalid math_node_path.")
 
 
-def _normalize_quiz(raw_quiz: Any) -> dict[str, Any]:
-    if not isinstance(raw_quiz, dict):
+def _normalize_single_question(raw_q: Any, fallback_id: str | None = None) -> dict[str, Any]:
+    if not isinstance(raw_q, dict):
         raise ValueError("Quiz payload must be a JSON object.")
-    question = raw_quiz.get("question")
+    question = raw_q.get("question")
     if not isinstance(question, str):
         raise ValueError("Quiz 'question' must be a non-empty string.")
     clean_question = _sanitize_room_text(question)
     if not clean_question:
         raise ValueError("Quiz 'question' must be a non-empty string.")
 
-    raw_options = raw_quiz.get("options")
+    raw_options = raw_q.get("options")
     if not isinstance(raw_options, list) or len(raw_options) < 2 or len(raw_options) > MAX_QUIZ_OPTIONS:
         raise ValueError(f"Quiz 'options' must be a list of 2 to {MAX_QUIZ_OPTIONS} strings.")
     options: list[str] = []
@@ -256,18 +256,44 @@ def _normalize_quiz(raw_quiz: Any) -> dict[str, Any]:
             raise ValueError("Each quiz option must be a non-empty string.")
         options.append(clean_opt[:MAX_QUIZ_TEXT_LEN])
 
-    correct_index = raw_quiz.get("correct_index")
+    correct_index = raw_q.get("correct_index")
     if correct_index is not None:
         if isinstance(correct_index, bool) or not isinstance(correct_index, int):
             raise ValueError("Quiz 'correct_index' must be an integer.")
         if not (0 <= correct_index < len(options)):
             raise ValueError("Quiz 'correct_index' is out of range for options.")
 
-    explanation = raw_quiz.get("explanation")
+    explanation = raw_q.get("explanation")
     if explanation is not None:
         if not isinstance(explanation, str):
             raise ValueError("Quiz 'explanation' must be a string.")
         explanation = _sanitize_room_text(explanation)[:MAX_QUIZ_TEXT_LEN]
+
+    q_id = raw_q.get("id")
+    if not isinstance(q_id, str) or not _sanitize_room_text(q_id):
+        q_id = fallback_id or secrets.token_hex(6)
+    else:
+        q_id = _sanitize_room_text(q_id)[:64]
+
+    raw_points = raw_q.get("points", 1)
+    if isinstance(raw_points, bool) or not isinstance(raw_points, (int, float)) or raw_points < 0:
+        points: float = 1.0
+    else:
+        points = float(raw_points)
+
+    return {
+        "id": q_id,
+        "question": clean_question[:MAX_QUIZ_TEXT_LEN],
+        "options": options,
+        "correct_index": correct_index,
+        "explanation": explanation or "",
+        "points": points,
+    }
+
+
+def _normalize_quiz(raw_quiz: Any) -> dict[str, Any]:
+    if not isinstance(raw_quiz, dict):
+        raise ValueError("Quiz payload must be a JSON object.")
 
     quiz_id = raw_quiz.get("id")
     if not isinstance(quiz_id, str) or not _sanitize_room_text(quiz_id):
@@ -275,14 +301,63 @@ def _normalize_quiz(raw_quiz: Any) -> dict[str, Any]:
     else:
         quiz_id = _sanitize_room_text(quiz_id)[:64]
 
-    return {
-        "id": quiz_id,
-        "question": clean_question[:MAX_QUIZ_TEXT_LEN],
-        "options": options,
-        "correct_index": correct_index,
-        "explanation": explanation or "",
-        "pushed_at": _utc_now_iso(),
-    }
+    # Optional multi-question custom quiz metadata.
+    title = raw_quiz.get("title")
+    if title is not None:
+        if not isinstance(title, str):
+            raise ValueError("Quiz 'title' must be a string.")
+        title = _sanitize_room_text(title)[:200] or None
+
+    raw_time_limit = raw_quiz.get("time_limit_sec")
+    time_limit_sec: int | None = None
+    if raw_time_limit is not None:
+        if isinstance(raw_time_limit, bool) or not isinstance(raw_time_limit, int):
+            raise ValueError("Quiz 'time_limit_sec' must be an integer or null.")
+        if raw_time_limit < 0 or raw_time_limit > 7200:
+            raise ValueError("Quiz 'time_limit_sec' must be between 0 and 7200.")
+        time_limit_sec = raw_time_limit if raw_time_limit > 0 else None
+
+    class_id = _normalize_optional_str(raw_quiz.get("class_id"), max_len=128)
+    custom_quiz_id = _normalize_optional_str(raw_quiz.get("custom_quiz_id"), max_len=128)
+
+    raw_questions = raw_quiz.get("questions")
+    if raw_questions is not None:
+        if not isinstance(raw_questions, list) or len(raw_questions) < 1 or len(raw_questions) > 30:
+            raise ValueError("Quiz 'questions' must be a list of 1 to 30 question objects.")
+        questions = [
+            _normalize_single_question(q, fallback_id=f"q{idx + 1}")
+            for idx, q in enumerate(raw_questions)
+        ]
+        first = questions[0]
+        normalized: dict[str, Any] = {
+            "id": quiz_id,
+            "question": first["question"],
+            "options": list(first["options"]),
+            "correct_index": first["correct_index"],
+            "explanation": first["explanation"],
+            "questions": questions,
+            "pushed_at": _utc_now_iso(),
+        }
+    else:
+        first = _normalize_single_question(raw_quiz, fallback_id=quiz_id)
+        normalized = {
+            "id": quiz_id,
+            "question": first["question"],
+            "options": first["options"],
+            "correct_index": first["correct_index"],
+            "explanation": first["explanation"],
+            "pushed_at": _utc_now_iso(),
+        }
+
+    if title is not None:
+        normalized["title"] = title
+    if "time_limit_sec" in raw_quiz:
+        normalized["time_limit_sec"] = time_limit_sec
+    if class_id is not None:
+        normalized["class_id"] = class_id
+    if custom_quiz_id is not None:
+        normalized["custom_quiz_id"] = custom_quiz_id
+    return normalized
 
 
 def _default_state(now_iso: str) -> dict[str, Any]:
@@ -339,6 +414,13 @@ def _clone_state(state: dict[str, Any]) -> dict[str, Any]:
         quiz = dict(cloned["pushed_quiz"])
         if isinstance(quiz.get("options"), list):
             quiz["options"] = list(quiz["options"])
+        if isinstance(quiz.get("questions"), list):
+            quiz["questions"] = [
+                {**q, "options": list(q["options"])}
+                if isinstance(q, dict) and isinstance(q.get("options"), list)
+                else (dict(q) if isinstance(q, dict) else q)
+                for q in quiz["questions"]
+            ]
         cloned["pushed_quiz"] = quiz
     if isinstance(cloned.get("math_node_path"), list):
         cloned["math_node_path"] = list(cloned["math_node_path"])

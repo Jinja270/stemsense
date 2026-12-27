@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+import json
 import secrets
 import sqlite3
 import string
@@ -15,6 +16,7 @@ from api.app.storage.db import _connect
 
 CLASS_CODE_ALPHABET = string.ascii_uppercase + string.digits
 CLASS_CODE_LENGTH = 6
+_UNSET: Any = object()
 
 
 @contextmanager
@@ -469,3 +471,715 @@ def set_class_active_room(
             (room_code, now, class_id),
         )
         return cursor.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Custom Quizzes, Assignments, Submissions, Gradebook & Student Work
+# ---------------------------------------------------------------------------
+
+
+def _safe_load_json(raw: str | None, fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return fallback
+
+
+def _serialize_quiz_row(row: sqlite3.Row) -> dict[str, Any]:
+    questions = _safe_load_json(row["questions_json"], [])
+    if not isinstance(questions, list):
+        questions = []
+    return {
+        "id": row["id"],
+        "class_id": row["class_id"],
+        "title": row["title"],
+        "time_limit_sec": row["time_limit_sec"],
+        "is_published": bool(row["is_published"]),
+        "questions": questions,
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _serialize_assignment_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "class_id": row["class_id"],
+        "title": row["title"],
+        "description": row["description"] or "",
+        "doc_id": row["doc_id"],
+        "quiz_id": row["quiz_id"],
+        "due_at": row["due_at"],
+        "created_at": row["created_at"],
+    }
+
+
+def _compute_quiz_breakdown(
+    questions: list[dict[str, Any]],
+    answers: list[int | None] | None,
+) -> tuple[float, float, list[dict[str, Any]]]:
+    score = 0.0
+    max_score = 0.0
+    breakdown: list[dict[str, Any]] = []
+    ans_list = answers if isinstance(answers, list) else []
+
+    for idx, q in enumerate(questions):
+        raw_points = q.get("points", 1)
+        try:
+            points = float(raw_points)
+        except (TypeError, ValueError):
+            points = 1.0
+        if points < 0:
+            points = 0.0
+        max_score += points
+
+        chosen = ans_list[idx] if idx < len(ans_list) else None
+        correct_index = q.get("correct_index")
+        is_correct = (
+            chosen is not None
+            and correct_index is not None
+            and isinstance(chosen, int)
+            and not isinstance(chosen, bool)
+            and chosen == correct_index
+        )
+        earned = points if is_correct else 0.0
+        score += earned
+        breakdown.append(
+            {
+                "question_id": q.get("id") or f"q{idx + 1}",
+                "question": q.get("question", ""),
+                "options": q.get("options", []),
+                "chosen_index": chosen,
+                "correct_index": correct_index,
+                "is_correct": is_correct,
+                "points": points,
+                "earned": earned,
+                "explanation": q.get("explanation", ""),
+            }
+        )
+    return round(score, 4), round(max_score, 4), breakdown
+
+
+def _serialize_submission_row(
+    row: sqlite3.Row,
+    quiz_questions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    answers = _safe_load_json(row["answers_json"], None)
+    data: dict[str, Any] = {
+        "id": row["id"],
+        "class_id": row["class_id"],
+        "quiz_id": row["quiz_id"],
+        "assignment_id": row["assignment_id"],
+        "student_id": row["student_id"],
+        "student_name": row["student_name"],
+        "answers": answers,
+        "score": row["score"],
+        "max_score": row["max_score"],
+        "teacher_feedback": row["teacher_feedback"] or "",
+        "graded_at": row["graded_at"],
+        "submitted_at": row["submitted_at"],
+    }
+    if quiz_questions is not None:
+        _, _, breakdown = _compute_quiz_breakdown(quiz_questions, answers)
+        data["question_breakdown"] = breakdown
+    return data
+
+
+def create_custom_quiz(
+    *,
+    class_id: str,
+    title: str,
+    questions: list[dict[str, Any]],
+    time_limit_sec: int | None = None,
+    is_published: bool = False,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Create a persistent custom quiz for a class. Returns None if class is missing."""
+    init_classroom_db(db_path)
+    quiz_id = uuid.uuid4().hex
+    now = _utc_now_iso()
+    normalized_limit = None if (time_limit_sec is None or time_limit_sec == 0) else int(time_limit_sec)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        conn.execute(
+            """
+            INSERT INTO custom_quizzes
+                (id, class_id, title, time_limit_sec, questions_json, is_published, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                quiz_id,
+                class_id,
+                title,
+                normalized_limit,
+                json.dumps(questions),
+                1 if is_published else 0,
+                now,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM custom_quizzes WHERE id = ?", (quiz_id,)).fetchone()
+        return _serialize_quiz_row(row)
+
+
+def list_class_quizzes(
+    class_id: str,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]] | None:
+    """List custom quizzes for a class newest first. Returns None if class is missing."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        rows = conn.execute(
+            "SELECT * FROM custom_quizzes WHERE class_id = ? ORDER BY updated_at DESC, created_at DESC",
+            (class_id,),
+        ).fetchall()
+        return [_serialize_quiz_row(r) for r in rows]
+
+
+def get_custom_quiz(quiz_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    """Return a single custom quiz by ID, or None if not found."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM custom_quizzes WHERE id = ?", (quiz_id,)).fetchone()
+        if row is None:
+            return None
+        return _serialize_quiz_row(row)
+
+
+def update_custom_quiz(
+    quiz_id: str,
+    *,
+    title: Any = _UNSET,
+    questions: Any = _UNSET,
+    time_limit_sec: Any = _UNSET,
+    is_published: Any = _UNSET,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Update fields on an existing custom quiz. Returns None if quiz not found."""
+    init_classroom_db(db_path)
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        existing = conn.execute("SELECT * FROM custom_quizzes WHERE id = ?", (quiz_id,)).fetchone()
+        if existing is None:
+            return None
+        next_title = existing["title"] if title is _UNSET else title
+        next_questions_json = (
+            existing["questions_json"] if questions is _UNSET else json.dumps(questions)
+        )
+        if time_limit_sec is _UNSET:
+            next_limit = existing["time_limit_sec"]
+        else:
+            next_limit = (
+                None if (time_limit_sec is None or time_limit_sec == 0) else int(time_limit_sec)
+            )
+        next_published = (
+            existing["is_published"] if is_published is _UNSET else (1 if is_published else 0)
+        )
+        conn.execute(
+            """
+            UPDATE custom_quizzes
+            SET title = ?, time_limit_sec = ?, questions_json = ?, is_published = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (next_title, next_limit, next_questions_json, next_published, now, quiz_id),
+        )
+        row = conn.execute("SELECT * FROM custom_quizzes WHERE id = ?", (quiz_id,)).fetchone()
+        return _serialize_quiz_row(row)
+
+
+def delete_custom_quiz(quiz_id: str, db_path: Path | None = None) -> bool:
+    """Delete a custom quiz by ID."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cursor = conn.execute("DELETE FROM custom_quizzes WHERE id = ?", (quiz_id,))
+        return cursor.rowcount > 0
+
+
+def create_assignment(
+    *,
+    class_id: str,
+    title: str,
+    description: str | None = None,
+    doc_id: str | None = None,
+    quiz_id: str | None = None,
+    due_at: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Create a persistent assignment for a class. Returns None if class is missing."""
+    init_classroom_db(db_path)
+    assignment_id = uuid.uuid4().hex
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        if quiz_id:
+            q_row = conn.execute(
+                "SELECT id FROM custom_quizzes WHERE id = ? AND class_id = ?",
+                (quiz_id, class_id),
+            ).fetchone()
+            if q_row is None:
+                raise LookupError("Referenced quiz not found in this class.")
+        conn.execute(
+            """
+            INSERT INTO assignments (id, class_id, title, description, doc_id, quiz_id, due_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (assignment_id, class_id, title, description, doc_id, quiz_id, due_at, now),
+        )
+        row = conn.execute("SELECT * FROM assignments WHERE id = ?", (assignment_id,)).fetchone()
+        return _serialize_assignment_row(row)
+
+
+def list_class_assignments(
+    class_id: str,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]] | None:
+    """List assignments for a class newest first. Returns None if class is missing."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        rows = conn.execute(
+            "SELECT * FROM assignments WHERE class_id = ? ORDER BY created_at DESC",
+            (class_id,),
+        ).fetchall()
+        return [_serialize_assignment_row(r) for r in rows]
+
+
+def get_assignment(assignment_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    """Return a single assignment by ID, or None if not found."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM assignments WHERE id = ?", (assignment_id,)).fetchone()
+        if row is None:
+            return None
+        return _serialize_assignment_row(row)
+
+
+def delete_assignment(assignment_id: str, db_path: Path | None = None) -> bool:
+    """Delete an assignment by ID."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cursor = conn.execute("DELETE FROM assignments WHERE id = ?", (assignment_id,))
+        return cursor.rowcount > 0
+
+
+def submit_quiz_or_assignment(
+    *,
+    class_id: str,
+    student_id: str,
+    student_name: str,
+    quiz_id: str | None = None,
+    assignment_id: str | None = None,
+    answers: list[int | None] | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Record a student submission and auto-grade if linked to a custom quiz.
+
+    Returns None if the class does not exist.
+    Raises LookupError if quiz_id or assignment_id does not belong to the class.
+    """
+    init_classroom_db(db_path)
+    submission_id = uuid.uuid4().hex
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+
+        resolved_quiz_id = quiz_id
+        if assignment_id:
+            a_row = conn.execute(
+                "SELECT id, quiz_id FROM assignments WHERE id = ? AND class_id = ?",
+                (assignment_id, class_id),
+            ).fetchone()
+            if a_row is None:
+                raise LookupError("Assignment not found in this class.")
+            if not resolved_quiz_id and a_row["quiz_id"]:
+                resolved_quiz_id = a_row["quiz_id"]
+
+        quiz_questions: list[dict[str, Any]] | None = None
+        score: float | None = None
+        max_score: float | None = None
+        graded_at: str | None = None
+
+        if resolved_quiz_id:
+            q_row = conn.execute(
+                "SELECT questions_json FROM custom_quizzes WHERE id = ? AND class_id = ?",
+                (resolved_quiz_id, class_id),
+            ).fetchone()
+            if q_row is None:
+                raise LookupError("Quiz not found in this class.")
+            loaded = _safe_load_json(q_row["questions_json"], [])
+            quiz_questions = loaded if isinstance(loaded, list) else []
+            score, max_score, _ = _compute_quiz_breakdown(quiz_questions, answers)
+            graded_at = now
+
+        conn.execute(
+            """
+            INSERT INTO submissions (
+                id, class_id, quiz_id, assignment_id, student_id, student_name,
+                answers_json, score, max_score, teacher_feedback, graded_at, submitted_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+            """,
+            (
+                submission_id,
+                class_id,
+                resolved_quiz_id,
+                assignment_id,
+                student_id,
+                student_name,
+                json.dumps(answers) if answers is not None else None,
+                score,
+                max_score,
+                graded_at,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM submissions WHERE id = ?", (submission_id,)).fetchone()
+        return _serialize_submission_row(row, quiz_questions=quiz_questions)
+
+
+def list_class_submissions(
+    class_id: str,
+    *,
+    quiz_id: str | None = None,
+    assignment_id: str | None = None,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]] | None:
+    """List submissions for a class, optionally filtered by quiz_id or assignment_id."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+
+        clauses = ["class_id = ?"]
+        params: list[Any] = [class_id]
+        if quiz_id:
+            clauses.append("quiz_id = ?")
+            params.append(quiz_id)
+        if assignment_id:
+            clauses.append("assignment_id = ?")
+            params.append(assignment_id)
+
+        rows = conn.execute(
+            f"SELECT * FROM submissions WHERE {' AND '.join(clauses)} ORDER BY submitted_at DESC",
+            tuple(params),
+        ).fetchall()
+
+        quiz_map: dict[str, list[dict[str, Any]]] = {}
+        for qr in conn.execute(
+            "SELECT id, questions_json FROM custom_quizzes WHERE class_id = ?",
+            (class_id,),
+        ).fetchall():
+            loaded = _safe_load_json(qr["questions_json"], [])
+            if isinstance(loaded, list):
+                quiz_map[qr["id"]] = loaded
+
+        return [
+            _serialize_submission_row(
+                row,
+                quiz_questions=quiz_map.get(row["quiz_id"]) if row["quiz_id"] else None,
+            )
+            for row in rows
+        ]
+
+
+def grade_submission(
+    submission_id: str,
+    *,
+    score: float,
+    max_score: float,
+    teacher_feedback: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Manually grade or override a submission's score and feedback."""
+    init_classroom_db(db_path)
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        existing = conn.execute(
+            "SELECT * FROM submissions WHERE id = ?",
+            (submission_id,),
+        ).fetchone()
+        if existing is None:
+            return None
+        next_feedback = (
+            existing["teacher_feedback"] or ""
+            if teacher_feedback is None
+            else teacher_feedback
+        )
+        conn.execute(
+            """
+            UPDATE submissions
+            SET score = ?, max_score = ?, teacher_feedback = ?, graded_at = ?
+            WHERE id = ?
+            """,
+            (float(score), float(max_score), next_feedback, now, submission_id),
+        )
+        row = conn.execute("SELECT * FROM submissions WHERE id = ?", (submission_id,)).fetchone()
+        quiz_questions: list[dict[str, Any]] | None = None
+        if row["quiz_id"]:
+            q_row = conn.execute(
+                "SELECT questions_json FROM custom_quizzes WHERE id = ?",
+                (row["quiz_id"],),
+            ).fetchone()
+            if q_row is not None:
+                loaded = _safe_load_json(q_row["questions_json"], [])
+                quiz_questions = loaded if isinstance(loaded, list) else None
+        return _serialize_submission_row(row, quiz_questions=quiz_questions)
+
+
+def get_class_gradebook(
+    class_id: str,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Build the class gradebook matrix, student averages, and summary KPIs."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+
+        enrollment_rows = conn.execute(
+            "SELECT student_id, student_name, joined_at FROM enrollments WHERE class_id = ? ORDER BY student_name ASC",
+            (class_id,),
+        ).fetchall()
+        students_by_id: dict[str, dict[str, Any]] = {
+            r["student_id"]: {
+                "student_id": r["student_id"],
+                "student_name": r["student_name"],
+                "joined_at": r["joined_at"],
+            }
+            for r in enrollment_rows
+        }
+
+        quiz_rows = conn.execute(
+            "SELECT * FROM custom_quizzes WHERE class_id = ? ORDER BY created_at ASC",
+            (class_id,),
+        ).fetchall()
+        assignment_rows = conn.execute(
+            "SELECT * FROM assignments WHERE class_id = ? ORDER BY created_at ASC",
+            (class_id,),
+        ).fetchall()
+        sub_rows = conn.execute(
+            "SELECT * FROM submissions WHERE class_id = ? ORDER BY submitted_at DESC",
+            (class_id,),
+        ).fetchall()
+
+        quiz_questions_map: dict[str, list[dict[str, Any]]] = {}
+        items: list[dict[str, Any]] = []
+        for qr in quiz_rows:
+            loaded = _safe_load_json(qr["questions_json"], [])
+            q_list = loaded if isinstance(loaded, list) else []
+            quiz_questions_map[qr["id"]] = q_list
+            total_pts = sum(float(q.get("points", 1) or 1) for q in q_list)
+            items.append(
+                {
+                    "key": f"quiz:{qr['id']}",
+                    "kind": "quiz",
+                    "id": qr["id"],
+                    "title": qr["title"],
+                    "max_score": round(total_pts, 4),
+                    "is_published": bool(qr["is_published"]),
+                }
+            )
+        for ar in assignment_rows:
+            items.append(
+                {
+                    "key": f"assignment:{ar['id']}",
+                    "kind": "assignment",
+                    "id": ar["id"],
+                    "title": ar["title"],
+                    "quiz_id": ar["quiz_id"],
+                    "due_at": ar["due_at"],
+                }
+            )
+
+        submissions: list[dict[str, Any]] = []
+        matrix: dict[str, dict[str, dict[str, Any]]] = {}
+        for sr in sub_rows:
+            sid = sr["student_id"]
+            if sid not in students_by_id:
+                students_by_id[sid] = {
+                    "student_id": sid,
+                    "student_name": sr["student_name"],
+                    "joined_at": None,
+                }
+            serialized = _serialize_submission_row(
+                sr,
+                quiz_questions=quiz_questions_map.get(sr["quiz_id"]) if sr["quiz_id"] else None,
+            )
+            submissions.append(serialized)
+            student_bucket = matrix.setdefault(sid, {})
+            if sr["assignment_id"]:
+                student_bucket.setdefault(f"assignment:{sr['assignment_id']}", serialized)
+            if sr["quiz_id"]:
+                student_bucket.setdefault(f"quiz:{sr['quiz_id']}", serialized)
+
+        student_averages: dict[str, float | None] = {}
+        pcts_all: list[float] = []
+        for sid in students_by_id:
+            bucket = matrix.get(sid, {})
+            # Deduplicate by submission id in case an assignment references a quiz.
+            seen_ids: set[str] = set()
+            earned_total = 0.0
+            max_total = 0.0
+            for sub in bucket.values():
+                if sub["id"] in seen_ids:
+                    continue
+                seen_ids.add(sub["id"])
+                if sub["score"] is not None and sub["max_score"] is not None and sub["max_score"] > 0:
+                    earned_total += float(sub["score"])
+                    max_total += float(sub["max_score"])
+            if max_total > 0:
+                avg = round((earned_total / max_total) * 100.0, 1)
+                student_averages[sid] = avg
+                pcts_all.append(avg)
+            else:
+                student_averages[sid] = None
+
+        graded_count = sum(1 for s in submissions if s["score"] is not None and s["max_score"] is not None)
+        class_avg = round(sum(pcts_all) / len(pcts_all), 1) if pcts_all else None
+
+        return {
+            "class_id": cls_row["id"],
+            "class_name": cls_row["name"],
+            "class_code": cls_row["code"],
+            "students": list(students_by_id.values()),
+            "items": items,
+            "submissions": submissions,
+            "matrix": matrix,
+            "student_averages": student_averages,
+            "summary": {
+                "enrolled_count": len(enrollment_rows),
+                "submission_count": len(submissions),
+                "graded_count": graded_count,
+                "class_average_pct": class_avg,
+            },
+        }
+
+
+def list_student_work(
+    student_id: str,
+    *,
+    class_id: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Return published quizzes & assignments for a student's enrolled classes with latest submission."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        if class_id:
+            cls_rows = conn.execute(
+                """
+                SELECT c.id, c.name, c.code
+                FROM classes c
+                LEFT JOIN enrollments e ON e.class_id = c.id AND e.student_id = ?
+                WHERE c.id = ?
+                """,
+                (student_id, class_id),
+            ).fetchall()
+        else:
+            cls_rows = conn.execute(
+                """
+                SELECT c.id, c.name, c.code
+                FROM classes c
+                INNER JOIN enrollments e ON e.class_id = c.id
+                WHERE e.student_id = ?
+                ORDER BY c.name ASC
+                """,
+                (student_id,),
+            ).fetchall()
+
+        work_items: list[dict[str, Any]] = []
+        for cls in cls_rows:
+            cid = cls["id"]
+            sub_rows = conn.execute(
+                "SELECT * FROM submissions WHERE class_id = ? AND student_id = ? ORDER BY submitted_at DESC",
+                (cid, student_id),
+            ).fetchall()
+            latest_by_quiz: dict[str, sqlite3.Row] = {}
+            latest_by_assignment: dict[str, sqlite3.Row] = {}
+            for sr in sub_rows:
+                if sr["quiz_id"] and sr["quiz_id"] not in latest_by_quiz:
+                    latest_by_quiz[sr["quiz_id"]] = sr
+                if sr["assignment_id"] and sr["assignment_id"] not in latest_by_assignment:
+                    latest_by_assignment[sr["assignment_id"]] = sr
+
+            quiz_map: dict[str, dict[str, Any]] = {}
+            for qr in conn.execute(
+                "SELECT * FROM custom_quizzes WHERE class_id = ? ORDER BY updated_at DESC",
+                (cid,),
+            ).fetchall():
+                q_obj = _serialize_quiz_row(qr)
+                quiz_map[qr["id"]] = q_obj
+                if not q_obj["is_published"]:
+                    continue
+                latest = latest_by_quiz.get(qr["id"])
+                work_items.append(
+                    {
+                        "kind": "quiz",
+                        "id": qr["id"],
+                        "class_id": cid,
+                        "class_name": cls["name"],
+                        "class_code": cls["code"],
+                        "title": q_obj["title"],
+                        "description": "",
+                        "time_limit_sec": q_obj["time_limit_sec"],
+                        "questions": q_obj["questions"],
+                        "due_at": None,
+                        "doc_id": None,
+                        "quiz_id": qr["id"],
+                        "latest_submission": (
+                            _serialize_submission_row(latest, quiz_questions=q_obj["questions"])
+                            if latest is not None
+                            else None
+                        ),
+                    }
+                )
+
+            for ar in conn.execute(
+                "SELECT * FROM assignments WHERE class_id = ? ORDER BY created_at DESC",
+                (cid,),
+            ).fetchall():
+                a_obj = _serialize_assignment_row(ar)
+                linked_quiz = quiz_map.get(a_obj["quiz_id"]) if a_obj["quiz_id"] else None
+                latest = latest_by_assignment.get(ar["id"]) or (
+                    latest_by_quiz.get(a_obj["quiz_id"]) if a_obj["quiz_id"] else None
+                )
+                work_items.append(
+                    {
+                        "kind": "assignment",
+                        "id": ar["id"],
+                        "class_id": cid,
+                        "class_name": cls["name"],
+                        "class_code": cls["code"],
+                        "title": a_obj["title"],
+                        "description": a_obj["description"],
+                        "time_limit_sec": linked_quiz["time_limit_sec"] if linked_quiz else None,
+                        "questions": linked_quiz["questions"] if linked_quiz else None,
+                        "due_at": a_obj["due_at"],
+                        "doc_id": a_obj["doc_id"],
+                        "quiz_id": a_obj["quiz_id"],
+                        "latest_submission": (
+                            _serialize_submission_row(
+                                latest,
+                                quiz_questions=linked_quiz["questions"] if linked_quiz else None,
+                            )
+                            if latest is not None
+                            else None
+                        ),
+                    }
+                )
+
+        return {"student_id": student_id, "items": work_items}

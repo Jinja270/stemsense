@@ -813,10 +813,25 @@ interface QuizDialogProps {
   pushedQuestions?: QuizQuestionItem[] | null;
   pushedQuizId?: string | null;
   isTeacherPushed?: boolean;
+  quizTitle?: string;
+  timeLimitSec?: number | null;
+  onComplete?: (result: {
+    answers: (number | null)[];
+    score: number;
+    maxScore: number;
+    timedOut: boolean;
+  }) => void;
   onAnswerSubmitted?: (questionIdx: number, correct: boolean) => void;
   onClose: () => void;
   onSpeakText: (text: string) => void;
   onPrefetchSpeech?: (text: string) => void;
+}
+
+function formatCountdown(sec: number): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function formatQuizQuestionSpeech(
@@ -861,6 +876,9 @@ export function QuizDialog({
   pushedQuestions,
   pushedQuizId,
   isTeacherPushed = false,
+  quizTitle,
+  timeLimitSec = null,
+  onComplete,
   onAnswerSubmitted,
   onClose,
   onSpeakText,
@@ -874,16 +892,36 @@ export function QuizDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [remainingSec, setRemainingSec] = useState<number | null>(null);
+  const [timerNotice, setTimerNotice] = useState<string>("");
+  const [timedOut, setTimedOut] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const scoreRef = useRef(0);
+  const answersRef = useRef<(number | null)[]>([]);
+  const completedRef = useRef(false);
+  const announcedMilestonesRef = useRef<Set<string>>(new Set());
+  const onCompleteRef = useRef(onComplete);
   const onSpeakTextRef = useRef(onSpeakText);
   const onPrefetchSpeechRef = useRef(onPrefetchSpeech);
 
   useEffect(() => {
     onSpeakTextRef.current = onSpeakText;
     onPrefetchSpeechRef.current = onPrefetchSpeech;
-  }, [onSpeakText, onPrefetchSpeech]);
+    onCompleteRef.current = onComplete;
+  }, [onSpeakText, onPrefetchSpeech, onComplete]);
+
+  const finishQuizOnce = (wasTimedOut: boolean, list: QuizQuestionItem[]) => {
+    if (completedRef.current || list.length === 0) return;
+    completedRef.current = true;
+    const paddedAnswers = list.map((_, i) => (answersRef.current[i] ?? null));
+    onCompleteRef.current?.({
+      answers: paddedAnswers,
+      score: scoreRef.current,
+      maxScore: list.length,
+      timedOut: wasTimedOut,
+    });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -893,6 +931,12 @@ export function QuizDialog({
     setSelected(null);
     setScore(0);
     scoreRef.current = 0;
+    answersRef.current = [];
+    completedRef.current = false;
+    announcedMilestonesRef.current = new Set();
+    setTimedOut(false);
+    setTimerNotice("");
+    setRemainingSec(timeLimitSec && timeLimitSec > 0 ? Math.floor(timeLimitSec) : null);
     setError(null);
     setIsLoading(true);
     playEarcon("askOpen");
@@ -986,7 +1030,49 @@ export function QuizDialog({
       window.removeEventListener("keydown", onWinEscape, true);
       controller.abort();
     };
-  }, [open, pageContext, lang, studyLang, pushedQuestions, pushedQuizId, retryCount, onClose]);
+  }, [open, pageContext, lang, studyLang, pushedQuestions, pushedQuizId, retryCount, onClose, timeLimitSec]);
+
+  // Countdown timer with polite milestone announcements only
+  useEffect(() => {
+    if (!open || !timeLimitSec || timeLimitSec <= 0 || questions.length === 0) return;
+    if (qIdx >= questions.length || timedOut) return;
+
+    const total = Math.floor(timeLimitSec);
+    const halfPoint = Math.floor(total / 2);
+
+    const interval = window.setInterval(() => {
+      setRemainingSec((prev) => {
+        if (prev === null) return null;
+        const next = prev - 1;
+        if (next <= 0) {
+          window.clearInterval(interval);
+          if (!announcedMilestonesRef.current.has("done")) {
+            announcedMilestonesRef.current.add("done");
+            const msg = lang === "hi" ? "समय समाप्त हो गया। उत्तर जमा किए गए।" : "Time is up. Submitting your answers.";
+            setTimerNotice(msg);
+            onSpeakTextRef.current(msg);
+          }
+          setTimedOut(true);
+          setQIdx(questions.length);
+          finishQuizOnce(true, questions);
+          return 0;
+        }
+        if (halfPoint > 15 && next === halfPoint && !announcedMilestonesRef.current.has("half")) {
+          announcedMilestonesRef.current.add("half");
+          setTimerNotice(lang === "hi" ? "आधा समय बचा है।" : "Halfway through the quiz timer.");
+        } else if (total > 60 && next === 60 && !announcedMilestonesRef.current.has("60s")) {
+          announcedMilestonesRef.current.add("60s");
+          setTimerNotice(lang === "hi" ? "एक मिनट शेष है।" : "1 minute remaining.");
+        } else if (next === 15 && !announcedMilestonesRef.current.has("15s")) {
+          announcedMilestonesRef.current.add("15s");
+          setTimerNotice(lang === "hi" ? "15 सेकंड शेष हैं।" : "15 seconds remaining.");
+        }
+        return next;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [open, timeLimitSec, questions, qIdx, timedOut, lang]);
 
   if (!open) return null;
 
@@ -1001,6 +1087,7 @@ export function QuizDialog({
   const pickOption = (optIdx: number) => {
     if (!current || selected !== null) return;
     setSelected(optIdx);
+    answersRef.current[qIdx] = optIdx;
     const correct = optIdx === current.correct_index;
     if (correct) {
       const nextScore = scoreRef.current + 1;
@@ -1022,6 +1109,7 @@ export function QuizDialog({
     if (nextIdx >= questions.length) {
       playEarcon("pageEnd");
       onSpeakTextRef.current(formatQuizScoreSummary(scoreRef.current, questions.length, lang));
+      finishQuizOnce(false, questions);
     } else {
       onSpeakTextRef.current(formatQuizQuestionSpeech(questions[nextIdx], nextIdx, questions.length, lang));
       const prefetch = onPrefetchSpeechRef.current;
@@ -1090,14 +1178,30 @@ export function QuizDialog({
         <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <h2 id={titleId} className="text-base font-bold">
-              {lang === "hi" ? "त्वरित जाँच (6)" : "Quick Check Quiz (6)"}
+              {quizTitle || (lang === "hi" ? "त्वरित जाँच (6)" : "Quick Check Quiz (6)")}
             </h2>
             {isTeacherPushed && (
               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold mono-data bg-[var(--accent)] text-[var(--accent-ink)]">
                 {lang === "hi" ? "शिक्षक प्रश्नोत्तरी" : "Teacher Quiz"}
               </span>
             )}
+            {remainingSec !== null && !isFinished && (
+              <span
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold mono-data border ${
+                  remainingSec <= 15
+                    ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)]"
+                    : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
+                }`}
+              >
+                {formatCountdown(remainingSec)}
+              </span>
+            )}
           </div>
+          {timerNotice && (
+            <output aria-live="polite" className="sr-only">
+              {timerNotice}
+            </output>
+          )}
           <button
             type="button"
             onClick={onClose}
