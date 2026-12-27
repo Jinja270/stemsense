@@ -24,6 +24,8 @@ import uuid
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
 
+from api.app.storage.classroom_db import set_class_active_room
+
 logger = logging.getLogger(__name__)
 
 ROOM_CODE_MIN = 1000
@@ -89,6 +91,7 @@ class CreateRoomRequest(BaseModel):
     """Optional request body for POST /api/rooms."""
 
     origin_host: str | None = Field(default=None, max_length=260)
+    class_id: str | None = Field(default=None, max_length=128)
 
 
 def _utc_now_iso() -> str:
@@ -357,6 +360,7 @@ class _Room:
     updated_at: str
     last_activity_monotonic: float
     state: dict[str, Any]
+    class_id: str | None = None
     repeat_requests: int = 0
     quiz_answered_count: int = 0
     quiz_correct_count: int = 0
@@ -368,6 +372,7 @@ class _Room:
     def public_snapshot(self) -> dict[str, Any]:
         return {
             "code": self.code,
+            "class_id": self.class_id,
             "student_count": len(self.student_sockets),
             "repeat_requests": self.repeat_requests,
             "quiz_answered_count": self.quiz_answered_count,
@@ -402,6 +407,7 @@ class _Room:
         return {
             "type": "tally_update",
             "code": self.code,
+            "class_id": self.class_id,
             "student_count": len(self.student_sockets),
             "repeat_requests": self.repeat_requests,
             "quiz_answered_count": self.quiz_answered_count,
@@ -434,6 +440,11 @@ class ClassroomRoomManager:
 
     async def _close_expired_rooms(self, expired: list[_Room]) -> None:
         for room in expired:
+            if room.class_id:
+                try:
+                    set_class_active_room(room.class_id, None)
+                except Exception:  # noqa: BLE001
+                    logger.debug("Failed to clear active_room_code for class %s", room.class_id)
             payload = {
                 "type": "room_ended",
                 "code": room.code,
@@ -463,11 +474,16 @@ class ClassroomRoomManager:
                 return candidate
         raise RoomCapacityError("No available 4-digit room codes.")
 
-    async def create_room(self, origin_host: str | None = None) -> dict[str, Any]:
+    async def create_room(
+        self,
+        origin_host: str | None = None,
+        class_id: str | None = None,
+    ) -> dict[str, Any]:
         now_mono = time.monotonic()
         now_iso = _utc_now_iso()
         lan_enabled = is_lan_hosting_enabled()
         lan_ip = detect_local_lan_ip()
+        normalized_class_id = _normalize_optional_str(class_id, max_len=128)
 
         expired: list[_Room]
         async with self._lock:
@@ -494,9 +510,16 @@ class ClassroomRoomManager:
                 updated_at=now_iso,
                 last_activity_monotonic=now_mono,
                 state=_default_state(now_iso),
+                class_id=normalized_class_id,
             )
             self._rooms[code] = room
             payload = room.creator_snapshot()
+
+        if normalized_class_id:
+            try:
+                set_class_active_room(normalized_class_id, code)
+            except Exception:  # noqa: BLE001
+                logger.debug("Failed to set active_room_code for class %s", normalized_class_id)
 
         if expired:
             await self._close_expired_rooms(expired)
@@ -819,6 +842,14 @@ class ClassroomRoomManager:
                             ended_room = self._rooms.pop(code, None)
                         room_ended_by_this_socket = True
                         if ended_room is not None:
+                            if ended_room.class_id:
+                                try:
+                                    set_class_active_room(ended_room.class_id, None)
+                                except Exception:  # noqa: BLE001
+                                    logger.debug(
+                                        "Failed to clear active_room_code for class %s",
+                                        ended_room.class_id,
+                                    )
                             end_payload = {
                                 "type": "room_ended",
                                 "code": code,
@@ -986,8 +1017,12 @@ async def create_room_endpoint(
 ) -> dict[str, Any]:
     """Create a new ephemeral classroom sync room with a 4-digit code and teacher token."""
     effective_origin = origin_host or (body.origin_host if body is not None else None)
+    effective_class_id = body.class_id if body is not None else None
     try:
-        return await get_room_manager().create_room(origin_host=effective_origin)
+        return await get_room_manager().create_room(
+            origin_host=effective_origin,
+            class_id=effective_class_id,
+        )
     except RoomCapacityError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

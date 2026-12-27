@@ -246,7 +246,7 @@ export function useClassroomSync({
   );
 
   const openSocket = useCallback(
-    (code: string, nextRole: RoomRole, token?: string | null) => {
+    (code: string, nextRole: RoomRole, token?: string | null, serverBaseUrl?: string | null) => {
       disconnectSocket();
       socketRef.current = connectClassroomSocket(code, nextRole, token ?? null, {
         onStatusChange: (status) => {
@@ -276,16 +276,16 @@ export function useClassroomSync({
             setModalOpen(true);
           }
         },
-      });
+      }, serverBaseUrl);
     },
     [disconnectSocket, handleServerMessage, resetRoomState]
   );
 
-  const createAndHostRoom = useCallback(async () => {
+  const createAndHostRoom = useCallback(async (options?: { classId?: string | null; serverBaseUrl?: string | null }) => {
     setIsBusy(true);
     setErrorMessage(null);
     try {
-      const created = await createRoom();
+      const created = await createRoom(options);
       setRole("teacher");
       roleRef.current = "teacher";
       setRoomCode(created.code);
@@ -298,12 +298,13 @@ export function useClassroomSync({
         quiz_correct_count: created.quiz_correct_count,
       });
       setActivePushedQuiz(created.state.pushed_quiz ?? null);
-      openSocket(created.code, "teacher", created.teacher_token);
+      openSocket(created.code, "teacher", created.teacher_token, options?.serverBaseUrl);
       onNoticeRef.current?.(
         langRef.current === "hi"
           ? `कक्षा कमरा ${created.code} तैयार है।`
           : `Classroom room ${created.code} created.`
       );
+      return created;
     } catch (err) {
       const isHi = langRef.current === "hi";
       const msg =
@@ -313,13 +314,14 @@ export function useClassroomSync({
             ? "कमरा बनाया नहीं जा सका। कृपया सेवा चालू होने की जाँच करें।"
             : "Could not create room. Check that the backend server is running.";
       setErrorMessage(msg);
+      return null;
     } finally {
       setIsBusy(false);
     }
   }, [openSocket]);
 
   const joinRoomAsStudent = useCallback(
-    async (rawCode: string) => {
+    async (rawCode: string, serverBaseUrl?: string | null) => {
       const code = sanitizeRoomCode(rawCode);
       const isHi = langRef.current === "hi";
       if (!isValidRoomCode(code)) {
@@ -328,12 +330,12 @@ export function useClassroomSync({
             ? "कृपया 4 अंकों का मान्य कमरा कोड दर्ज करें।"
             : "Please enter a valid 4-digit room code."
         );
-        return;
+        return false;
       }
       setIsBusy(true);
       setErrorMessage(null);
       try {
-        const status = await getRoomStatus(code);
+        const status = await getRoomStatus(code, serverBaseUrl);
         setRole("student");
         roleRef.current = "student";
         setRoomCode(status.code);
@@ -354,12 +356,13 @@ export function useClassroomSync({
         lastAppliedStateRef.current = status.state;
         onApplyTeacherStateRef.current(status.state);
         setModalOpen(false);
-        openSocket(status.code, "student", null);
+        openSocket(status.code, "student", null, serverBaseUrl);
         const joinedMsg = isHi
           ? `कमरा ${status.code} से जुड़ गए। शिक्षक का अनुसरण चालू है।`
           : `Joined room ${status.code}. Following teacher.`;
         setStudentLiveAnnouncement(joinedMsg);
         onNoticeRef.current?.(joinedMsg);
+        return true;
       } catch (err) {
         const msg =
           err instanceof RoomApiError && err.status === 404
@@ -372,6 +375,7 @@ export function useClassroomSync({
                 ? "कमरे से जुड़ नहीं सके। कृपया कोड और कनेक्शन जाँचें।"
                 : "Could not join room. Check the code and connection.";
         setErrorMessage(msg);
+        return false;
       } finally {
         setIsBusy(false);
       }

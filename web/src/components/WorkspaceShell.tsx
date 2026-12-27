@@ -32,6 +32,8 @@ import { ScreenMaskRuler } from "@/components/ScreenMaskRuler";
 import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import { AskPageDialog, JumpPageDialog, QuizDialog } from "@/components/StudyDialogs";
 import { LibraryHub } from "@/components/LibraryHub";
+import { StudentHome } from "@/components/classroom/StudentHome";
+import { TeacherDashboard } from "@/components/classroom/TeacherDashboard";
 import { ParitySuiteModal, type ParityTab } from "@/components/ParitySuiteModal";
 import {
   type PushedQuiz,
@@ -39,6 +41,7 @@ import {
   normalizeNodePath,
 } from "@/lib/classroomSync";
 import { useClassroomSync } from "@/lib/useClassroomSync";
+import { useEdition } from "@/lib/useEdition";
 import { openLibraryPdfSession } from "@/lib/parityClient";
 import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
 import { TextbookPageView } from "@/components/TextbookPageView";
@@ -4407,6 +4410,9 @@ export function WorkspaceShell() {
     [captureFocus, stopPlayback]
   );
 
+  const editionInfo = useEdition();
+  const [editionHomeDismissed, setEditionHomeDismissed] = useState(false);
+
   const classroom = useClassroomSync({
     lang,
     studyLang,
@@ -4484,6 +4490,121 @@ export function WorkspaceShell() {
         onLeaveRoom={classroom.leaveRoom}
       />
     ) : null;
+
+  if (
+    editionInfo.edition === "teacher" &&
+    !editionHomeDismissed &&
+    appScreen === "library"
+  ) {
+    return (
+      <>
+        <TeacherDashboard
+          lang={lang}
+          activeVisionProfile={visionSettings.profile}
+          screenReaderMode={visionSettings.screenReaderMode}
+          lanIp={editionInfo.lanIp}
+          activeRoomCode={classroom.roomCode}
+          onChangeLang={(next) => {
+            setLang(next);
+            langRef.current = next;
+            studyLangRef.current = next;
+            setStudyLang(next);
+            try {
+              window.localStorage.setItem("stemsense.study_lang.v1", next);
+            } catch {
+              // ignore
+            }
+          }}
+          onSelectVisionProfile={(id) => applyVisionProfile(id)}
+          onToggleScreenReaderMode={() => {
+            const next = !visionSettings.screenReaderMode;
+            updateVisionSetting({
+              screenReaderMode: next,
+              lensStyle: next ? "off" : visionSettings.lensStyle,
+              reducedMotion: next ? true : visionSettings.reducedMotion,
+            });
+            if (next) {
+              setMagnifierOpen(false);
+              magnifierOpenRef.current = false;
+            }
+          }}
+          onLaunchLiveClass={async (cls) => {
+            const created = await classroom.createAndHostRoom({ classId: cls.id });
+            if (created) {
+              setEditionHomeDismissed(true);
+              setAppScreen("reader");
+            }
+          }}
+          onOpenLibrary={() => {
+            setEditionHomeDismissed(true);
+            setAppScreen("library");
+          }}
+        />
+        {classroomModalEl}
+      </>
+    );
+  }
+
+  if (
+    editionInfo.edition === "student" &&
+    !editionHomeDismissed &&
+    appScreen === "library"
+  ) {
+    return (
+      <>
+        <StudentHome
+          lang={lang}
+          activeVisionProfile={visionSettings.profile}
+          screenReaderMode={visionSettings.screenReaderMode}
+          onChangeLang={(next) => {
+            setLang(next);
+            langRef.current = next;
+            studyLangRef.current = next;
+            setStudyLang(next);
+            try {
+              window.localStorage.setItem("stemsense.study_lang.v1", next);
+            } catch {
+              // ignore
+            }
+          }}
+          onSelectVisionProfile={(id) => applyVisionProfile(id)}
+          onToggleScreenReaderMode={() => {
+            const next = !visionSettings.screenReaderMode;
+            updateVisionSetting({
+              screenReaderMode: next,
+              lensStyle: next ? "off" : visionSettings.lensStyle,
+              reducedMotion: next ? true : visionSettings.reducedMotion,
+            });
+            if (next) {
+              setMagnifierOpen(false);
+              magnifierOpenRef.current = false;
+            }
+          }}
+          onJoinLiveRoom={async (code, serverBaseUrl) => {
+            const ok = await classroom.joinRoomAsStudent(code, serverBaseUrl);
+            if (ok) {
+              setEditionHomeDismissed(true);
+              setAppScreen("reader");
+            }
+            return ok;
+          }}
+          onJoinedClass={(info) => {
+            setEditionHomeDismissed(true);
+            if (info.activeRoomCode) {
+              setAppScreen("reader");
+            } else {
+              setAppScreen("library");
+            }
+          }}
+          onOpenSelfStudy={() => {
+            setEditionHomeDismissed(true);
+            setAppScreen("library");
+          }}
+        />
+        {classroomModalEl}
+      </>
+    );
+  }
 
   return appScreen === "library" ? (
     <>
@@ -4602,6 +4723,21 @@ export function WorkspaceShell() {
         onSpeak={(txt) => {
           void speakAnnouncement(txt);
         }}
+        showEditionPreview={editionInfo.edition === "both"}
+        onBackToHome={
+          editionInfo.edition === "teacher" || editionInfo.edition === "student"
+            ? () => setEditionHomeDismissed(false)
+            : undefined
+        }
+        backToHomeLabel={
+          editionInfo.edition === "teacher"
+            ? lang === "hi"
+              ? "शिक्षक डैशबोर्ड"
+              : "Back to Dashboard"
+            : lang === "hi"
+              ? "छात्र गृह"
+              : "Back to Home"
+        }
       />
       <ParitySuiteModal
         open={parityOpen}

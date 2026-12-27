@@ -78,6 +78,9 @@ interface LibraryHubProps {
   onOpenLibraryPdf: (docId: string, pageNumber: number) => void;
   onSpeak: (text: string) => void;
   shortcutsDisabled?: boolean;
+  showEditionPreview?: boolean;
+  onBackToHome?: () => void;
+  backToHomeLabel?: string;
 }
 
 interface TtsHealthState {
@@ -220,6 +223,9 @@ export function LibraryHub({
   onOpenLibraryPdf,
   onSpeak,
   shortcutsDisabled = false,
+  showEditionPreview = false,
+  onBackToHome,
+  backToHomeLabel,
 }: LibraryHubProps) {
   const isHi = lang === "hi";
   const [focusedIdx, setFocusedIdx] = useState(0);
@@ -685,6 +691,34 @@ export function LibraryHub({
                   ? "NVDA / JAWS ब्राउज़ मोड सुरक्षित करने के लिए चालू करें"
                   : "Enable for zero NVDA / JAWS Browse Mode collisions"}
             </span>
+            {onBackToHome && (
+              <button
+                type="button"
+                onClick={onBackToHome}
+                className="min-h-8 px-2.5 py-1 lms-pill text-[11px] font-bold mono-data border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] whitespace-nowrap"
+              >
+                ← {backToHomeLabel || (isHi ? "डैशबोर्ड" : "Back to Home")}
+              </button>
+            )}
+            {showEditionPreview && !onBackToHome && (
+              <nav
+                aria-label={isHi ? "संस्करण पूर्वावलोकन" : "Edition preview"}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold mono-data"
+              >
+                <a
+                  href="?edition=teacher"
+                  className="px-2 py-0.5 lms-pill border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] whitespace-nowrap"
+                >
+                  {isHi ? "शिक्षक दृश्य" : "Teacher View"}
+                </a>
+                <a
+                  href="?edition=student"
+                  className="px-2 py-0.5 lms-pill border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] whitespace-nowrap"
+                >
+                  {isHi ? "छात्र दृश्य" : "Student View"}
+                </a>
+              </nav>
+            )}
           </div>
         )}
         <div className="max-w-5xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
