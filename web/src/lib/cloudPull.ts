@@ -83,27 +83,11 @@ async function resolveAudioUrl(raw: string | null | undefined): Promise<string |
   }
 }
 
-async function claimInvitesForSession(userId: string, email: string): Promise<void> {
-  if (!email) return;
-  const client = getSupabaseClient();
-  if (!client) return;
-  try {
-    await client
-      .from("enrollments")
-      .update({ student_id: userId, status: "joined" })
-      .eq("status", "invited")
-      .ilike("email", email);
-  } catch {
-    // Best-effort invite claim
-  }
-}
-
 export async function pullCloudClasses(): Promise<ClassRecord[] | null> {
   const session = await getSignedSession();
   const client = getSupabaseClient();
   if (!session || !client) return null;
   try {
-    await claimInvitesForSession(session.userId, session.email);
     const { data: rows, error } = await client
       .from("classes")
       .select("id, code, name, subject, teacher_name, active_room_code, created_at, updated_at")
@@ -264,7 +248,6 @@ export async function pullCloudStudentWork(): Promise<StudentWorkItem[] | null> 
   const client = getSupabaseClient();
   if (!session || !client) return null;
   try {
-    await claimInvitesForSession(session.userId, session.email);
     const { data: classes, error: cErr } = await client
       .from("classes")
       .select("id, code, name")

@@ -310,6 +310,128 @@ async function claimInvitedEnrollments(
     .ilike("email", cleanEmail);
 }
 
+export interface PendingClassInvite {
+  enrollment_id: string;
+  class_id: string;
+  class_code: string;
+  class_name: string;
+  subject: string | null;
+  teacher_name: string | null;
+  invited_at: string;
+}
+
+export async function listPendingClassInvites(): Promise<PendingClassInvite[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+  const { data: sessionData } = await client.auth.getSession();
+  const user = sessionData.session?.user;
+  const email = (user?.email || "").trim().toLowerCase();
+  if (!user || !email) return [];
+
+  const { data: enrRows, error } = await client
+    .from("enrollments")
+    .select("id, class_id, joined_at, email, status")
+    .eq("status", "invited")
+    .ilike("email", email)
+    .order("joined_at", { ascending: false });
+
+  if (error || !Array.isArray(enrRows) || enrRows.length === 0) return [];
+
+  const classIds = Array.from(new Set(enrRows.map((r) => r.class_id)));
+  const { data: clsRows } = await client
+    .from("classes")
+    .select("id, code, name, subject, teacher_name")
+    .in("id", classIds);
+
+  const clsMap = new Map((clsRows || []).map((c) => [c.id, c]));
+  return enrRows.map((r) => {
+    const cls = clsMap.get(r.class_id);
+    return {
+      enrollment_id: r.id,
+      class_id: r.class_id,
+      class_code: cls?.code || "",
+      class_name: cls?.name || "Class",
+      subject: cls?.subject ?? null,
+      teacher_name: cls?.teacher_name ?? null,
+      invited_at: r.joined_at,
+    };
+  });
+}
+
+export async function acceptClassInvite(
+  enrollmentId: string,
+  fullName?: string | null
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  const { data: sessionData } = await client.auth.getSession();
+  const user = sessionData.session?.user;
+  if (!user) return false;
+
+  const cleanName = (fullName || "").trim();
+  const { data: existing } = await client
+    .from("enrollments")
+    .select("id, student_name, email")
+    .eq("id", enrollmentId)
+    .maybeSingle();
+
+  const patch: Record<string, unknown> = {
+    student_id: user.id,
+    status: "joined",
+  };
+  if (
+    cleanName &&
+    (!existing || isPlaceholderRosterName(existing.student_name, existing.email || user.email || ""))
+  ) {
+    patch.student_name = cleanName;
+  }
+
+  const { error } = await client
+    .from("enrollments")
+    .update(patch)
+    .eq("id", enrollmentId)
+    .eq("status", "invited");
+
+  return !error;
+}
+
+export async function declineClassInvite(enrollmentId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  const { error } = await client
+    .from("enrollments")
+    .delete()
+    .eq("id", enrollmentId)
+    .eq("status", "invited");
+  return !error;
+}
+
+export async function listJoinedCloudClasses(): Promise<
+  Array<{ id: string; code: string; name: string; subject: string | null; teacher_name: string | null }>
+> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+  const { data: sessionData } = await client.auth.getSession();
+  const user = sessionData.session?.user;
+  if (!user) return [];
+
+  const { data: enrRows } = await client
+    .from("enrollments")
+    .select("class_id")
+    .eq("student_id", user.id)
+    .eq("status", "joined");
+
+  if (!Array.isArray(enrRows) || enrRows.length === 0) return [];
+  const ids = Array.from(new Set(enrRows.map((r) => r.class_id)));
+  const { data } = await client
+    .from("classes")
+    .select("id, code, name, subject, teacher_name")
+    .in("id", ids)
+    .order("created_at", { ascending: false });
+
+  return Array.isArray(data) ? data : [];
+}
+
 export async function signUpCloudAccount(opts: {
   email: string;
   password: string;
@@ -332,9 +454,6 @@ export async function signUpCloudAccount(opts: {
       full_name: opts.fullName.trim(),
       role: opts.role,
     });
-    // Claim any pre-enrolled invites matching this email automatically and apply real profile name
-    await claimInvitedEnrollments(data.user.id, opts.email, opts.fullName);
-
     void flushCloudSyncQueue();
     return {
       profile: {
@@ -365,9 +484,6 @@ export async function signInCloudAccount(
   if (!data.user) throw new Error("Sign in failed.");
 
   const profile = await getCurrentCloudProfile();
-  // Automatically claim any class invites sent to this email and fill real profile name
-  await claimInvitedEnrollments(data.user.id, data.user.email || email, profile?.full_name);
-
   void flushCloudSyncQueue();
   return (
     profile || {
@@ -388,21 +504,8 @@ export async function signOutCloudAccount(): Promise<void> {
 export async function claimStudentInvitesAndListClasses(): Promise<
   Array<{ id: string; code: string; name: string; subject: string | null; teacher_name: string | null }>
 > {
-  const client = getSupabaseClient();
-  if (!client) return [];
-  const { data: sessionData } = await client.auth.getSession();
-  const user = sessionData.session?.user;
-  if (!user || !user.email) return [];
-
-  const profile = await getCurrentCloudProfile();
-  await claimInvitedEnrollments(user.id, user.email, profile?.full_name);
-
-  const { data } = await client
-    .from("classes")
-    .select("id, code, name, subject, teacher_name")
-    .order("created_at", { ascending: false });
-
-  return Array.isArray(data) ? data : [];
+  // Keep backwards compatibility without silently auto-claiming pending invites.
+  return listJoinedCloudClasses();
 }
 
 export async function uploadDoubtAudioToCloud(

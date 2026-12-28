@@ -22,7 +22,11 @@ import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
 import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
 import {
   type CloudUserProfile,
-  claimStudentInvitesAndListClasses,
+  type PendingClassInvite,
+  acceptClassInvite,
+  declineClassInvite,
+  listJoinedCloudClasses,
+  listPendingClassInvites,
 } from "@/lib/cloudSync";
 import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmentsPanel";
 import { StudentDoubtsPanel } from "@/components/classroom/StudentDoubtsPanel";
@@ -118,36 +122,126 @@ export function StudentHome({
   const [studentDoubtsCount, setStudentDoubtsCount] = useState(doubtsCount);
   const [asyncDoubtOpen, setAsyncDoubtOpen] = useState(false);
   const [enrolledClass, setEnrolledClass] = useState<EnrolledClassSummary | null>(null);
+  const [joinedClasses, setJoinedClasses] = useState<EnrolledClassSummary[]>([]);
+  const [pendingInvites, setPendingInvites] = useState<PendingClassInvite[]>([]);
+  const [inviteBusyId, setInviteBusyId] = useState<string | null>(null);
+  const [checkingInvites, setCheckingInvites] = useState(false);
   const [cloudProfile, setCloudProfile] = useState<CloudUserProfile | null>(null);
   const [copiedAccountEmail, setCopiedAccountEmail] = useState(false);
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
   const lastCloudUserRef = useRef<string | null>(null);
-  const handleCloudAuthChange = useCallback((profile: CloudUserProfile | null) => {
-    setCloudProfile(profile);
-    if (profile?.full_name) {
-      setStudentName((prev) => (prev.trim() ? prev : profile.full_name));
-    }
-    const nextId = profile?.id ?? null;
-    if (lastCloudUserRef.current === nextId) return;
-    lastCloudUserRef.current = nextId;
-    setCloudRefreshTick((n) => n + 1);
-    if (profile) {
-      void claimStudentInvitesAndListClasses().then((classes) => {
-        if (classes.length > 0) {
-          const first = classes[0];
-          setEnrolledClass({ id: first.id, name: first.name, code: first.code });
-          try {
-            window.localStorage.setItem(
-              "stemsense.enrolled_class.v1",
-              JSON.stringify({ id: first.id, name: first.name, code: first.code })
-            );
-          } catch {
-            // ignore storage errors
-          }
+
+  const refreshCloudClassesAndInvites = useCallback(async () => {
+    setCheckingInvites(true);
+    try {
+      const [invites, classes] = await Promise.all([
+        listPendingClassInvites(),
+        listJoinedCloudClasses(),
+      ]);
+      setPendingInvites(invites);
+      const mapped = classes.map((c) => ({ id: c.id, name: c.name, code: c.code }));
+      setJoinedClasses(mapped);
+      if (mapped.length > 0) {
+        const first = mapped[0];
+        setEnrolledClass(first);
+        try {
+          window.localStorage.setItem(ENROLLED_CLASS_STORAGE_KEY, JSON.stringify(first));
+        } catch {
+          // ignore storage errors
         }
-      });
+      }
+    } finally {
+      setCheckingInvites(false);
     }
   }, []);
+
+  const handleCloudAuthChange = useCallback(
+    (profile: CloudUserProfile | null) => {
+      setCloudProfile(profile);
+      if (profile?.full_name) {
+        setStudentName((prev) => (prev.trim() ? prev : profile.full_name));
+      }
+      const nextId = profile?.id ?? null;
+      if (lastCloudUserRef.current === nextId) return;
+      lastCloudUserRef.current = nextId;
+      setCloudRefreshTick((n) => n + 1);
+      if (profile) {
+        void refreshCloudClassesAndInvites();
+      } else {
+        setPendingInvites([]);
+        setJoinedClasses([]);
+      }
+    },
+    [refreshCloudClassesAndInvites]
+  );
+
+  useEffect(() => {
+    if (!cloudProfile) return;
+    const timer = window.setInterval(() => {
+      if (navigator.onLine) void refreshCloudClassesAndInvites();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [cloudProfile, refreshCloudClassesAndInvites]);
+
+  const handleAcceptInvite = async (invite: PendingClassInvite) => {
+    setInviteBusyId(invite.enrollment_id);
+    setErrorMsg(null);
+    try {
+      const ok = await acceptClassInvite(
+        invite.enrollment_id,
+        studentName.trim() || cloudProfile?.full_name || null
+      );
+      if (!ok) {
+        setErrorMsg(
+          isHi
+            ? "निमंत्रण स्वीकार नहीं हो सका। कृपया पुनः प्रयास करें।"
+            : "Could not accept invite. Please try again."
+        );
+        return;
+      }
+      setStatusMsg(
+        isHi
+          ? `कक्षा "${invite.class_name}" में जुड़ गए!`
+          : `Joined "${invite.class_name}"!`
+      );
+      announceToScreenReader(
+        isHi
+          ? `कक्षा ${invite.class_name} में जुड़ गए।`
+          : `Accepted invite and joined ${invite.class_name}.`,
+        "polite"
+      );
+      setCloudRefreshTick((n) => n + 1);
+      await refreshCloudClassesAndInvites();
+    } finally {
+      setInviteBusyId(null);
+    }
+  };
+
+  const handleDeclineInvite = async (invite: PendingClassInvite) => {
+    setInviteBusyId(invite.enrollment_id);
+    setErrorMsg(null);
+    try {
+      const ok = await declineClassInvite(invite.enrollment_id);
+      if (!ok) {
+        setErrorMsg(
+          isHi
+            ? "निमंत्रण अस्वीकार नहीं हो सका।"
+            : "Could not decline invite."
+        );
+        return;
+      }
+      setPendingInvites((prev) =>
+        prev.filter((item) => item.enrollment_id !== invite.enrollment_id)
+      );
+      setStatusMsg(
+        isHi
+          ? `"${invite.class_name}" का निमंत्रण अस्वीकार कर दिया।`
+          : `Declined invite to "${invite.class_name}".`
+      );
+    } finally {
+      setInviteBusyId(null);
+    }
+  };
 
   const handleCopyAccountEmail = async () => {
     if (!cloudProfile?.email) return;
@@ -552,6 +646,110 @@ export function StudentHome({
             </div>
           )}
         </div>
+
+        {cloudProfile && (pendingInvites.length > 0 || joinedClasses.length > 0 || checkingInvites) && (
+          <section
+            aria-labelledby="student-invites-heading"
+            className="lms-card bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3 border-[1.5px] border-[var(--accent)]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                <h3 id="student-invites-heading" className="text-sm sm:text-base font-bold">
+                  {pendingInvites.length > 0
+                    ? isHi
+                      ? `कक्षा निमंत्रण (${pendingInvites.length})`
+                      : `Class Invitations (${pendingInvites.length})`
+                    : isHi
+                      ? `मेरी कक्षाएँ (${joinedClasses.length})`
+                      : `My Classes (${joinedClasses.length})`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={checkingInvites}
+                onClick={() => void refreshCloudClassesAndInvites()}
+                className="min-h-8 px-3 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-bold hover:border-[var(--accent)] disabled:opacity-60 cursor-pointer"
+              >
+                {checkingInvites
+                  ? isHi
+                    ? "जाँच रहे हैं..."
+                    : "Checking..."
+                  : isHi
+                    ? "रीफ्रेश"
+                    : "Check Invites"}
+              </button>
+            </div>
+
+            {pendingInvites.length > 0 && (
+              <ul className="space-y-2.5">
+                {pendingInvites.map((inv) => {
+                  const isBusy = inviteBusyId === inv.enrollment_id;
+                  return (
+                    <li
+                      key={inv.enrollment_id}
+                      className="p-3.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-sm font-bold text-[var(--ink-primary)] break-words">
+                          {inv.class_name}
+                          {inv.class_code ? (
+                            <span className="ml-2 text-[11px] font-bold mono-data px-2 py-0.5 lms-pill border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                              {inv.class_code}
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="text-xs text-[var(--ink-secondary)]">
+                          {[inv.subject, inv.teacher_name].filter(Boolean).join(" · ") ||
+                            (isHi ? "शिक्षक ने आपको आमंत्रित किया है" : "Invited by your teacher")}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleAcceptInvite(inv)}
+                          className="min-h-9 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold disabled:opacity-60 cursor-pointer"
+                        >
+                          {isBusy
+                            ? isHi
+                              ? "प्रक्रिया..."
+                              : "Working..."
+                            : isHi
+                              ? "स्वीकार करें"
+                              : "Accept Invite"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDeclineInvite(inv)}
+                          className="min-h-9 px-3 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold hover:border-[var(--danger-border)] disabled:opacity-60 cursor-pointer"
+                        >
+                          {isHi ? "अस्वीकार" : "Decline"}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {joinedClasses.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {joinedClasses.map((cls) => (
+                  <span
+                    key={cls.id}
+                    className="inline-flex items-center gap-1.5 lms-pill px-2.5 py-1 text-xs font-bold bg-[var(--accent-soft)] text-[var(--ink-primary)] border border-[var(--accent)]"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                    <span>{cls.name}</span>
+                    {cls.code ? <span className="mono-data opacity-80">({cls.code})</span> : null}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
           {/* Door 1: Join a Class */}
