@@ -81,7 +81,7 @@ switch ($Edition) {
 }
 $LauncherBat = Join-Path $InstallDir $LauncherFileName
 
-$PythonEmbedUrl = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
+$PythonInstallerUrl = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 $NodeLtsVersion = "20.18.1"
 $NodeZipUrl = "https://nodejs.org/dist/v$NodeLtsVersion/node-v$NodeLtsVersion-win-x64.zip"
 $CftJsonUrl = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
@@ -463,16 +463,31 @@ if ($detectedPython) {
 } else {
     Write-Status "INFO" "No compatible system Python found. Preparing standalone runtime in $PythonRuntimeDir..."
     if ($DryRun) {
-        Write-Status "DRY-RUN" "Would download Python 3.12 embeddable package to $PythonRuntimeDir and bootstrap pip/venv."
+        Write-Status "DRY-RUN" "Would download official Python 3.12.8 installer to $RuntimeDir and install silently into $PythonRuntimeDir (with venv and pip)."
     } else {
+        New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
         New-Item -ItemType Directory -Path $PythonRuntimeDir -Force | Out-Null
-        $pyZip = Join-Path $RuntimeDir "python-3.12-embed.zip"
-        Download-FileWithFallback -Url $PythonEmbedUrl -Destination $pyZip -Label "Python 3.12 runtime" -MinBytes 5000000 | Out-Null
-        Expand-Archive -Path $pyZip -DestinationPath $PythonRuntimeDir -Force
-        Remove-Item -Path $pyZip -Force -ErrorAction SilentlyContinue
+        $pyInstaller = Join-Path $RuntimeDir "python-3.12.8-amd64.exe"
+        Download-FileWithFallback -Url $PythonInstallerUrl -Destination $pyInstaller -Label "Python 3.12.8 installer" -MinBytes 15000000 | Out-Null
+        Write-Status "INFO" "Running silent Python 3.12.8 installation into $PythonRuntimeDir..."
+        $pyArgs = @(
+            "/quiet",
+            "InstallAllUsers=0",
+            "PrependPath=0",
+            "Include_launcher=0",
+            "Include_test=0",
+            "Include_doc=0",
+            "Include_tcltk=0",
+            "TargetDir=`"$PythonRuntimeDir`""
+        )
+        $pyProc = Start-Process -FilePath $pyInstaller -ArgumentList $pyArgs -Wait -PassThru
+        Remove-Item -Path $pyInstaller -Force -ErrorAction SilentlyContinue
+        if ($pyProc.ExitCode -ne 0) {
+            throw "Python 3.12.8 silent installer failed with exit code $($pyProc.ExitCode)."
+        }
         $detectedPython = Join-Path $PythonRuntimeDir "python.exe"
         if (-not (Test-Path $detectedPython)) {
-            throw "Failed to extract Python runtime to $PythonRuntimeDir."
+            throw "Failed to install Python 3.12.8 runtime into $PythonRuntimeDir."
         }
         Write-Status "OK" "Standalone Python runtime ready at $detectedPython."
     }

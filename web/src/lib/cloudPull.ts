@@ -522,7 +522,7 @@ export async function pullCloudGradebook(
       const session = await getSignedSession();
       const client = getSupabaseClient();
       if (!session || !client) return null;
-      const [clsRes, enrRes, qRes, aRes, sRes] = await Promise.all([
+      const [clsRes, enrRes, qRes, aRes, sRes, tsRes] = await Promise.all([
         client.from("classes").select("id, code, name").eq("id", classId).maybeSingle(),
         client
           .from("enrollments")
@@ -540,6 +540,12 @@ export async function pullCloudGradebook(
           .from("submissions")
           .select(
             "id, class_id, quiz_id, assignment_id, student_id, student_name, answers_json, score, max_score, teacher_feedback, graded_at, submitted_at"
+          )
+          .eq("class_id", classId),
+        client
+          .from("assignment_submissions")
+          .select(
+            "id, assignment_id, class_id, student_id, student_name, text_content, status, score, feedback, submitted_at, graded_at"
           )
           .eq("class_id", classId),
       ]);
@@ -575,7 +581,7 @@ export async function pullCloudGradebook(
         })),
       ];
 
-      const submissions: SubmissionRecord[] = (sRes.data || []).map((s) => ({
+      const quizSubmissions: SubmissionRecord[] = (sRes.data || []).map((s) => ({
         id: s.id,
         class_id: s.class_id,
         quiz_id: s.quiz_id,
@@ -589,6 +595,25 @@ export async function pullCloudGradebook(
         graded_at: s.graded_at ?? null,
         submitted_at: s.submitted_at,
       }));
+
+      const textSubmissions: SubmissionRecord[] = (tsRes.data || []).map((ts) => {
+        const hasScore = ts.score !== null && ts.score !== undefined;
+        return {
+          id: ts.id,
+          class_id: ts.class_id,
+          quiz_id: null,
+          assignment_id: ts.assignment_id,
+          student_id: ts.student_id,
+          student_name: ts.student_name,
+          score: hasScore ? Number(ts.score) : null,
+          max_score: hasScore ? 100 : null,
+          teacher_feedback: ts.feedback || "",
+          graded_at: ts.graded_at ?? null,
+          submitted_at: ts.submitted_at,
+        };
+      });
+
+      const submissions: SubmissionRecord[] = [...quizSubmissions, ...textSubmissions];
 
       const matrix: Record<string, Record<string, SubmissionRecord | null>> = {};
       const studentAverages: Record<string, number | null> = {};

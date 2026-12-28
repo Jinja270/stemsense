@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
 from typing import Any
@@ -31,7 +33,8 @@ from api.app.rooms import (
     router as rooms_router,
 )
 from api.app.routes_lms import router as lms_router
-from api.app.routes_parity import router as parity_router
+from api.app.routes_parity import read_upload_bounded, router as parity_router
+from api.app.storage.classroom_db import clear_all_active_rooms
 from api.app.samples import list_available_samples, load_sample_pdf_bytes
 from api.app.schemas import DocumentAnalysisResponse
 from api.app.tts import (
@@ -49,6 +52,21 @@ from api.app.tutor import (
     narrate_page_async,
 )
 
+MAX_DOCUMENT_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB hard cap
+MAX_STT_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB hard cap
+EXTENSION_CORS_ORIGIN_REGEX = r"^chrome-extension://[a-z0-9]+$"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Clear stale active_room_code pointers left over from prior server processes."""
+    try:
+        clear_all_active_rooms()
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning("Startup active room cleanup skipped: %s", exc)
+    yield
+
+
 app = FastAPI(
     title="STEMSense Backend API",
     version="0.1.0",
@@ -56,12 +74,18 @@ app = FastAPI(
         "Lossless PDF/image STEM ingestion, multimodal bilingual extraction, "
         "and deterministic mathematical/structural verification."
     ),
+    lifespan=lifespan,
 )
 
 app.include_router(parity_router)
 app.include_router(rooms_router)
 app.include_router(lms_router)
 
+_origin_regex = (
+    f"(?:{LAN_CORS_ORIGIN_REGEX})|(?:{EXTENSION_CORS_ORIGIN_REGEX})"
+    if is_lan_hosting_enabled()
+    else EXTENSION_CORS_ORIGIN_REGEX
+)
 _cors_kwargs: dict[str, Any] = {
     "allow_origins": [
         "http://localhost:3000",
@@ -69,12 +93,11 @@ _cors_kwargs: dict[str, Any] = {
         "http://localhost:3001",
         "http://127.0.0.1:3001",
     ],
+    "allow_origin_regex": _origin_regex,
     "allow_credentials": True,
     "allow_methods": ["*"],
     "allow_headers": ["*"],
 }
-if is_lan_hosting_enabled():
-    _cors_kwargs["allow_origin_regex"] = LAN_CORS_ORIGIN_REGEX
 
 app.add_middleware(CORSMiddleware, **_cors_kwargs)
 
@@ -287,7 +310,7 @@ async def analyze_endpoint(
     """Analyze a STEM PDF or image (PNG/JPG/WEBP) and return structured verified blocks."""
     embed_base64 = bool(include_base64 or include_base64_form)
     selected_page = page_number if page_number is not None else page_number_form
-    file_bytes = await file.read()
+    file_bytes = await read_upload_bounded(file, MAX_DOCUMENT_UPLOAD_BYTES, label="Uploaded document")
     filename = file.filename or "upload"
 
     try:
@@ -321,7 +344,7 @@ async def upload_book_session_endpoint(
     cfg: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     """Store an uploaded PDF/image once in a session and return total page count immediately."""
-    file_bytes = await file.read()
+    file_bytes = await read_upload_bounded(file, MAX_DOCUMENT_UPLOAD_BYTES, label="Uploaded document")
     filename = file.filename or "upload"
     try:
         return create_book_session(
@@ -706,7 +729,7 @@ async def stt_transcribe_endpoint(
     deps: dict[str, Any] = Depends(get_tutor_dependencies),
 ) -> dict[str, Any]:
     """Transcribe push-to-talk voice questions via Groq whisper-large-v3-turbo."""
-    audio_bytes = await file.read()
+    audio_bytes = await read_upload_bounded(file, MAX_STT_UPLOAD_BYTES, label="Audio recording")
     if not audio_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -830,12 +853,7 @@ async def synthesize_tts_endpoint(
     return dict(result)
 
 
-@app.get("/api/v1/tts/audio/{cache_key}.mp3")
-def get_tts_audio(
-    cache_key: str,
-    deps: dict[str, Any] = Depends(get_tts_dependencies),
-) -> FileResponse:
-    """Serve a cached synthesized MP3 file validated against a strict hex cache key."""
+def _serve_tts_audio_file(cache_key: str, deps: dict[str, Any]) -> FileResponse:
     if not CACHE_KEY_RE.fullmatch(cache_key):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -846,9 +864,29 @@ def get_tts_audio(
     if audio_path is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"TTS audio '{cache_key}.mp3' not found.",
+            detail=f"TTS audio '{cache_key}' not found.",
         )
-    return FileResponse(path=audio_path, media_type="audio/mpeg", filename=f"{cache_key}.mp3")
+    ext = audio_path.suffix.lower()
+    media_type = "audio/wav" if ext == ".wav" else "audio/mpeg"
+    return FileResponse(path=audio_path, media_type=media_type, filename=f"{cache_key}{ext}")
+
+
+@app.get("/api/v1/tts/audio/{cache_key}.mp3")
+def get_tts_audio(
+    cache_key: str,
+    deps: dict[str, Any] = Depends(get_tts_dependencies),
+) -> FileResponse:
+    """Serve a cached synthesized audio file validated against a strict hex cache key."""
+    return _serve_tts_audio_file(cache_key, deps)
+
+
+@app.get("/api/v1/tts/audio/{cache_key}.wav")
+def get_tts_audio_wav(
+    cache_key: str,
+    deps: dict[str, Any] = Depends(get_tts_dependencies),
+) -> FileResponse:
+    """Serve a cached synthesized WAV audio file validated against a strict hex cache key."""
+    return _serve_tts_audio_file(cache_key, deps)
 
 
 @app.post("/api/v1/tts/export-page")
@@ -893,14 +931,18 @@ async def export_page_audio_endpoint(
     from pathlib import Path as _Path
     import re as _re
 
-    raw_name = _Path(payload.filename.replace("\\", "/")).name or "stemsense-page.mp3"
+    actual_ext = audio_path.suffix.lower() if audio_path.suffix.lower() in {".mp3", ".wav"} else ".mp3"
+    media_type = "audio/wav" if actual_ext == ".wav" else "audio/mpeg"
+    raw_name = _Path(payload.filename.replace("\\", "/")).name or f"stemsense-page{actual_ext}"
     safe_name = "".join(c for c in raw_name if c.isalnum() or c in "-_.")
-    safe_name = _re.sub(r"\.{2,}", ".", safe_name).strip("._") or "stemsense-page.mp3"
-    if not safe_name.lower().endswith(".mp3"):
-        safe_name = f"{safe_name}.mp3"
+    safe_name = _re.sub(r"\.{2,}", ".", safe_name).strip("._") or f"stemsense-page{actual_ext}"
+    if actual_ext == ".wav" and safe_name.lower().endswith(".mp3"):
+        safe_name = safe_name[:-4] + ".wav"
+    elif not safe_name.lower().endswith(actual_ext):
+        safe_name = f"{safe_name}{actual_ext}"
     return FileResponse(
         path=audio_path,
-        media_type="audio/mpeg",
+        media_type=media_type,
         filename=safe_name,
         headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )

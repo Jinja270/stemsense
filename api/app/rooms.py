@@ -625,6 +625,8 @@ class _Room:
     quiz_correct_count: int = 0
     # Ephemeral per-socket opaque IDs in RAM only (zero PII / no IPs / no names).
     quiz_answered_conn_ids: set[str] = field(default_factory=set)
+    # Persisted student_id keys for current active quiz so reconnecting cannot double-vote.
+    quiz_answered_student_ids: set[str] = field(default_factory=set)
     teacher_sockets: dict[str, WebSocket] = field(default_factory=dict)
     student_sockets: dict[str, WebSocket] = field(default_factory=dict)
     peers: dict[str, _PeerRecord] = field(default_factory=dict)
@@ -1265,6 +1267,7 @@ class ClassroomRoomManager:
                                         room.quiz_answered_count = 0
                                         room.quiz_correct_count = 0
                                         room.quiz_answered_conn_ids.clear()
+                                        room.quiz_answered_student_ids.clear()
                                 room.last_activity_monotonic = time.monotonic()
                                 sync_msg = room.state_sync_message()
                             except ValueError as exc:
@@ -1319,6 +1322,7 @@ class ClassroomRoomManager:
                             room.quiz_answered_count = 0
                             room.quiz_correct_count = 0
                             room.quiz_answered_conn_ids.clear()
+                            room.quiz_answered_student_ids.clear()
                             sync_msg = room.state_sync_message()
                             tally_msg = room.tally_update_message()
                             quiz_msg = {
@@ -1420,7 +1424,17 @@ class ClassroomRoomManager:
                             error_msg = "Quiz ID does not match active quiz."
                         else:
                             room.last_activity_monotonic = time.monotonic()
-                            if conn_id in room.quiz_answered_conn_ids:
+                            if clean_student_id:
+                                if clean_student_id in room.quiz_answered_student_ids:
+                                    duplicate = True
+                                else:
+                                    room.quiz_answered_student_ids.add(clean_student_id)
+                                    room.quiz_answered_conn_ids.add(conn_id)
+                                    room.quiz_answered_count += 1
+                                    if correct:
+                                        room.quiz_correct_count += 1
+                                    tally_to_send = room.tally_update_message()
+                            elif conn_id in room.quiz_answered_conn_ids:
                                 duplicate = True
                             else:
                                 room.quiz_answered_conn_ids.add(conn_id)
@@ -1461,6 +1475,26 @@ class ClassroomRoomManager:
                             {"type": "error", "message": "Missing target_peer_id."},
                         )
                         continue
+                    if msg_type in {"rtc_offer", "rtc_answer"}:
+                        sdp_obj = msg.get("sdp")
+                        if (
+                            not isinstance(sdp_obj, dict)
+                            or sdp_obj.get("type") not in {"offer", "answer"}
+                            or not isinstance(sdp_obj.get("sdp"), str)
+                        ):
+                            await _safe_send_json(
+                                websocket,
+                                {"type": "error", "message": "Invalid SDP payload."},
+                            )
+                            continue
+                    else:
+                        cand_obj = msg.get("candidate")
+                        if not isinstance(cand_obj, dict) or not isinstance(cand_obj.get("candidate"), str):
+                            await _safe_send_json(
+                                websocket,
+                                {"type": "error", "message": "Invalid ICE candidate payload."},
+                            )
+                            continue
                     target_id = raw_target.strip()
                     target_ws: WebSocket | None = None
                     async with self._lock:
@@ -1484,11 +1518,22 @@ class ClassroomRoomManager:
                         "target_peer_id": target_id,
                         "to_peer_id": target_id,
                     }
-                    if "sdp" in msg:
+                    if msg_type in {"rtc_offer", "rtc_answer"}:
                         relay_payload["sdp"] = msg["sdp"]
-                    if "candidate" in msg:
+                    else:
                         relay_payload["candidate"] = msg["candidate"]
-                    await _safe_send_json(target_ws, relay_payload)
+                    if not await _safe_send_json(target_ws, relay_payload):
+                        logger.warning(
+                            "WebRTC signaling relay failed in room %s: %s -> %s (%s)",
+                            code,
+                            peer_id,
+                            target_id,
+                            msg_type,
+                        )
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Failed to deliver signaling message to target peer."},
+                        )
                     continue
 
                 # Audio speaking/mute state updates.

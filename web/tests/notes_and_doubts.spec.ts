@@ -78,8 +78,19 @@ test.describe("STEMSense Phase 4 Notes Recorder, Study Guides & Bidirectional Do
         teacher.waitForResponse((r) => r.url().endsWith("/api/v1/classes") && r.request().method() === "POST"),
         teacher.getByRole("button", { name: /Save Class/i }).click(),
       ]);
-      const clsData = (await clsRes.json()) as { id: string };
+      const clsData = (await clsRes.json()) as { id: string; code: string };
       classId = clsData.id;
+      const studentUuid = `stu-notes-${Date.now()}`;
+      await student.addInitScript((sid) => {
+        window.localStorage.setItem("stemsense.client_uuid.v1", sid);
+      }, studentUuid);
+      const joinRes = await student.request.post(
+        `http://127.0.0.1:8000/api/v1/classes/by-code/${clsData.code}/join`,
+        {
+          data: { student_id: studentUuid, student_name: "Notes Student" },
+        },
+      );
+      expect(joinRes.status()).toBe(200);
 
       // 2. Generate a class study note via backend API (simulating live recorder completion)
       const noteRes = await student.request.post("http://127.0.0.1:8000/api/v1/study-notes/generate", {
@@ -118,11 +129,22 @@ test.describe("STEMSense Phase 4 Notes Recorder, Study Guides & Bidirectional Do
         fullPage: true,
       });
 
-      await noteItem.getByRole("button", { name: /Read Aloud/i }).click();
+      const [noteTtsRes] = await Promise.all([
+        student
+          .waitForResponse((r) => r.url().includes("/api/v1/tts") && r.request().method() === "POST", {
+            timeout: 15_000,
+          })
+          .catch(() => null),
+        noteItem.getByRole("button", { name: /Read Aloud/i }).click(),
+      ]);
+      const noteTtsPayload = noteTtsRes?.request().postData() ?? "";
       const spokenNotes = await student.evaluate(
         () => (window as unknown as { __spoken: string[] }).__spoken,
       );
-      expect(spokenNotes.some((t) => t.includes(testSection))).toBe(true);
+      expect(
+        (noteTtsRes?.status() === 200 && noteTtsPayload.includes(testSection)) ||
+          spokenNotes.some((t) => t.includes(testSection)),
+      ).toBe(true);
 
       // 4. Student opens My Doubts -> Ask Teacher (AsyncDoubtDialog) -> submits doubt
       await student.getByRole("button", { name: /My Doubts/i }).click();
@@ -192,11 +214,22 @@ test.describe("STEMSense Phase 4 Notes Recorder, Study Guides & Bidirectional Do
         fullPage: true,
       });
 
-      await studentDoubtCard.getByRole("button", { name: /Read Aloud/i }).click();
+      const [replyTtsRes] = await Promise.all([
+        student
+          .waitForResponse((r) => r.url().includes("/api/v1/tts") && r.request().method() === "POST", {
+            timeout: 15_000,
+          })
+          .catch(() => null),
+        studentDoubtCard.getByRole("button", { name: /Read Aloud/i }).click(),
+      ]);
+      const replyTtsPayload = replyTtsRes?.request().postData() ?? "";
       const spokenReplies = await student.evaluate(
         () => (window as unknown as { __spoken: string[] }).__spoken,
       );
-      expect(spokenReplies.some((t) => t.includes(testReplyText))).toBe(true);
+      expect(
+        (replyTtsRes?.status() === 200 && replyTtsPayload.includes(testReplyText)) ||
+          spokenReplies.some((t) => t.includes(testReplyText)),
+      ).toBe(true);
 
       // 7. Clean up created study note and class (cascades doubts)
       if (createdNoteId) {

@@ -229,6 +229,8 @@ export function useClassroomSync({
   const supabasePeerIdsRef = useRef<Set<string>>(new Set());
   const roleRef = useRef<RoomRole | null>(null);
   const roomCodeRef = useRef<string | null>(null);
+  const teacherTokenRef = useRef<string | null>(null);
+  const activeRoomServerRef = useRef<string | null>(null);
   const activeClassIdRef = useRef<string | null>(null);
   const activePushedQuizRef = useRef<PushedQuiz | null>(null);
   const langRef = useRef<LanguageCode>(lang);
@@ -345,6 +347,8 @@ export function useClassroomSync({
     roleRef.current = null;
     setRoomCode(null);
     roomCodeRef.current = null;
+    teacherTokenRef.current = null;
+    activeRoomServerRef.current = null;
     activeClassIdRef.current = null;
     activePushedQuizRef.current = null;
     setJoinUrl(null);
@@ -783,6 +787,8 @@ export function useClassroomSync({
       roleRef.current = "teacher";
       setRoomCode(created.code);
       roomCodeRef.current = created.code;
+      teacherTokenRef.current = created.teacher_token ?? null;
+      activeRoomServerRef.current = normalizeServerBaseUrl(options?.serverBaseUrl) ?? null;
       setActiveClassId(options?.classId ?? null);
       activeClassIdRef.current = options?.classId ?? null;
       setLanEnabled(created.lan_enabled);
@@ -937,6 +943,15 @@ export function useClassroomSync({
     const onBeforeUnload = () => {
       if (roleRef.current !== "teacher") return;
       supabaseBridgeRef.current?.sendMessage({ type: "end_room" });
+      const code = roomCodeRef.current;
+      const token = teacherTokenRef.current;
+      const base = activeRoomServerRef.current || "";
+      if (code && token) {
+        void fetch(
+          `${base}/api/rooms/${encodeURIComponent(code)}?token=${encodeURIComponent(token)}`,
+          { method: "DELETE", keepalive: true }
+        ).catch(() => {});
+      }
       if (activeClassIdRef.current) {
         void publishClassLiveState(activeClassIdRef.current, null, null);
       }
@@ -1144,8 +1159,18 @@ export function useClassroomSync({
 
   const endRoom = useCallback(() => {
     roomEndedNotifiedRef.current = true;
+    const code = roomCodeRef.current;
+    const token = teacherTokenRef.current;
+    const base = activeRoomServerRef.current || "";
     if (roleRef.current === "teacher") {
-      broadcastToRoom({ type: "end_room" });
+      const sentViaWs = Boolean(socketRef.current?.send({ type: "end_room" }));
+      supabaseBridgeRef.current?.sendMessage({ type: "end_room" });
+      if (!sentViaWs && code && token) {
+        void fetch(
+          `${base}/api/rooms/${encodeURIComponent(code)}?token=${encodeURIComponent(token)}`,
+          { method: "DELETE", keepalive: true }
+        ).catch(() => {});
+      }
       if (activeClassIdRef.current) {
         void publishClassLiveState(activeClassIdRef.current, null, null);
       }

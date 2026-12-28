@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import copy
 from pathlib import Path
 import logging
 import re
+import threading
+import time
 from typing import Any
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -49,6 +54,68 @@ from api.app.storage.db import (
 )
 
 router = APIRouter(tags=["accessibility-parity"])
+
+MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024  # 50 MB hard cap
+_IMPORTED_DOC_TTL_SECONDS = 3600.0
+_IMPORTED_DOC_MAX_ITEMS = 50
+_IMPORTED_DOC_LOCK = threading.Lock()
+_IMPORTED_DOC_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+_IMPORT_ID_RE = re.compile(r"^[a-f0-9]{16,64}$")
+
+
+async def read_upload_bounded(
+    upload: UploadFile,
+    max_bytes: int,
+    *,
+    label: str = "Uploaded file",
+) -> bytes:
+    """Stream an UploadFile in 64 KB chunks and raise HTTP 413 if it exceeds max_bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(64 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            limit_mb = max_bytes // (1024 * 1024)
+            raise HTTPException(
+                status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
+                detail=f"{label} exceeds the {limit_mb} MB limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _prune_imported_docs_locked(now: float) -> None:
+    expired = [k for k, (ts, _) in _IMPORTED_DOC_CACHE.items() if (now - ts) >= _IMPORTED_DOC_TTL_SECONDS]
+    for k in expired:
+        _IMPORTED_DOC_CACHE.pop(k, None)
+
+
+def _store_imported_doc(doc: dict[str, Any]) -> str:
+    now = time.monotonic()
+    import_id = uuid.uuid4().hex
+    stored = copy.deepcopy(doc)
+    stored["import_id"] = import_id
+    with _IMPORTED_DOC_LOCK:
+        _prune_imported_docs_locked(now)
+        while len(_IMPORTED_DOC_CACHE) >= _IMPORTED_DOC_MAX_ITEMS:
+            _IMPORTED_DOC_CACHE.popitem(last=False)
+        _IMPORTED_DOC_CACHE[import_id] = (now, stored)
+    return import_id
+
+
+def _get_imported_doc(import_id: str) -> dict[str, Any] | None:
+    if not _IMPORT_ID_RE.fullmatch(import_id):
+        return None
+    now = time.monotonic()
+    with _IMPORTED_DOC_LOCK:
+        _prune_imported_docs_locked(now)
+        entry = _IMPORTED_DOC_CACHE.get(import_id)
+        if entry is None:
+            return None
+        return copy.deepcopy(entry[1])
 
 
 def _extract_bearer(authorization: str | None) -> str:
@@ -258,7 +325,7 @@ async def api_import_multi_format(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail=f"Unsupported format '{ext}'. Supported: {', '.join(sorted(SUPPORTED_MULTI_EXTS))}",
         )
-    data = await file.read()
+    data = await read_upload_bounded(file, MAX_IMPORT_FILE_BYTES, label="Uploaded file")
     if not data:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     try:
@@ -292,6 +359,19 @@ async def api_import_multi_format(
                     }
                 )
     index_document_pages(doc["document_name"], doc["title"], entries)
+    doc["import_id"] = _store_imported_doc(doc)
+    return doc
+
+
+@router.get("/api/v1/sessions/imported/{import_id}")
+def api_get_imported_doc(import_id: str) -> dict[str, Any]:
+    """Retrieve a previously imported HTML document from the bounded TTL cache."""
+    doc = _get_imported_doc(import_id)
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imported document not found or expired.",
+        )
     return doc
 
 
@@ -329,6 +409,19 @@ def api_import_url(payload: ImportUrlRequest) -> dict[str, Any]:
         if b.get("text")
     ]
     index_document_pages(doc["document_name"], doc["title"], entries)
+    doc["import_id"] = _store_imported_doc(doc)
+    return doc
+
+
+@router.get("/api/v1/sessions/imported/{import_id}")
+def api_get_imported_doc(import_id: str) -> dict[str, Any]:
+    """Retrieve a previously imported HTML document from the bounded TTL cache."""
+    doc = _get_imported_doc(import_id)
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imported document not found or expired.",
+        )
     return doc
 
 
@@ -353,6 +446,19 @@ def api_import_html(payload: ImportHtmlRequest) -> dict[str, Any]:
         if b.get("text")
     ]
     index_document_pages(doc["document_name"], doc["title"], entries)
+    doc["import_id"] = _store_imported_doc(doc)
+    return doc
+
+
+@router.get("/api/v1/sessions/imported/{import_id}")
+def api_get_imported_doc(import_id: str) -> dict[str, Any]:
+    """Retrieve a previously imported HTML document from the bounded TTL cache."""
+    doc = _get_imported_doc(import_id)
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imported document not found or expired.",
+        )
     return doc
 
 
@@ -507,20 +613,19 @@ def api_search_index_ncert() -> dict[str, Any]:
     docs = 0
     total_entries = 0
     for pdf_path in sorted(ncert_root.rglob("*.pdf")):
-        doc = pymupdf.open(str(pdf_path))
         entries = []
-        for idx in range(len(doc)):
-            txt = doc[idx].get_text("text").strip()
-            if txt:
-                entries.append(
-                    {
-                        "page_number": idx + 1,
-                        "block_id": f"p{idx + 1}_text",
-                        "block_type": "text",
-                        "content": txt,
-                    }
-                )
-        doc.close()
+        with pymupdf.open(str(pdf_path)) as doc:
+            for idx in range(len(doc)):
+                txt = doc[idx].get_text("text").strip()
+                if txt:
+                    entries.append(
+                        {
+                            "page_number": idx + 1,
+                            "block_id": f"p{idx + 1}_text",
+                            "block_type": "text",
+                            "content": txt,
+                        }
+                    )
         total_entries += index_document_pages(pdf_path.name, pdf_path.stem.replace("_", " ").title(), entries)
         docs += 1
     return {"indexed_docs": docs, "indexed_entries": total_entries}

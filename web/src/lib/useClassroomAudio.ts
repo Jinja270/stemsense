@@ -98,7 +98,11 @@ export function useClassroomAudio({
   const fallbackAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeBoundElRef = useRef<HTMLAudioElement | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
-  const trackedRemoteTrackRef = useRef<MediaStreamTrack | null>(null);
+  const remoteStreamsByPeerRef = useRef<Map<string, MediaStream>>(new Map());
+  const remoteTracksByPeerRef = useRef<Map<string, MediaStreamTrack>>(new Map());
+  const mixerCtxRef = useRef<AudioContext | null>(null);
+  const mixerDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const mixerSourcesRef = useRef<Map<string, MediaStreamAudioSourceNode>>(new Map());
   const analyserRafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const micOnRef = useRef(false);
@@ -215,8 +219,187 @@ export function useClassroomAudio({
     [getOrCreateAudioElement]
   );
 
+  const teardownMixer = useCallback(() => {
+    mixerSourcesRef.current.forEach((src) => {
+      try {
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    });
+    mixerSourcesRef.current.clear();
+    if (mixerDestRef.current) {
+      try {
+        mixerDestRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      mixerDestRef.current = null;
+    }
+    if (mixerCtxRef.current) {
+      try {
+        void mixerCtxRef.current.close();
+      } catch {
+        // ignore
+      }
+      mixerCtxRef.current = null;
+    }
+  }, []);
+
+  const syncRemoteTrackStatus = useCallback(() => {
+    let anyActive = false;
+    let anyUnmuted = false;
+    remoteTracksByPeerRef.current.forEach((t) => {
+      if (t.readyState === "live" && t.enabled) {
+        anyActive = true;
+        if (!t.muted) anyUnmuted = true;
+      }
+    });
+    setRemoteAudioActive(anyActive);
+    setRemoteTrackUnmuted(anyUnmuted);
+  }, []);
+
+  const syncPeerAudioMixer = useCallback(
+    (forcePlay = false) => {
+      const entries = Array.from(remoteStreamsByPeerRef.current.entries()).filter(([, stream]) =>
+        stream.getAudioTracks().some((t) => t.readyState === "live")
+      );
+
+      if (entries.length === 0) {
+        teardownMixer();
+        remoteStreamRef.current = null;
+        setRemoteAudioStream(null);
+        void bindAndPlayRemoteStream(null, false);
+        return;
+      }
+
+      if (entries.length === 1) {
+        teardownMixer();
+        const [, singleStream] = entries[0];
+        const changed = remoteStreamRef.current !== singleStream;
+        remoteStreamRef.current = singleStream;
+        if (changed) {
+          setRemoteAudioStream(singleStream);
+        }
+        void bindAndPlayRemoteStream(singleStream, forcePlay || changed);
+        return;
+      }
+
+      // 2+ active peers: mix incoming tracks via Web Audio AudioContext.createMediaStreamDestination()
+      const AudioCtx =
+        typeof window !== "undefined"
+          ? window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+          : undefined;
+
+      if (!AudioCtx) {
+        const [, fallbackStream] = entries[entries.length - 1];
+        const changed = remoteStreamRef.current !== fallbackStream;
+        remoteStreamRef.current = fallbackStream;
+        if (changed) setRemoteAudioStream(fallbackStream);
+        void bindAndPlayRemoteStream(fallbackStream, forcePlay || changed);
+        return;
+      }
+
+      try {
+        if (!mixerCtxRef.current || mixerCtxRef.current.state === "closed") {
+          mixerCtxRef.current = new AudioCtx();
+          mixerDestRef.current = mixerCtxRef.current.createMediaStreamDestination();
+          mixerSourcesRef.current.clear();
+        }
+        const ctx = mixerCtxRef.current;
+        const dest = mixerDestRef.current ?? ctx.createMediaStreamDestination();
+        mixerDestRef.current = dest;
+
+        if (ctx.state === "suspended") {
+          void ctx.resume().catch(() => {
+            // Will resume on unlockAudio user gesture
+          });
+        }
+
+        const activePeerIds = new Set(entries.map(([peerId]) => peerId));
+        mixerSourcesRef.current.forEach((src, peerId) => {
+          if (!activePeerIds.has(peerId)) {
+            try {
+              src.disconnect();
+            } catch {
+              // ignore
+            }
+            mixerSourcesRef.current.delete(peerId);
+          }
+        });
+
+        for (const [peerId, peerStream] of entries) {
+          const existingSrc = mixerSourcesRef.current.get(peerId);
+          if (existingSrc && existingSrc.mediaStream === peerStream) {
+            continue;
+          }
+          if (existingSrc) {
+            try {
+              existingSrc.disconnect();
+            } catch {
+              // ignore
+            }
+            mixerSourcesRef.current.delete(peerId);
+          }
+          const src = ctx.createMediaStreamSource(peerStream);
+          src.connect(dest);
+          mixerSourcesRef.current.set(peerId, src);
+        }
+
+        const mixedStream = dest.stream;
+        const changed = remoteStreamRef.current !== mixedStream;
+        remoteStreamRef.current = mixedStream;
+        if (changed) setRemoteAudioStream(mixedStream);
+        void bindAndPlayRemoteStream(mixedStream, forcePlay || changed);
+      } catch {
+        const [, fallbackStream] = entries[entries.length - 1];
+        const changed = remoteStreamRef.current !== fallbackStream;
+        remoteStreamRef.current = fallbackStream;
+        if (changed) setRemoteAudioStream(fallbackStream);
+        void bindAndPlayRemoteStream(fallbackStream, forcePlay || changed);
+      }
+    },
+    [bindAndPlayRemoteStream, teardownMixer]
+  );
+
+  const removePeerRemoteAudio = useCallback(
+    (peerId: string) => {
+      const src = mixerSourcesRef.current.get(peerId);
+      if (src) {
+        try {
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+        mixerSourcesRef.current.delete(peerId);
+      }
+      const prevTrack = remoteTracksByPeerRef.current.get(peerId);
+      if (prevTrack) {
+        prevTrack.onunmute = null;
+        prevTrack.onmute = null;
+        prevTrack.onended = null;
+        remoteTracksByPeerRef.current.delete(peerId);
+      }
+      if (remoteStreamsByPeerRef.current.delete(peerId)) {
+        syncRemoteTrackStatus();
+        syncPeerAudioMixer(false);
+      } else if (prevTrack) {
+        syncRemoteTrackStatus();
+      }
+    },
+    [syncPeerAudioMixer, syncRemoteTrackStatus]
+  );
+
   const unlockAudio = useCallback(async () => {
     setAudioError(null);
+    if (mixerCtxRef.current && mixerCtxRef.current.state === "suspended") {
+      try {
+        await mixerCtxRef.current.resume();
+      } catch {
+        // ignore
+      }
+    }
     const stream = remoteStreamRef.current;
     if (!stream) {
       // Prime the audio element inside the user gesture so future remote tracks play freely.
@@ -288,16 +471,17 @@ export function useClassroomAudio({
   );
 
   const detachTrackedRemoteTrack = useCallback(() => {
-    const prev = trackedRemoteTrackRef.current;
-    if (prev) {
-      prev.onunmute = null;
-      prev.onmute = null;
-      prev.onended = null;
-      trackedRemoteTrackRef.current = null;
-    }
+    remoteTracksByPeerRef.current.forEach((track) => {
+      track.onunmute = null;
+      track.onmute = null;
+      track.onended = null;
+    });
+    remoteTracksByPeerRef.current.clear();
+    remoteStreamsByPeerRef.current.clear();
+    teardownMixer();
     setRemoteAudioActive(false);
     setRemoteTrackUnmuted(false);
-  }, []);
+  }, [teardownMixer]);
 
   const closeAllConnections = useCallback(() => {
     pcsRef.current.forEach((pc) => {
@@ -497,42 +681,44 @@ export function useClassroomAudio({
 
       pc.ontrack = (ev) => {
         if (ev.track.kind !== "audio") return;
-        const stream =
-          ev.streams?.[0] ??
-          remoteStreamRef.current ??
-          new MediaStream([ev.track]);
-        if (ev.streams?.[0] == null && !stream.getTracks().includes(ev.track)) {
-          stream.addTrack(ev.track);
-        }
-        const streamChanged = remoteStreamRef.current !== stream;
-        remoteStreamRef.current = stream;
-        if (streamChanged) {
-          setRemoteAudioStream(stream);
+        const track = ev.track;
+        const existingPeerStream = remoteStreamsByPeerRef.current.get(peerId);
+        let peerStream: MediaStream;
+        if (ev.streams?.[0]) {
+          peerStream = ev.streams[0];
+        } else if (existingPeerStream) {
+          peerStream = existingPeerStream;
+          if (!peerStream.getTracks().includes(track)) {
+            peerStream.addTrack(track);
+          }
+        } else {
+          peerStream = new MediaStream([track]);
         }
 
-        const track = ev.track;
-        if (trackedRemoteTrackRef.current && trackedRemoteTrackRef.current !== track) {
-          trackedRemoteTrackRef.current.onunmute = null;
-          trackedRemoteTrackRef.current.onmute = null;
-          trackedRemoteTrackRef.current.onended = null;
+        const prevTrack = remoteTracksByPeerRef.current.get(peerId);
+        if (prevTrack && prevTrack !== track) {
+          prevTrack.onunmute = null;
+          prevTrack.onmute = null;
+          prevTrack.onended = null;
         }
-        trackedRemoteTrackRef.current = track;
-        setRemoteAudioActive(track.readyState === "live" && track.enabled);
-        setRemoteTrackUnmuted(!track.muted);
+        remoteStreamsByPeerRef.current.set(peerId, peerStream);
+        remoteTracksByPeerRef.current.set(peerId, track);
+
         track.onunmute = () => {
-          setRemoteAudioActive(track.readyState === "live" && track.enabled);
-          setRemoteTrackUnmuted(true);
-          void bindAndPlayRemoteStream(stream, false);
+          syncRemoteTrackStatus();
+          syncPeerAudioMixer(false);
         };
         track.onmute = () => {
-          setRemoteTrackUnmuted(false);
+          syncRemoteTrackStatus();
         };
         track.onended = () => {
-          setRemoteAudioActive(false);
-          setRemoteTrackUnmuted(false);
+          if (remoteTracksByPeerRef.current.get(peerId) === track) {
+            removePeerRemoteAudio(peerId);
+          }
         };
 
-        void bindAndPlayRemoteStream(stream, true);
+        syncRemoteTrackStatus();
+        syncPeerAudioMixer(true);
       };
 
       pc.onconnectionstatechange = () => {
@@ -541,6 +727,8 @@ export function useClassroomAudio({
           pcsRef.current.delete(peerId);
           pendingIceRef.current.delete(peerId);
           makingOfferRef.current.delete(peerId);
+          signalChainRef.current.delete(peerId);
+          removePeerRemoteAudio(peerId);
           if (state === "failed") {
             setLastAudioError(
               isHiRef.current
@@ -562,7 +750,7 @@ export function useClassroomAudio({
 
       return pc;
     },
-    [bindAndPlayRemoteStream, syncConnectionState]
+    [removePeerRemoteAudio, syncConnectionState, syncPeerAudioMixer, syncRemoteTrackStatus]
   );
 
   // Sync mute state on remote <audio> element

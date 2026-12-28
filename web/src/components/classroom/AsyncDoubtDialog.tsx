@@ -7,7 +7,8 @@ import {
   type ClassRecord,
   blobToBase64,
   getOrCreateClientUuid,
-  listClasses,
+  listJoinedCloudClasses,
+  listStudentEnrolledClasses,
   queueOfflineDoubt,
   submitAudioDoubt,
 } from "@/lib/lmsClient";
@@ -50,6 +51,7 @@ export function AsyncDoubtDialog({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const recordedUrlRef = useRef<string | null>(null);
 
   const [classes, setClasses] = useState<ClassRecord[]>([]);
   const [selectedClassId, setSelectedClassId] = useState(initialClassId || "");
@@ -65,19 +67,84 @@ export function AsyncDoubtDialog({
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     setQuestionText(initialQuestion || "");
     setErrorMsg(null);
     setStatusMsg(null);
-    void listClasses(serverBaseUrl)
-      .then((list) => {
-        setClasses(list);
-        if (!selectedClassId && (initialClassId || list[0]?.id)) {
-          setSelectedClassId(initialClassId || list[0].id);
+
+    const loadEnrolled = async () => {
+      const clientUuid = getOrCreateClientUuid();
+      const collected: ClassRecord[] = [];
+      const seen = new Set<string>();
+      const pushUnique = (c: ClassRecord) => {
+        if (!c.id || seen.has(c.id)) return;
+        seen.add(c.id);
+        collected.push(c);
+      };
+
+      try {
+        const list = await listStudentEnrolledClasses(clientUuid, serverBaseUrl);
+        list.forEach(pushUnique);
+      } catch {
+        // Offline or unreachable server — fall back to local/cloud enrolled classes
+      }
+
+      if (collected.length === 0) {
+        try {
+          const cloudList = await listJoinedCloudClasses();
+          cloudList.forEach((c) => {
+            pushUnique({
+              id: c.id,
+              code: c.code,
+              name: c.name,
+              subject: c.subject ?? "",
+              teacher_name: c.teacher_name ?? "",
+              active_room_code: c.active_room_code ?? null,
+              live_server_url: c.live_server_url ?? null,
+              created_at: "",
+              updated_at: "",
+            } as ClassRecord);
+          });
+        } catch {
+          // Not signed in or offline
         }
-      })
-      .catch(() => {
-        // Offline — allow typing/queuing anyway
-      });
+      }
+
+      if (collected.length === 0 && typeof window !== "undefined") {
+        try {
+          const raw = window.localStorage.getItem("stemsense.enrolled_class.v1");
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<{
+              id: string;
+              name: string;
+              code: string;
+              subject?: string;
+              teacher_name?: string;
+            }>;
+            if (parsed && typeof parsed.id === "string" && typeof parsed.name === "string") {
+              pushUnique({
+                id: parsed.id,
+                name: parsed.name,
+                code: typeof parsed.code === "string" ? parsed.code : "",
+                subject: typeof parsed.subject === "string" ? parsed.subject : "",
+                teacher_name: typeof parsed.teacher_name === "string" ? parsed.teacher_name : "",
+                created_at: "",
+                updated_at: "",
+              } as ClassRecord);
+            }
+          }
+        } catch {
+          // Ignore malformed localStorage
+        }
+      }
+
+      if (!cancelled) {
+        setClasses(collected);
+        setSelectedClassId((prev) => prev || initialClassId || collected[0]?.id || "");
+      }
+    };
+
+    void loadEnrolled();
 
     const timer = window.setTimeout(() => dialogRef.current?.focus(), 20);
     const onKey = (e: KeyboardEvent) => {
@@ -89,17 +156,29 @@ export function AsyncDoubtDialog({
     };
     window.addEventListener("keydown", onKey, true);
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [open, initialQuestion, initialClassId, selectedClassId, serverBaseUrl, onClose]);
+  }, [open, initialQuestion, initialClassId, serverBaseUrl, onClose]);
 
   useEffect(() => {
     return () => {
-      if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+      if (recordedUrlRef.current) {
+        URL.revokeObjectURL(recordedUrlRef.current);
+        recordedUrlRef.current = null;
+      }
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
     };
-  }, [recordedUrl]);
+  }, []);
 
   const stopRecording = () => {
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
@@ -130,9 +209,13 @@ export function AsyncDoubtDialog({
       };
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
-        if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+        if (recordedUrlRef.current) {
+          URL.revokeObjectURL(recordedUrlRef.current);
+        }
+        const nextUrl = URL.createObjectURL(blob);
+        recordedUrlRef.current = nextUrl;
         setRecordedBlob(blob);
-        setRecordedUrl(URL.createObjectURL(blob));
+        setRecordedUrl(nextUrl);
         setIsRecording(false);
       };
       rec.start();
@@ -186,7 +269,7 @@ export function AsyncDoubtDialog({
     } catch {
       // Queue offline cleanly
       const audioBase64 = recordedBlob ? await blobToBase64(recordedBlob).catch(() => null) : null;
-      queueOfflineDoubt({
+      const queued = queueOfflineDoubt({
         class_id: targetClassId,
         student_id: clientUuid,
         student_name: studentName || "Student",
@@ -200,13 +283,18 @@ export function AsyncDoubtDialog({
         audio_base64: audioBase64,
         audio_mime: recordedBlob?.type || "audio/webm",
       });
-      const msg = isHi
-        ? "सिंक लंबित — शिक्षक से जुड़ने पर स्वतः भेजा जाएगा।"
-        : "Pending Sync — will send automatically when connected to Teacher.";
+      const audioDroppedQuota = Boolean(queued.audio_dropped_quota);
+      const msg = audioDroppedQuota
+        ? isHi
+          ? "सिंक लंबित — ब्राउज़र स्टोरेज सीमा के कारण केवल लिखित प्रश्न सहेजा गया (ऑडियो नहीं सहेजा जा सका)।"
+          : "Saved offline as text only — audio was dropped due to browser storage limits."
+        : isHi
+          ? "सिंक लंबित — शिक्षक से जुड़ने पर स्वतः भेजा जाएगा।"
+          : "Pending Sync — will send automatically when connected to Teacher.";
       setStatusMsg(msg);
       announceToScreenReader(msg, "polite");
       onSubmitted?.(true);
-      window.setTimeout(() => onClose(), 800);
+      window.setTimeout(() => onClose(), audioDroppedQuota ? 2200 : 800);
     } finally {
       setSubmitting(false);
     }
@@ -314,7 +402,10 @@ export function AsyncDoubtDialog({
                 <button
                   type="button"
                   onClick={() => {
-                    URL.revokeObjectURL(recordedUrl);
+                    if (recordedUrlRef.current) {
+                      URL.revokeObjectURL(recordedUrlRef.current);
+                      recordedUrlRef.current = null;
+                    }
                     setRecordedUrl(null);
                     setRecordedBlob(null);
                   }}

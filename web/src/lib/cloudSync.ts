@@ -441,12 +441,29 @@ export async function getCurrentCloudProfile(): Promise<CloudUserProfile | null>
       role: data.role === "teacher" ? "teacher" : "student",
     };
   }
-  const fallbackName = deriveNameFromEmail(user.email || "");
+  const metaRole: "teacher" | "student" =
+    user.user_metadata?.role === "teacher" ? "teacher" : "student";
+  const fallbackName =
+    typeof user.user_metadata?.full_name === "string" &&
+    user.user_metadata.full_name.trim()
+      ? user.user_metadata.full_name.trim()
+      : deriveNameFromEmail(user.email || "");
+  const emailLower = (user.email || "").trim().toLowerCase();
+  try {
+    await client.from("profiles").upsert({
+      id: user.id,
+      email: emailLower,
+      full_name: fallbackName,
+      role: metaRole,
+    });
+  } catch {
+    // Non-fatal if offline or RLS temporarily rejects upsert
+  }
   return {
     id: user.id,
-    email: user.email || "",
+    email: emailLower,
     full_name: fallbackName,
-    role: "student",
+    role: metaRole,
   };
 }
 
@@ -903,6 +920,12 @@ export async function signUpCloudAccount(opts: {
   const { data, error } = await client.auth.signUp({
     email: opts.email.trim(),
     password: opts.password,
+    options: {
+      data: {
+        full_name: opts.fullName.trim(),
+        role: opts.role,
+      },
+    },
   });
   if (error) throw error;
 

@@ -1100,10 +1100,12 @@ export function QuizDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, pushedQuizId, retryCount, studyLang, timeLimitSec]);
 
+  const isFinished = questions.length > 0 && qIdx >= questions.length;
+
   // Countdown timer with polite milestone announcements only
   useEffect(() => {
     if (!open || !timeLimitSec || timeLimitSec <= 0 || questions.length === 0) return;
-    if (qIdx >= questions.length || timedOut) return;
+    if (isFinished || timedOut) return;
 
     const total = Math.floor(timeLimitSec);
     const halfPoint = Math.floor(total / 2);
@@ -1140,12 +1142,11 @@ export function QuizDialog({
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [open, timeLimitSec, questions, qIdx, timedOut, lang]);
+  }, [open, timeLimitSec, questions, isFinished, timedOut, lang]);
 
   if (!open) return null;
 
   const current = questions[qIdx] ?? null;
-  const isFinished = questions.length > 0 && qIdx >= questions.length;
 
   const repeatCurrentQuestion = () => {
     if (!current) return;

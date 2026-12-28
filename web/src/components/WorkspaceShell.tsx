@@ -42,7 +42,16 @@ import {
   type RoomRole,
   type RoomState,
   normalizeNodePath,
+  normalizeServerBaseUrl,
 } from "@/lib/classroomSync";
+import {
+  type CustomQuizRecord,
+  fetchProfile,
+  getOrCreateClientUuid,
+  listClassQuizzes,
+  submitClassWork,
+  submitQuizAnswers,
+} from "@/lib/lmsClient";
 import {
   type SyncedBlockNarration,
   type SyncedPageBlock,
@@ -636,8 +645,20 @@ export function WorkspaceShell() {
     new Map()
   );
   const classroomRoleRef = useRef<RoomRole | null>(null);
+  const classroomRoomCodeRef = useRef<string | null>(null);
+  const getSyncedPageContentRef = useRef<
+    ((docId: string | null | undefined, pageNumber: number | null | undefined) => SyncedPageContent | null) | null
+  >(null);
+  const [isStudentInLiveRoom, setIsStudentInLiveRoom] = useState(false);
+  const [activeTeacherServerUrl, setActiveTeacherServerUrl] = useState<string | null>(null);
+  const activeTeacherServerUrlRef = useRef<string | null>(null);
+  activeTeacherServerUrlRef.current = activeTeacherServerUrl;
+  const studentDisplayNameRef = useRef<string>("Student");
+  const [savedQuizzes, setSavedQuizzes] = useState<CustomQuizRecord[]>([]);
+  const importedLoadedRef = useRef(false);
   const syncedPageSnapshotsRef = useRef<Map<string, SyncedPageContent>>(new Map());
   const lastAppliedSyncedSigRef = useRef<string>("");
+  const applySyncedSnapshotToStudentRef = useRef<((snapshot: SyncedPageContent) => void) | null>(null);
   const prefetchTimerRef = useRef<number | null>(null);
   const prefetchPollTimerRef = useRef<number | null>(null);
   const prefetchAbortRef = useRef<AbortController | null>(null);
@@ -1099,7 +1120,7 @@ export function WorkspaceShell() {
 
   // Background TTS pre-warming split across up to 4 concurrent workers
   useEffect(() => {
-    if (!editionInfo.isResolved || isTeacherEdition) return;
+    if (!editionInfo.isResolved || isTeacherEdition || isStudentInLiveRoom || appScreen !== "reader") return;
     if (isAnalyzing || blocks.length === 0) return;
     if (narrationMode === "teach" && isPreparingTutorPage) return;
 
@@ -1176,6 +1197,8 @@ export function WorkspaceShell() {
   }, [
     editionInfo.isResolved,
     isTeacherEdition,
+    isStudentInLiveRoom,
+    appScreen,
     doc.session_id,
     currentPage?.page_number,
     lang,
@@ -2304,6 +2327,9 @@ export function WorkspaceShell() {
   const scheduleNextPagePrefetch = useCallback(
     (sessionId: string, totalPages: number, currentPageNum: number, targetLang?: LanguageCode) => {
       cancelPrefetch();
+      // While a student is actively following a live classroom room, skip background
+      // next-page prefetching so the student backend stays responsive for the active page.
+      if (classroomRoleRef.current === "student") return;
       const nextPage = currentPageNum + 1;
       if (nextPage > totalPages) return;
       const cacheKey = `${sessionId}:${nextPage}`;
@@ -2410,7 +2436,7 @@ export function WorkspaceShell() {
   const warmedAudioPagesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!editionInfo.isResolved || isTeacherEdition) return;
+    if (!editionInfo.isResolved || isTeacherEdition || isStudentInLiveRoom || appScreen !== "reader") return;
     const activeVoice = selectedVoice;
     if (!isLocalOfflineVoice(activeVoice)) return;
     if (!bookSession || bookSession.totalPages < 1) return;
@@ -2541,7 +2567,7 @@ export function WorkspaceShell() {
       cancelled = true;
       abort.abort();
     };
-  }, [editionInfo.isResolved, isTeacherEdition, bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
+  }, [editionInfo.isResolved, isTeacherEdition, isStudentInLiveRoom, appScreen, bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
 
   const speakAnnouncement = useCallback((text: string, preserveStatus = false, forceSpeak = false) => {
     const clean = text.trim();
@@ -2942,9 +2968,22 @@ export function WorkspaceShell() {
 
       const cachedDoc = pageCacheRef.current.get(cacheKey);
       if (cachedDoc) {
+        setIsAnalyzing(false);
+        setAnalysisProgress(null);
         setBoundedMap(pageCacheRef.current, cacheKey, cachedDoc, PAGE_CACHE_MAX);
         setBookSession({ sessionId, filename, totalPages, currentPage: clamped });
         applyNewDocument(cachedDoc, curLang);
+        if (classroomRoleRef.current === "student") {
+          const snapKey = `${syncDocKeyRef.current}::${clamped}`;
+          const pendingSnap =
+            syncedPageSnapshotsRef.current.get(snapKey) ??
+            getSyncedPageContentRef.current?.(syncDocKeyRef.current, clamped) ??
+            null;
+          if (pendingSnap) {
+            lastAppliedSyncedSigRef.current = "";
+            applySyncedSnapshotToStudentRef.current?.(pendingSnap);
+          }
+        }
         const pageMsg =
           curLang === "hi"
             ? `अब आप पृष्ठ ${clamped} / ${totalPages} पर हैं। पढ़ने के लिए 5 दबाएँ।`
@@ -3061,6 +3100,17 @@ export function WorkspaceShell() {
         setFailedPageRequest(null);
         setBookSession({ sessionId, filename, totalPages, currentPage: clamped });
         applyNewDocument(parsed, curLang);
+        if (classroomRoleRef.current === "student") {
+          const snapKey = `${syncDocKeyRef.current}::${clamped}`;
+          const pendingSnap =
+            syncedPageSnapshotsRef.current.get(snapKey) ??
+            getSyncedPageContentRef.current?.(syncDocKeyRef.current, clamped) ??
+            null;
+          if (pendingSnap) {
+            lastAppliedSyncedSigRef.current = "";
+            applySyncedSnapshotToStudentRef.current?.(pendingSnap);
+          }
+        }
         playEarcon("pageLoaded");
         const loadedBlocks = (parsed.pages[0]?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
         const diagCnt = loadedBlocks.filter((b) => b.block_type === "diagram").length;
@@ -3084,16 +3134,32 @@ export function WorkspaceShell() {
           setPageJumpInput(String(bookSessionRef.current.currentPage));
         }
         setFailedPageRequest({ sessionId, filename, totalPages, targetPage: clamped });
+        const rawErr = err instanceof Error ? err.message : "";
+        const isExpiredSession =
+          /not found|expired|404|नहीं मिला/i.test(rawErr);
+        if (isExpiredSession) {
+          const pruned = loadBookShelf().filter((entry) => entry.sessionId !== sessionId);
+          try {
+            window.localStorage.setItem("stemsense.bookshelf.v1", JSON.stringify(pruned));
+          } catch {
+            // ignore storage errors
+          }
+          setBookShelf(pruned);
+        }
         const msg = timedOut
           ? curLang === "hi"
             ? `पृष्ठ ${clamped} लोड होने में बहुत समय लगा। पिछला पृष्ठ दिखाया जा रहा है — पुनः प्रयास करें।`
             : `Page ${clamped} took too long to load. Keeping your previous page visible — please try again.`
-          : friendlyErrorText(
-              err instanceof Error ? err.message : null,
-              `Could not load page ${clamped} of ${filename}. Please try again.`,
-              `पृष्ठ ${clamped} लोड नहीं हो सका। कृपया पुनः प्रयास करें।`,
-              curLang
-            );
+          : isExpiredSession
+            ? curLang === "hi"
+              ? `"${filename}" सत्र सर्वर पर समाप्त हो गया है। कृपया PDF पुनः अपलोड करें।`
+              : `The uploaded session "${filename}" has expired on the server. Please re-upload the PDF.`
+            : friendlyErrorText(
+                err instanceof Error ? err.message : null,
+                `Could not load page ${clamped} of ${filename}. Please try again.`,
+                `पृष्ठ ${clamped} लोड नहीं हो सका। कृपया पुनः प्रयास करें।`,
+                curLang
+              );
         setErrorMessage(msg);
         speakAnnouncement(msg);
       } finally {
@@ -4555,6 +4621,7 @@ export function WorkspaceShell() {
           const found = samplesRef.current.find((s) => s.sample_id === sid);
           if (found) {
             switchingDoc = true;
+            syncDocKeyRef.current = targetDoc;
             pendingSyncedPageRef.current = targetPage;
             pendingSyncedFigureRef.current = state.active_figure_id ?? null;
             pendingSyncedTourStepRef.current =
@@ -4567,6 +4634,7 @@ export function WorkspaceShell() {
           const libId = targetDoc.slice("library:".length);
           if (libId) {
             switchingDoc = true;
+            syncDocKeyRef.current = targetDoc;
             setSyncDocKey(targetDoc);
             setPendingDocTitle(libId);
             pendingSyncedFigureRef.current = state.active_figure_id ?? null;
@@ -4588,9 +4656,78 @@ export function WorkspaceShell() {
               });
           }
         } else if (targetDoc === "demo" || targetDoc === SAMPLE_DOCUMENT.filename) {
+          syncDocKeyRef.current = "demo";
           setSyncDocKey("demo");
           setBookSession(null);
           applyNewDocument(SAMPLE_DOCUMENT, langRef.current);
+        } else {
+          // Teacher uploaded a custom PDF/image (or imported document): switch student
+          // into a synced placeholder document so incoming snapshots render immediately.
+          switchingDoc = true;
+          pageLoadSeqRef.current += 1;
+          if (pageLoadAbortRef.current) {
+            pageLoadAbortRef.current.abort();
+            pageLoadAbortRef.current = null;
+          }
+          setAnalysisProgress(null);
+          setIsAnalyzing(false);
+          syncDocKeyRef.current = targetDoc;
+          setSyncDocKey(targetDoc);
+          setBookSession(null);
+          setPendingDocTitle(targetDoc);
+          pendingSyncedPageRef.current = targetPage;
+          pendingSyncedFigureRef.current = state.active_figure_id ?? null;
+          pendingSyncedTourStepRef.current =
+            typeof state.tour_step === "number" && state.tour_step >= 0
+              ? state.tour_step
+              : null;
+          lastAppliedSyncedSigRef.current = "";
+          const desiredPage = targetPage ?? 1;
+          const cachedSnap =
+            syncedPageSnapshotsRef.current.get(`${targetDoc}::${desiredPage}`) ??
+            getSyncedPageContentRef.current?.(targetDoc, desiredPage) ??
+            null;
+          const placeholderDoc: DocumentAnalysisResponse = {
+            session_id: `synced:${targetDoc}`,
+            filename: cachedSnap?.title || targetDoc,
+            page_count: desiredPage,
+            processing_ms: 0,
+            warnings: [],
+            pages: [
+              {
+                page_number: desiredPage,
+                width_px: 0,
+                height_px: 0,
+                clean_page_image_path: "",
+                crops: [],
+                blocks: cachedSnap?.blocks?.length
+                  ? mergeSyncedPageBlocks([], cachedSnap.blocks, desiredPage)
+                  : [],
+              },
+            ],
+          };
+          applyNewDocument(placeholderDoc, langRef.current);
+          if (cachedSnap) {
+            lastAppliedSyncedSigRef.current = "";
+            applySyncedSnapshotToStudent(cachedSnap);
+          } else if (classroomRoomCodeRef.current) {
+            const base = normalizeServerBaseUrl(activeTeacherServerUrlRef.current) || "";
+            const roomCodeVal = classroomRoomCodeRef.current;
+            void fetch(
+              `${base}/api/rooms/${encodeURIComponent(roomCodeVal)}/page-content?doc_id=${encodeURIComponent(targetDoc)}&page_number=${desiredPage}`,
+              { cache: "no-store" }
+            )
+              .then(async (res) => {
+                if (!res.ok) return;
+                const payload = (await res.json()) as { snapshot?: SyncedPageContent };
+                if (payload.snapshot) {
+                  applySyncedSnapshotToStudent(payload.snapshot);
+                }
+              })
+              .catch(() => {
+                // Snapshot will also arrive via live room push
+              });
+          }
         }
       }
 
@@ -4604,6 +4741,37 @@ export function WorkspaceShell() {
           const idx = docRef.current.pages.findIndex((p) => p.page_number === targetPage);
           if (idx >= 0 && idx !== pageIdxRef.current) {
             setPageIdx(idx);
+          } else if (
+            idx < 0 &&
+            docRef.current.session_id.startsWith("synced:") &&
+            classroomRoomCodeRef.current
+          ) {
+            const roomCodeVal = classroomRoomCodeRef.current;
+            const docKeyVal = syncDocKeyRef.current;
+            pendingSyncedPageRef.current = targetPage;
+            const cachedSnap =
+              syncedPageSnapshotsRef.current.get(`${docKeyVal}::${targetPage}`) ??
+              getSyncedPageContentRef.current?.(docKeyVal, targetPage) ??
+              null;
+            if (cachedSnap) {
+              applySyncedSnapshotToStudent(cachedSnap);
+            } else {
+              const base = normalizeServerBaseUrl(activeTeacherServerUrlRef.current) || "";
+              void fetch(
+                `${base}/api/rooms/${encodeURIComponent(roomCodeVal)}/page-content?doc_id=${encodeURIComponent(docKeyVal)}&page_number=${targetPage}`,
+                { cache: "no-store" }
+              )
+                .then(async (res) => {
+                  if (!res.ok) return;
+                  const payload = (await res.json()) as { snapshot?: SyncedPageContent };
+                  if (payload.snapshot) {
+                    applySyncedSnapshotToStudent(payload.snapshot);
+                  }
+                })
+                .catch(() => {
+                  // Snapshot will arrive via live push
+                });
+            }
           }
         }
       }
@@ -4691,7 +4859,7 @@ export function WorkspaceShell() {
     if (roleNow === "student") {
       const rec = notesRecorderRef.current;
       if (rec && (rec.isRecording || rec.autoRecordEnabled)) {
-        void rec.saveNoteNow();
+        void rec.flushAndStop();
         rec.setAutoRecordEnabled(false);
       }
       const notice =
@@ -4735,7 +4903,13 @@ export function WorkspaceShell() {
       bookSessionRef.current?.currentPage ??
       docRef.current.pages[pageIdxRef.current]?.page_number ??
       pageIdxRef.current + 1;
-    if (snapshot.doc_id !== activeDocId || snapshot.page_number !== curPageNum) {
+    if (snapshot.doc_id !== activeDocId) {
+      return;
+    }
+    const isPendingSyncedPage =
+      docRef.current.session_id.startsWith("synced:") &&
+      pendingSyncedPageRef.current === snapshot.page_number;
+    if (snapshot.page_number !== curPageNum && !isPendingSyncedPage) {
       return;
     }
 
@@ -4759,9 +4933,32 @@ export function WorkspaceShell() {
 
     // Apply Teacher's exact extracted blocks (text_en / text_hi / diagram / equation / table)
     if (Array.isArray(snapshot.blocks) && snapshot.blocks.length > 0) {
+      if (docRef.current.session_id.startsWith("synced:")) {
+        setAnalysisProgress(null);
+        setIsAnalyzing(false);
+      }
       setDoc((prev) => {
         const idx = prev.pages.findIndex((p) => p.page_number === snapshot.page_number);
-        if (idx < 0) return prev;
+        if (idx < 0) {
+          if (!prev.session_id.startsWith("synced:")) return prev;
+          const merged = mergeSyncedPageBlocks([], snapshot.blocks, snapshot.page_number);
+          const nextPages = [
+            ...prev.pages,
+            {
+              page_number: snapshot.page_number,
+              width_px: 0,
+              height_px: 0,
+              clean_page_image_path: "",
+              crops: [],
+              blocks: merged,
+            },
+          ].sort((a, b) => a.page_number - b.page_number);
+          return {
+            ...prev,
+            page_count: Math.max(prev.page_count, nextPages.length, snapshot.page_number),
+            pages: nextPages,
+          };
+        }
         const page = prev.pages[idx];
         const merged = mergeSyncedPageBlocks(page.blocks, snapshot.blocks, snapshot.page_number);
         const nextPages = prev.pages.slice();
@@ -4770,6 +4967,8 @@ export function WorkspaceShell() {
       });
     }
   }, []);
+
+  applySyncedSnapshotToStudentRef.current = applySyncedSnapshotToStudent;
 
   const classroom = useClassroomSync({
     lang,
@@ -4787,7 +4986,105 @@ export function WorkspaceShell() {
     },
   });
   classroomRoleRef.current = classroom.role;
+  classroomRoomCodeRef.current = classroom.roomCode;
   const { publishPageContent, getSyncedPageContent } = classroom;
+  getSyncedPageContentRef.current = getSyncedPageContent;
+
+  useEffect(() => {
+    setIsStudentInLiveRoom(classroom.role === "student");
+  }, [classroom.role]);
+
+  // Hydrate Student's active Teacher serverBaseUrl and display name for self-study doubts & quiz submissions
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const defaultPort3001Url =
+      window.location.port === "3001"
+        ? `${window.location.protocol}//${window.location.hostname}:8000`
+        : null;
+    let active = true;
+    void fetchProfile()
+      .then((profile) => {
+        if (!active) return;
+        if (profile.display_name) {
+          studentDisplayNameRef.current = profile.display_name;
+        }
+        const resolved = normalizeServerBaseUrl(profile.teacher_server_url) || defaultPort3001Url;
+        if (resolved) {
+          setActiveTeacherServerUrl((prev) => prev || resolved);
+        }
+      })
+      .catch(() => {
+        if (active && defaultPort3001Url) {
+          setActiveTeacherServerUrl((prev) => prev || defaultPort3001Url);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load saved custom quizzes for the Teacher's active class room
+  useEffect(() => {
+    if (classroom.role !== "teacher" || !classroom.activeClassId) {
+      setSavedQuizzes([]);
+      return;
+    }
+    let active = true;
+    void listClassQuizzes(classroom.activeClassId)
+      .then((items) => {
+        if (active) setSavedQuizzes(items);
+      })
+      .catch(() => {
+        if (active) setSavedQuizzes([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [classroom.role, classroom.activeClassId]);
+
+  // Support Chrome extension ?imported=<import_id> deep-link load
+  useEffect(() => {
+    if (importedLoadedRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const importId = params.get("imported")?.trim();
+    if (!importId) return;
+    importedLoadedRef.current = true;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/v1/sessions/imported/${encodeURIComponent(importId)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const payload = (await res.json()) as
+          | DocumentAnalysisResponse
+          | { document?: DocumentAnalysisResponse };
+        const docData =
+          "document" in payload && payload.document
+            ? payload.document
+            : (payload as DocumentAnalysisResponse);
+        if (docData?.pages?.length) {
+          setBookSession(null);
+          setSyncDocKey(docData.filename || `imported:${importId}`);
+          setEditionHomeDismissed(true);
+          setAppScreen("reader");
+          applyNewDocument(docData, langRef.current);
+          setStatusMessage(`Opened imported document: ${docData.filename}`);
+        }
+      } catch {
+        setStatusMessage(
+          langRef.current === "hi"
+            ? "आयातित दस्तावेज़ समाप्त हो गया या नहीं मिला।"
+            : "Imported document expired or could not be loaded."
+        );
+      } finally {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("imported");
+        window.history.replaceState({}, "", cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+      }
+    })();
+  }, [applyNewDocument]);
 
   // Teacher: publish exact extracted page blocks + AI explanation text to room whenever ready
   const publishCurrentPageToRoom = useCallback(() => {
@@ -4855,7 +5152,7 @@ export function WorkspaceShell() {
   const handleLeaveRoomAndReturn = useCallback(() => {
     const rec = notesRecorderRef.current;
     if (rec && (rec.isRecording || rec.autoRecordEnabled)) {
-      void rec.saveNoteNow();
+      void rec.flushAndStop();
       rec.setAutoRecordEnabled(false);
     }
     classroom.leaveRoom();
@@ -4869,14 +5166,21 @@ export function WorkspaceShell() {
   const pushedQuizItems = useMemo(
     () =>
       pushedQuizForDialog
-        ? [
-            {
-              question: pushedQuizForDialog.question,
-              options: pushedQuizForDialog.options,
-              correct_index: pushedQuizForDialog.correct_index ?? 0,
-              explanation: pushedQuizForDialog.explanation || "",
-            },
-          ]
+        ? pushedQuizForDialog.questions?.length
+          ? pushedQuizForDialog.questions.map((q) => ({
+              question: q.question,
+              options: q.options,
+              correct_index: q.correct_index ?? 0,
+              explanation: q.explanation || "",
+            }))
+          : [
+              {
+                question: pushedQuizForDialog.question,
+                options: pushedQuizForDialog.options,
+                correct_index: pushedQuizForDialog.correct_index ?? 0,
+                explanation: pushedQuizForDialog.explanation || "",
+              },
+            ]
         : null,
     [pushedQuizForDialog]
   );
@@ -4905,6 +5209,10 @@ export function WorkspaceShell() {
       onCreateRoom={() => void classroom.createAndHostRoom()}
       onJoinRoom={(code) => void classroom.joinRoomAsStudent(code)}
       onPushQuiz={() => void classroom.pushQuizToClass()}
+      savedQuizzes={savedQuizzes}
+      onPushCustomQuiz={(quiz) => {
+        classroom.pushCustomQuizToClass(quiz, classroom.activeClassId);
+      }}
       onClearRepeatRequests={classroom.clearRepeatRequests}
       onEndRoom={handleEndRoomAndReturn}
       onLeaveRoom={handleLeaveRoomAndReturn}
@@ -5061,6 +5369,34 @@ export function WorkspaceShell() {
             }
           }}
           onLaunchLiveClass={async (cls, selection) => {
+            if (selection?.sessionEntry?.sessionId) {
+              const entry = selection.sessionEntry;
+              try {
+                const probePage = Math.max(1, entry.lastPage || 1);
+                const probeRes = await fetch(
+                  `/api/v1/sessions/${encodeURIComponent(entry.sessionId)}/prefetch/${probePage}`,
+                  { method: "POST" }
+                );
+                if (probeRes.status === 404) {
+                  const pruned = loadBookShelf().filter((x) => x.sessionId !== entry.sessionId);
+                  try {
+                    window.localStorage.setItem("stemsense.bookshelf.v1", JSON.stringify(pruned));
+                  } catch {
+                    // ignore
+                  }
+                  setBookShelf(pruned);
+                  throw new Error(
+                    langRef.current === "hi"
+                      ? `"${entry.filename}" सत्र समाप्त हो गया है। कृपया PDF पुनः अपलोड करें।`
+                      : `The uploaded session "${entry.filename}" has expired. Please re-upload the PDF.`
+                  );
+                }
+              } catch (err) {
+                if (err instanceof Error && /expired|समाप्त/i.test(err.message)) {
+                  throw err;
+                }
+              }
+            }
             const created = await classroom.createAndHostRoom({ classId: cls.id });
             if (created) {
               setEditionHomeDismissed(true);
@@ -5113,11 +5449,32 @@ export function WorkspaceShell() {
             setEditionHomeDismissed(true);
             setAppScreen("library");
           }}
+          onPushQuizLive={async (quiz, cls) => {
+            if (
+              classroom.role === "teacher" &&
+              classroom.roomCode &&
+              (!classroom.activeClassId || classroom.activeClassId === cls.id)
+            ) {
+              const ok = classroom.pushCustomQuizToClass(quiz, cls.id);
+              if (ok) {
+                setEditionHomeDismissed(true);
+                setAppScreen("reader");
+              }
+            } else {
+              const msg =
+                langRef.current === "hi"
+                  ? "क्विज़ लाइव भेजने के लिए पहले इस कक्षा के लिए लाइव कक्षा शुरू करें।"
+                  : "Launch a live class for this class first to push a quiz live.";
+              setStatusMessage(msg);
+              announceToScreenReader(msg, "polite");
+            }
+          }}
         />
         {classroomModalEl}
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}
+        serverBaseUrl={activeTeacherServerUrl}
         docId={syncDocKey || doc.filename || null}
         pageNumber={currentPage?.page_number ?? null}
         blockId={activeBlockId}
@@ -5165,7 +5522,13 @@ export function WorkspaceShell() {
               magnifierOpenRef.current = false;
             }
           }}
+          onTeacherServerUrlChange={(url) => {
+            setActiveTeacherServerUrl(normalizeServerBaseUrl(url));
+          }}
           onJoinLiveRoom={async (code, serverBaseUrl, identity) => {
+            const normalized = normalizeServerBaseUrl(serverBaseUrl);
+            if (normalized) setActiveTeacherServerUrl(normalized);
+            if (identity?.displayName) studentDisplayNameRef.current = identity.displayName;
             const ok = await classroom.joinRoomAsStudent(code, serverBaseUrl, identity);
             if (ok) {
               setEditionHomeDismissed(true);
@@ -5174,6 +5537,9 @@ export function WorkspaceShell() {
             return ok;
           }}
           onJoinedClass={(info) => {
+            const normalized = normalizeServerBaseUrl(info.serverBaseUrl);
+            if (normalized) setActiveTeacherServerUrl(normalized);
+            if (info.studentName) studentDisplayNameRef.current = info.studentName;
             setEditionHomeDismissed(true);
             if (info.activeRoomCode) {
               setAppScreen("reader");
@@ -5199,6 +5565,7 @@ export function WorkspaceShell() {
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}
+        serverBaseUrl={activeTeacherServerUrl}
         docId={syncDocKey || doc.filename || null}
         pageNumber={currentPage?.page_number ?? null}
         blockId={activeBlockId}
@@ -5428,6 +5795,7 @@ export function WorkspaceShell() {
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}
+        serverBaseUrl={activeTeacherServerUrl}
         docId={syncDocKey || doc.filename || null}
         pageNumber={currentPage?.page_number ?? null}
         blockId={activeBlockId}
@@ -6695,6 +7063,39 @@ export function WorkspaceShell() {
         pushedQuestions={pushedQuizItems}
         pushedQuizId={pushedQuizForDialog?.id ?? null}
         isTeacherPushed={Boolean(pushedQuizForDialog)}
+        quizTitle={pushedQuizForDialog?.title}
+        timeLimitSec={pushedQuizForDialog?.time_limit_sec ?? null}
+        onComplete={(result) => {
+          if (!pushedQuizForDialog) return;
+          const studentId = getOrCreateClientUuid();
+          const studentName = studentDisplayNameRef.current || "Student";
+          const serverBase = activeTeacherServerUrlRef.current;
+          if (pushedQuizForDialog.custom_quiz_id) {
+            void submitQuizAnswers(
+              pushedQuizForDialog.custom_quiz_id,
+              {
+                student_id: studentId,
+                student_name: studentName,
+                answers: result.answers,
+              },
+              serverBase
+            ).catch(() => {
+              // ignore transient submission errors
+            });
+          } else if (pushedQuizForDialog.class_id) {
+            void submitClassWork(
+              pushedQuizForDialog.class_id,
+              {
+                student_id: studentId,
+                student_name: studentName,
+                answers: result.answers,
+              },
+              serverBase
+            ).catch(() => {
+              // ignore transient submission errors
+            });
+          }
+        }}
         onAnswerSubmitted={(_idx, correct) => {
           if (pushedQuizForDialog) {
             classroom.submitQuizAnswer(correct, pushedQuizForDialog.id);
@@ -6901,6 +7302,7 @@ export function WorkspaceShell() {
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}
+        serverBaseUrl={activeTeacherServerUrl}
         docId={syncDocKey || doc.filename || null}
         pageNumber={currentPage?.page_number ?? null}
         blockId={activeBlockId}
