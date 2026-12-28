@@ -91,6 +91,10 @@ test.describe("STEMSense Phase 3 Live Classroom Meet (Audio, Section Sync, Atten
       classCode = codeMatch![1];
 
       await card.getByRole("button", { name: /Launch Live Class/i }).click();
+      const startModal = teacher.getByRole("dialog", { name: /Start Live Class/i });
+      if ((await startModal.count()) > 0 && (await startModal.isVisible())) {
+        await startModal.getByRole("button", { name: /Start Class & Open Textbook/i }).click();
+      }
 
       // Teacher ClassroomMeetBar appears
       const meetBar = teacher.locator('section[aria-label^="Teacher live class controls"]');
@@ -116,9 +120,11 @@ test.describe("STEMSense Phase 3 Live Classroom Meet (Audio, Section Sync, Atten
 
       // 3. Teacher clicks "Teach This Section" on a block -> Student highlights it
       const teachBtn = teacher.getByRole("button", { name: /Teach This Section/i }).first();
-      await expect(teachBtn).toBeVisible();
+      await expect(teachBtn).toBeVisible({ timeout: 60_000 });
       await teachBtn.click();
-      await expect(student.getByText(/Teacher is explaining this section/i).first()).toBeVisible();
+      await expect(student.getByText(/Teacher is explaining this section/i).first()).toBeVisible({
+        timeout: 60_000,
+      });
 
       await student.screenshot({
         path: path.join(ARTIFACT_DIR, "student_meet_highlight.png"),

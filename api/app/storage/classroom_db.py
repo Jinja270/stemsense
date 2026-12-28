@@ -56,6 +56,8 @@ def init_classroom_db(db_path: Path | None = None) -> None:
                 class_id TEXT NOT NULL,
                 student_id TEXT NOT NULL,
                 student_name TEXT NOT NULL,
+                email TEXT DEFAULT '',
+                status TEXT DEFAULT 'joined',
                 joined_at TEXT NOT NULL,
                 UNIQUE(class_id, student_id),
                 FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
@@ -169,8 +171,36 @@ def init_classroom_db(db_path: Path | None = None) -> None:
                 teacher_server_url TEXT,
                 updated_at TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS assignment_submissions (
+                id TEXT PRIMARY KEY,
+                assignment_id TEXT NOT NULL,
+                class_id TEXT NOT NULL,
+                student_id TEXT NOT NULL,
+                student_name TEXT NOT NULL,
+                text_content TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'submitted',
+                score REAL,
+                feedback TEXT DEFAULT '',
+                submitted_at TEXT NOT NULL,
+                graded_at TEXT,
+                UNIQUE(assignment_id, student_id),
+                FOREIGN KEY (assignment_id) REFERENCES assignments(id) ON DELETE CASCADE,
+                FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_assignment_submissions_assignment
+                ON assignment_submissions(assignment_id);
             """
         )
+        # Safe additive migrations for pre-existing enrollments tables.
+        enrollment_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(enrollments)").fetchall()
+        }
+        if "email" not in enrollment_cols:
+            conn.execute("ALTER TABLE enrollments ADD COLUMN email TEXT DEFAULT ''")
+        if "status" not in enrollment_cols:
+            conn.execute("ALTER TABLE enrollments ADD COLUMN status TEXT DEFAULT 'joined'")
 
 
 def _generate_unique_class_code(conn: Any) -> str:
@@ -355,13 +385,16 @@ def join_class_by_code(
     code: str,
     student_id: str,
     student_name: str,
+    email: str = "",
     db_path: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Idempotently enroll a student into a class by join code. Returns None if class missing."""
+    """Idempotently enroll a student into a class by join code, claiming invited rows."""
     init_classroom_db(db_path)
     normalized = code.strip().upper()
     if not normalized:
         return None
+    clean_name = student_name.strip()
+    clean_email = (email or "").strip().lower()
     now = _utc_now_iso()
     with _classroom_conn(db_path) as conn:
         cls_row = conn.execute(
@@ -374,21 +407,53 @@ def join_class_by_code(
             "SELECT * FROM enrollments WHERE class_id = ? AND student_id = ?",
             (class_id, student_id),
         ).fetchone()
-        if existing is None:
-            enrollment_id = uuid.uuid4().hex
+        if existing is not None:
+            enrollment_id = existing["id"]
+            next_email = clean_email or (existing["email"] or "")
             conn.execute(
-                """
-                INSERT INTO enrollments (id, class_id, student_id, student_name, joined_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (enrollment_id, class_id, student_id, student_name, now),
+                "UPDATE enrollments SET student_name = ?, email = ?, status = 'joined' WHERE id = ?",
+                (clean_name, next_email, enrollment_id),
             )
         else:
-            enrollment_id = existing["id"]
-            conn.execute(
-                "UPDATE enrollments SET student_name = ? WHERE id = ?",
-                (student_name, enrollment_id),
-            )
+            invited = None
+            if clean_email:
+                invited = conn.execute(
+                    """
+                    SELECT * FROM enrollments
+                    WHERE class_id = ? AND status = 'invited' AND LOWER(TRIM(COALESCE(email, ''))) = ?
+                    LIMIT 1
+                    """,
+                    (class_id, clean_email),
+                ).fetchone()
+            if invited is None and clean_name:
+                invited = conn.execute(
+                    """
+                    SELECT * FROM enrollments
+                    WHERE class_id = ? AND status = 'invited' AND LOWER(TRIM(student_name)) = ?
+                    LIMIT 1
+                    """,
+                    (class_id, clean_name.lower()),
+                ).fetchone()
+            if invited is not None:
+                enrollment_id = invited["id"]
+                next_email = clean_email or (invited["email"] or "")
+                conn.execute(
+                    """
+                    UPDATE enrollments
+                    SET student_id = ?, student_name = ?, email = ?, status = 'joined', joined_at = ?
+                    WHERE id = ?
+                    """,
+                    (student_id, clean_name, next_email, now, enrollment_id),
+                )
+            else:
+                enrollment_id = uuid.uuid4().hex
+                conn.execute(
+                    """
+                    INSERT INTO enrollments (id, class_id, student_id, student_name, email, status, joined_at)
+                    VALUES (?, ?, ?, ?, ?, 'joined', ?)
+                    """,
+                    (enrollment_id, class_id, student_id, clean_name, clean_email, now),
+                )
         enrollment_row = conn.execute(
             "SELECT * FROM enrollments WHERE id = ?", (enrollment_id,)
         ).fetchone()
@@ -400,9 +465,24 @@ def join_class_by_code(
             "class_id": enrollment_row["class_id"],
             "student_id": enrollment_row["student_id"],
             "student_name": enrollment_row["student_name"],
+            "email": enrollment_row["email"] or "",
+            "status": enrollment_row["status"] or "joined",
             "joined_at": enrollment_row["joined_at"],
         },
         "active_room_code": cls_data["active_room_code"],
+    }
+
+
+def _serialize_roster_row(row: sqlite3.Row) -> dict[str, Any]:
+    keys = row.keys()
+    return {
+        "student_id": row["student_id"],
+        "student_name": row["student_name"],
+        "email": (row["email"] or "") if "email" in keys else "",
+        "status": (row["status"] or "joined") if "status" in keys else "joined",
+        "joined_at": row["joined_at"],
+        "attendance_count": int(row["attendance_count"]) if "attendance_count" in keys else 0,
+        "submission_count": int(row["submission_count"]) if "submission_count" in keys else 0,
     }
 
 
@@ -410,7 +490,7 @@ def get_class_roster(
     class_id: str,
     db_path: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Return enrolled students with attendance and submission counts. None if class missing."""
+    """Return enrolled & invited students with attendance and submission counts. None if class missing."""
     init_classroom_db(db_path)
     with _classroom_conn(db_path) as conn:
         cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
@@ -421,11 +501,17 @@ def get_class_roster(
             SELECT
                 e.student_id,
                 e.student_name,
+                e.email,
+                e.status,
                 e.joined_at,
                 (SELECT COUNT(*) FROM attendance_logs a
                  WHERE a.class_id = e.class_id AND a.student_id = e.student_id) AS attendance_count,
-                (SELECT COUNT(*) FROM submissions s
-                 WHERE s.class_id = e.class_id AND s.student_id = e.student_id) AS submission_count
+                (
+                    (SELECT COUNT(*) FROM submissions s
+                     WHERE s.class_id = e.class_id AND s.student_id = e.student_id)
+                    + (SELECT COUNT(*) FROM assignment_submissions asub
+                       WHERE asub.class_id = e.class_id AND asub.student_id = e.student_id)
+                ) AS submission_count
             FROM enrollments e
             WHERE e.class_id = ?
             ORDER BY e.joined_at ASC
@@ -434,17 +520,186 @@ def get_class_roster(
         ).fetchall()
     return {
         "class_id": class_id,
-        "students": [
-            {
-                "student_id": row["student_id"],
-                "student_name": row["student_name"],
-                "joined_at": row["joined_at"],
-                "attendance_count": int(row["attendance_count"]),
-                "submission_count": int(row["submission_count"]),
-            }
-            for row in rows
-        ],
+        "students": [_serialize_roster_row(row) for row in rows],
     }
+
+
+def _upsert_invited_roster_row(
+    conn: sqlite3.Connection,
+    *,
+    class_id: str,
+    full_name: str,
+    email: str = "",
+) -> tuple[dict[str, Any], bool]:
+    """Insert or return an idempotent roster row inside an open transaction. Returns (row_dict, created)."""
+    clean_name = full_name.strip()
+    clean_email = (email or "").strip().lower()
+    existing = None
+    if clean_email:
+        existing = conn.execute(
+            """
+            SELECT * FROM enrollments
+            WHERE class_id = ? AND LOWER(TRIM(COALESCE(email, ''))) = ?
+            LIMIT 1
+            """,
+            (class_id, clean_email),
+        ).fetchone()
+    if existing is None:
+        existing = conn.execute(
+            """
+            SELECT * FROM enrollments
+            WHERE class_id = ? AND LOWER(TRIM(student_name)) = ?
+            LIMIT 1
+            """,
+            (class_id, clean_name.lower()),
+        ).fetchone()
+
+    created = False
+    if existing is not None:
+        enrollment_id = existing["id"]
+        next_email = existing["email"] or clean_email
+        next_name = clean_name or existing["student_name"]
+        if next_email != (existing["email"] or "") or next_name != existing["student_name"]:
+            conn.execute(
+                "UPDATE enrollments SET student_name = ?, email = ? WHERE id = ?",
+                (next_name, next_email, enrollment_id),
+            )
+    else:
+        created = True
+        enrollment_id = uuid.uuid4().hex
+        student_id = f"inv_{uuid.uuid4().hex[:12]}"
+        now = _utc_now_iso()
+        conn.execute(
+            """
+            INSERT INTO enrollments (id, class_id, student_id, student_name, email, status, joined_at)
+            VALUES (?, ?, ?, ?, ?, 'invited', ?)
+            """,
+            (enrollment_id, class_id, student_id, clean_name, clean_email, now),
+        )
+
+    row = conn.execute(
+        """
+        SELECT
+            e.student_id,
+            e.student_name,
+            e.email,
+            e.status,
+            e.joined_at,
+            (SELECT COUNT(*) FROM attendance_logs a
+             WHERE a.class_id = e.class_id AND a.student_id = e.student_id) AS attendance_count,
+            (
+                (SELECT COUNT(*) FROM submissions s
+                 WHERE s.class_id = e.class_id AND s.student_id = e.student_id)
+                + (SELECT COUNT(*) FROM assignment_submissions asub
+                   WHERE asub.class_id = e.class_id AND asub.student_id = e.student_id)
+            ) AS submission_count
+        FROM enrollments e
+        WHERE e.id = ?
+        """,
+        (enrollment_id,),
+    ).fetchone()
+    return _serialize_roster_row(row), created
+
+
+def add_roster_student(
+    class_id: str,
+    full_name: str,
+    email: str = "",
+    *,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Pre-enroll a student as 'invited' (idempotent by email or case-insensitive name)."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        student, _ = _upsert_invited_roster_row(
+            conn,
+            class_id=class_id,
+            full_name=full_name,
+            email=email,
+        )
+        return student
+
+
+def bulk_add_roster_students(
+    class_id: str,
+    entries: list[dict[str, Any]],
+    *,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Bulk pre-enroll roster students idempotently. Returns None if class missing."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        added: list[dict[str, Any]] = []
+        added_count = 0
+        skipped_count = 0
+        for entry in entries:
+            raw_name = str(entry.get("full_name") or "").strip()
+            raw_email = str(entry.get("email") or "").strip()
+            if not raw_name:
+                skipped_count += 1
+                continue
+            student, created = _upsert_invited_roster_row(
+                conn,
+                class_id=class_id,
+                full_name=raw_name,
+                email=raw_email,
+            )
+            if created:
+                added_count += 1
+                added.append(student)
+            else:
+                skipped_count += 1
+        rows = conn.execute(
+            """
+            SELECT
+                e.student_id,
+                e.student_name,
+                e.email,
+                e.status,
+                e.joined_at,
+                (SELECT COUNT(*) FROM attendance_logs a
+                 WHERE a.class_id = e.class_id AND a.student_id = e.student_id) AS attendance_count,
+                (
+                    (SELECT COUNT(*) FROM submissions s
+                     WHERE s.class_id = e.class_id AND s.student_id = e.student_id)
+                    + (SELECT COUNT(*) FROM assignment_submissions asub
+                       WHERE asub.class_id = e.class_id AND asub.student_id = e.student_id)
+                ) AS submission_count
+            FROM enrollments e
+            WHERE e.class_id = ?
+            ORDER BY e.joined_at ASC
+            """,
+            (class_id,),
+        ).fetchall()
+    return {
+        "class_id": class_id,
+        "added": added,
+        "added_count": added_count,
+        "skipped_count": skipped_count,
+        "students": [_serialize_roster_row(row) for row in rows],
+    }
+
+
+def remove_roster_student(
+    class_id: str,
+    student_id: str,
+    *,
+    db_path: Path | None = None,
+) -> bool:
+    """Remove a student enrollment row from a class. Returns True if deleted."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cursor = conn.execute(
+            "DELETE FROM enrollments WHERE class_id = ? AND student_id = ?",
+            (class_id, student_id),
+        )
+        return cursor.rowcount > 0
 
 
 def delete_class(class_id: str, db_path: Path | None = None) -> bool:
@@ -956,6 +1211,8 @@ def get_class_gradebook(
             SELECT
                 e.student_id,
                 e.student_name,
+                e.email,
+                e.status,
                 e.joined_at,
                 (SELECT COUNT(*) FROM attendance_logs a
                  WHERE a.class_id = e.class_id AND a.student_id = e.student_id) AS attendance_count
@@ -969,6 +1226,8 @@ def get_class_gradebook(
             r["student_id"]: {
                 "student_id": r["student_id"],
                 "student_name": r["student_name"],
+                "email": r["email"] or "",
+                "status": r["status"] or "joined",
                 "joined_at": r["joined_at"],
                 "attendance_count": int(r["attendance_count"]),
             }
@@ -1159,6 +1418,23 @@ def list_student_work(
                     }
                 )
 
+            text_sub_rows = conn.execute(
+                "SELECT * FROM assignment_submissions WHERE class_id = ? AND student_id = ?",
+                (cid, student_id),
+            ).fetchall()
+            text_sub_by_assignment: dict[str, dict[str, Any]] = {
+                ts["assignment_id"]: {
+                    "id": ts["id"],
+                    "text_content": ts["text_content"],
+                    "status": ts["status"],
+                    "score": ts["score"],
+                    "feedback": ts["feedback"] or "",
+                    "submitted_at": ts["submitted_at"],
+                    "graded_at": ts["graded_at"],
+                }
+                for ts in text_sub_rows
+            }
+
             for ar in conn.execute(
                 "SELECT * FROM assignments WHERE class_id = ? ORDER BY created_at DESC",
                 (cid,),
@@ -1182,6 +1458,7 @@ def list_student_work(
                         "due_at": a_obj["due_at"],
                         "doc_id": a_obj["doc_id"],
                         "quiz_id": a_obj["quiz_id"],
+                        "submission": text_sub_by_assignment.get(ar["id"]),
                         "latest_submission": (
                             _serialize_submission_row(
                                 latest,
@@ -1194,6 +1471,132 @@ def list_student_work(
                 )
 
         return {"student_id": student_id, "items": work_items}
+
+
+# ---------------------------------------------------------------------------
+# Text-Based Assignment Submissions
+# ---------------------------------------------------------------------------
+
+
+def _serialize_assignment_submission_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "assignment_id": row["assignment_id"],
+        "class_id": row["class_id"],
+        "student_id": row["student_id"],
+        "student_name": row["student_name"],
+        "text_content": row["text_content"],
+        "status": row["status"],
+        "score": row["score"],
+        "feedback": row["feedback"] or "",
+        "submitted_at": row["submitted_at"],
+        "graded_at": row["graded_at"],
+    }
+
+
+def submit_assignment_text(
+    *,
+    assignment_id: str,
+    student_id: str,
+    text_content: str,
+    student_name: str = "",
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Create or update a student's text submission for an assignment. None if assignment missing."""
+    init_classroom_db(db_path)
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        a_row = conn.execute(
+            "SELECT id, class_id FROM assignments WHERE id = ?",
+            (assignment_id,),
+        ).fetchone()
+        if a_row is None:
+            return None
+        class_id = a_row["class_id"]
+        resolved_name = (student_name or "").strip()
+        if not resolved_name:
+            enr = conn.execute(
+                "SELECT student_name FROM enrollments WHERE class_id = ? AND student_id = ?",
+                (class_id, student_id),
+            ).fetchone()
+            resolved_name = (enr["student_name"] if enr is not None else "") or "Student"
+        sub_id = uuid.uuid4().hex
+        conn.execute(
+            """
+            INSERT INTO assignment_submissions (
+                id, assignment_id, class_id, student_id, student_name,
+                text_content, status, score, feedback, submitted_at, graded_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 'submitted', NULL, '', ?, NULL)
+            ON CONFLICT(assignment_id, student_id) DO UPDATE SET
+                student_name = excluded.student_name,
+                text_content = excluded.text_content,
+                status = 'submitted',
+                score = NULL,
+                feedback = '',
+                submitted_at = excluded.submitted_at,
+                graded_at = NULL
+            """,
+            (sub_id, assignment_id, class_id, student_id, resolved_name, text_content, now),
+        )
+        row = conn.execute(
+            "SELECT * FROM assignment_submissions WHERE assignment_id = ? AND student_id = ?",
+            (assignment_id, student_id),
+        ).fetchone()
+        return _serialize_assignment_submission_row(row)
+
+
+def list_assignment_submissions(
+    assignment_id: str,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]] | None:
+    """List text submissions for an assignment newest first. None if assignment missing."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        a_row = conn.execute(
+            "SELECT id FROM assignments WHERE id = ?",
+            (assignment_id,),
+        ).fetchone()
+        if a_row is None:
+            return None
+        rows = conn.execute(
+            "SELECT * FROM assignment_submissions WHERE assignment_id = ? ORDER BY submitted_at DESC",
+            (assignment_id,),
+        ).fetchall()
+        return [_serialize_assignment_submission_row(r) for r in rows]
+
+
+def grade_assignment_submission(
+    assignment_id: str,
+    submission_id: str,
+    *,
+    score: float,
+    feedback: str = "",
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Grade a text assignment submission and mark its status as 'graded'."""
+    init_classroom_db(db_path)
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        existing = conn.execute(
+            "SELECT id FROM assignment_submissions WHERE id = ? AND assignment_id = ?",
+            (submission_id, assignment_id),
+        ).fetchone()
+        if existing is None:
+            return None
+        conn.execute(
+            """
+            UPDATE assignment_submissions
+            SET score = ?, feedback = ?, status = 'graded', graded_at = ?
+            WHERE id = ? AND assignment_id = ?
+            """,
+            (float(score), feedback or "", now, submission_id, assignment_id),
+        )
+        row = conn.execute(
+            "SELECT * FROM assignment_submissions WHERE id = ?",
+            (submission_id,),
+        ).fetchone()
+        return _serialize_assignment_submission_row(row)
 
 
 # ---------------------------------------------------------------------------

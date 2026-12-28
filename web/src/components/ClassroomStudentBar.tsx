@@ -40,11 +40,17 @@ interface ClassroomStudentBarProps {
   onToggleMic?: () => void;
   onToggleTeacherMute?: () => void;
   onClearAudioError?: () => void;
+  audioBlocked?: boolean;
+  onUnlockAudio?: () => void;
+  remoteAudioActive?: boolean;
+  connectionState?: string | null;
   autoRecordNotes?: boolean;
+  isRecordingNotes?: boolean;
   notesSaving?: boolean;
   notesStatus?: string;
   onToggleAutoRecordNotes?: () => void;
   onSaveNoteNow?: () => void;
+  compactMode?: boolean;
 }
 
 export function ClassroomStudentBar({
@@ -69,11 +75,17 @@ export function ClassroomStudentBar({
   onToggleMic,
   onToggleTeacherMute,
   onClearAudioError,
+  audioBlocked = false,
+  onUnlockAudio,
+  remoteAudioActive = false,
+  connectionState = null,
   autoRecordNotes = false,
+  isRecordingNotes = false,
   notesSaving = false,
   notesStatus = "",
   onToggleAutoRecordNotes,
   onSaveNoteNow,
+  compactMode = false,
 }: ClassroomStudentBarProps) {
   const isHi = lang === "hi";
   const [repeatSent, setRepeatSent] = useState(false);
@@ -97,6 +109,26 @@ export function ClassroomStudentBar({
           ? "स्वतंत्र अन्वेषण"
           : "Exploring Independently";
 
+  const audioStatusLabel = teacherMutedLocally
+    ? isHi
+      ? "म्यूट"
+      : "Muted"
+    : audioBlocked
+      ? isHi
+        ? "ऑडियो अवरुद्ध"
+        : "Audio Blocked"
+      : remoteAudioActive
+        ? isHi
+          ? "शिक्षक बोल रहे हैं"
+          : "Teacher Speaking"
+        : connectionState === "connected" || connectionStatus === "open"
+          ? isHi
+            ? "सुन रहे हैं"
+            : "Listening"
+          : isHi
+            ? "जुड़ रहा है…"
+            : "Connecting…";
+
   return (
     <section
       aria-label={
@@ -108,7 +140,7 @@ export function ClassroomStudentBar({
     >
       <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold mono-data whitespace-nowrap">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold mono-data whitespace-nowrap shrink-0">
             <Radio
               className="w-3.5 h-3.5 shrink-0"
               style={{
@@ -123,20 +155,45 @@ export function ClassroomStudentBar({
                 : `Room ${roomCode} · ${modeText}`}
             </span>
           </span>
+          <span
+            className={`lms-pill px-2 py-0.5 text-[11px] font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border ${
+              audioBlocked
+                ? "border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)]"
+                : remoteAudioActive && !teacherMutedLocally
+                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]"
+            }`}
+          >
+            {remoteAudioActive && !teacherMutedLocally && !audioBlocked && (
+              <span aria-hidden="true" className="inline-block w-1.5 h-1.5 rounded-full bg-current" />
+            )}
+            <span>{audioStatusLabel}</span>
+          </span>
           {activeSectionTitle && (
-            <span className="lms-pill px-2 py-0.5 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] truncate max-w-[200px]">
+            <span className="lms-pill px-2 py-0.5 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] truncate max-w-[190px]">
               {activeSectionTitle}
             </span>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {audioBlocked && onUnlockAudio && (
+            <button
+              type="button"
+              onClick={onUnlockAudio}
+              className="min-h-8 px-3 py-1 rounded border-[1.5px] border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{isHi ? "शिक्षक ऑडियो चालू करें" : "Enable Teacher Audio"}</span>
+            </button>
+          )}
+
           {onToggleTeacherMute && (
             <button
               type="button"
               onClick={onToggleTeacherMute}
               aria-pressed={teacherMutedLocally}
-              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1"
+              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               {teacherMutedLocally ? (
                 <VolumeX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -152,7 +209,7 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleRaiseHand}
               aria-pressed={handRaised}
-              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 ${
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 handRaised
                   ? "border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)]"
                   : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
@@ -168,7 +225,7 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleMic}
               aria-pressed={micOn}
-              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 ${
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 micOn
                   ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
                   : "border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent)]"
@@ -182,7 +239,7 @@ export function ClassroomStudentBar({
             <button
               type="button"
               onClick={onToggleFollowing}
-              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1.5"
+              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>
@@ -194,7 +251,7 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleFollowing}
               aria-pressed={!following}
-              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] text-xs font-bold mono-data inline-flex items-center gap-1.5 transition-colors ${
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] text-xs font-bold mono-data inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                 following
                   ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
                   : "bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90"
@@ -207,12 +264,20 @@ export function ClassroomStudentBar({
               )}
               <span>
                 {following
-                  ? isHi
-                    ? "स्वतंत्र रूप से खोजें"
-                    : "Explore Independently"
-                  : isHi
-                    ? "शिक्षक से फिर सिंक करें"
-                    : "Re-Sync to Teacher"}
+                  ? compactMode
+                    ? isHi
+                      ? "स्वतंत्र मोड"
+                      : "Explore"
+                    : isHi
+                      ? "स्वतंत्र रूप से खोजें"
+                      : "Explore Independently"
+                  : compactMode
+                    ? isHi
+                      ? "सिंक करें"
+                      : "Follow"
+                    : isHi
+                      ? "शिक्षक से फिर सिंक करें"
+                      : "Re-Sync to Teacher"}
               </span>
             </button>
           )}
@@ -221,73 +286,83 @@ export function ClassroomStudentBar({
             <button
               type="button"
               onClick={onOpenPushedQuiz}
-              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1.5"
+              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{isHi ? "शिक्षक क्विज़ खोलें" : "Open Quiz"}</span>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleRepeat}
-            aria-label={
-              repeatSent
-                ? isHi
-                  ? "अनुरोध भेजा गया"
-                  : "Sent repeat request to teacher"
-                : isHi
-                  ? "दोहराने का अनुरोध शिक्षक को भेजें"
-                  : "Request Repeat from teacher"
-            }
-            className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5"
-          >
-            {repeatSent ? (
-              <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Hand className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span>
-              {repeatSent
-                ? isHi
-                  ? "अनुरोध भेजा"
-                  : "Sent"
-                : isHi
-                  ? "दोहराने का अनुरोध"
-                  : "Request Repeat"}
-            </span>
-          </button>
+          {!compactMode && (
+            <button
+              type="button"
+              onClick={handleRepeat}
+              aria-label={
+                repeatSent
+                  ? isHi
+                    ? "अनुरोध भेजा गया"
+                    : "Sent repeat request to teacher"
+                  : isHi
+                    ? "दोहराने का अनुरोध शिक्षक को भेजें"
+                    : "Request Repeat from teacher"
+              }
+              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              {repeatSent ? (
+                <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Hand className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {repeatSent
+                  ? isHi
+                    ? "अनुरोध भेजा"
+                    : "Sent"
+                  : isHi
+                    ? "दोहराने का अनुरोध"
+                    : "Request Repeat"}
+              </span>
+            </button>
+          )}
 
           {onToggleAutoRecordNotes && (
             <button
               type="button"
               onClick={onToggleAutoRecordNotes}
               aria-pressed={autoRecordNotes}
-              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 ${
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 autoRecordNotes
                   ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
                   : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
               }`}
             >
-              <span>{autoRecordNotes ? (isHi ? "नोट्स रिकॉर्डिंग चालू" : "Recording Notes") : isHi ? "ऑटो-रिकॉर्ड नोट्स" : "Auto-Record Notes"}</span>
+              <span>
+                {autoRecordNotes
+                  ? isHi
+                    ? "रिकॉर्डिंग चालू"
+                    : "Recording Notes"
+                  : isHi
+                    ? "ऑटो-रिकॉर्ड नोट्स"
+                    : "Auto-Record Notes"}
+              </span>
             </button>
           )}
 
-          {onSaveNoteNow && (
+          {onSaveNoteNow && (autoRecordNotes || isRecordingNotes || notesSaving || !compactMode) && (
             <button
               type="button"
               disabled={notesSaving}
               onClick={onSaveNoteNow}
-              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] disabled:opacity-60 whitespace-nowrap shrink-0"
             >
-              {notesSaving ? (isHi ? "सहेज रहे..." : "Saving...") : isHi ? "नोट सहेजें" : "Save Note Now"}
+              {notesSaving ? (isHi ? "सहेज रहे..." : "Saving...") : isHi ? "नोट सहेजें" : "Save Note"}
             </button>
           )}
 
           <button
             type="button"
             onClick={onLeaveRoom}
-            className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--danger-bg)] hover:text-[var(--danger-ink)] hover:border-[var(--danger-border)] inline-flex items-center gap-1.5"
+            className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--danger-bg)] hover:text-[var(--danger-ink)] hover:border-[var(--danger-border)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{isHi ? "छोड़ें" : "Leave Room"}</span>

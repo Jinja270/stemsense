@@ -44,9 +44,24 @@ export interface ClassRecord {
 export interface RosterStudent {
   student_id: string;
   student_name: string;
+  email: string;
+  status: "invited" | "joined";
   joined_at: string;
   attendance_count: number;
   submission_count: number;
+}
+
+export interface RosterEntryInput {
+  full_name: string;
+  email?: string;
+}
+
+export interface BulkRosterResponse {
+  class_id: string;
+  added: RosterStudent[];
+  added_count: number;
+  skipped_count: number;
+  students: RosterStudent[];
 }
 
 export interface ClassRosterResponse {
@@ -57,9 +72,12 @@ export interface ClassRosterResponse {
 export interface JoinClassResponse {
   class: ClassRecord;
   enrollment: {
+    id?: string;
     class_id: string;
     student_id: string;
     student_name: string;
+    email?: string;
+    status?: "invited" | "joined";
     joined_at: string;
   };
   active_room_code: string | null;
@@ -178,6 +196,23 @@ export interface ClassGradebookResponse {
   };
 }
 
+export interface AssignmentTextSubmissionSummary {
+  id: string;
+  text_content: string;
+  status: "submitted" | "graded";
+  score: number | null;
+  feedback: string;
+  submitted_at: string;
+  graded_at: string | null;
+}
+
+export interface AssignmentSubmissionRecord extends AssignmentTextSubmissionSummary {
+  assignment_id: string;
+  class_id: string;
+  student_id: string;
+  student_name: string;
+}
+
 export interface StudentWorkItem {
   class_id: string;
   class_name: string;
@@ -191,7 +226,13 @@ export interface StudentWorkItem {
   doc_id?: string | null;
   quiz_id?: string | null;
   due_at?: string | null;
+  submission?: AssignmentTextSubmissionSummary | null;
   latest_submission: SubmissionRecord | null;
+}
+
+export interface QuizSubmitResponse extends SubmissionRecord {
+  total_points: number;
+  results: QuestionBreakdownItem[];
 }
 
 export type AttendanceStatus = "present" | "late" | "excused" | "absent";
@@ -469,7 +510,7 @@ export async function getClassByCode(
 
 export async function joinClassByCode(
   code: string,
-  payload: { student_id: string; student_name: string },
+  payload: { student_id: string; student_name: string; email?: string },
   serverBaseUrl?: string | null
 ): Promise<JoinClassResponse> {
   const clean = sanitizeClassCode(code);
@@ -510,6 +551,71 @@ export async function getClassRoster(
     );
   }
   return (await res.json()) as ClassRosterResponse;
+}
+
+export async function addRosterStudent(
+  classId: string,
+  payload: RosterEntryInput,
+  serverBaseUrl?: string | null
+): Promise<RosterStudent> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/roster`, serverBaseUrl),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to add student to roster (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as RosterStudent;
+}
+
+export async function bulkAddRosterStudents(
+  classId: string,
+  entries: RosterEntryInput[],
+  serverBaseUrl?: string | null
+): Promise<BulkRosterResponse> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/roster/bulk`, serverBaseUrl),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entries }),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to bulk import roster (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as BulkRosterResponse;
+}
+
+export async function removeRosterStudent(
+  classId: string,
+  studentId: string,
+  serverBaseUrl?: string | null
+): Promise<{ deleted: boolean; class_id: string; student_id: string }> {
+  const res = await fetch(
+    buildApiUrl(
+      `/api/v1/classes/${encodeURIComponent(classId)}/roster/${encodeURIComponent(studentId)}`,
+      serverBaseUrl
+    ),
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to remove student from roster (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as { deleted: boolean; class_id: string; student_id: string };
 }
 
 export async function deleteClass(
@@ -663,6 +769,99 @@ export async function deleteAssignment(
     );
   }
   return (await res.json()) as { deleted: boolean; id: string };
+}
+
+export async function submitQuizAnswers(
+  quizId: string,
+  payload: {
+    student_id: string;
+    student_name?: string;
+    answers: (number | null)[] | Record<string, number | null>;
+    assignment_id?: string | null;
+  },
+  serverBaseUrl?: string | null
+): Promise<QuizSubmitResponse> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/quizzes/${encodeURIComponent(quizId)}/submit`, serverBaseUrl),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to submit quiz (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as QuizSubmitResponse;
+}
+
+export async function submitAssignmentText(
+  assignmentId: string,
+  payload: { student_id: string; student_name?: string; text_content: string },
+  serverBaseUrl?: string | null
+): Promise<AssignmentSubmissionRecord> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/assignments/${encodeURIComponent(assignmentId)}/submit`, serverBaseUrl),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to submit assignment (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as AssignmentSubmissionRecord;
+}
+
+export async function listAssignmentSubmissions(
+  assignmentId: string,
+  serverBaseUrl?: string | null
+): Promise<AssignmentSubmissionRecord[]> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/assignments/${encodeURIComponent(assignmentId)}/submissions`, serverBaseUrl),
+    { method: "GET", cache: "no-store" }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load assignment submissions (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { submissions?: AssignmentSubmissionRecord[] };
+  return Array.isArray(data.submissions) ? data.submissions : [];
+}
+
+export async function gradeAssignmentSubmission(
+  assignmentId: string,
+  submissionId: string,
+  payload: { score: number; feedback?: string },
+  serverBaseUrl?: string | null
+): Promise<AssignmentSubmissionRecord> {
+  const res = await fetch(
+    buildApiUrl(
+      `/api/v1/assignments/${encodeURIComponent(assignmentId)}/submissions/${encodeURIComponent(submissionId)}/grade`,
+      serverBaseUrl
+    ),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to grade assignment submission (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as AssignmentSubmissionRecord;
 }
 
 export async function submitClassWork(

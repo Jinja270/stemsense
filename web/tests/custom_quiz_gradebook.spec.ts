@@ -70,15 +70,15 @@ test.describe("STEMSense Phase 2 Custom Quiz, Gradebook & Timed Runner (E2E + WC
 
       // Question 1
       await teacher.getByLabel("Question 1 prompt").fill("SI unit of wavelength?");
-      await teacher.locator('input[placeholder="Option 1"]').nth(0).fill("Meter");
-      await teacher.locator('input[placeholder="Option 2"]').nth(0).fill("Hertz");
+      await teacher.locator('input[placeholder="Option A"]').nth(0).fill("Meter");
+      await teacher.locator('input[placeholder="Option B"]').nth(0).fill("Hertz");
 
       // Question 2
       await teacher.getByRole("button", { name: /^Add Question$/i }).click();
       await teacher.getByLabel("Question 2 prompt").fill("SI unit of frequency?");
-      await teacher.locator('input[placeholder="Option 1"]').nth(1).fill("Joule");
-      await teacher.locator('input[placeholder="Option 2"]').nth(1).fill("Hertz");
-      await teacher.getByLabel("Mark option 2 as correct").nth(1).check();
+      await teacher.locator('input[placeholder="Option A"]').nth(1).fill("Joule");
+      await teacher.locator('input[placeholder="Option B"]').nth(1).fill("Hertz");
+      await teacher.getByLabel("Mark Option B as correct answer").nth(1).check();
 
       // Axe check on Quiz Builder (Standard paper) + screenshot
       const builderPaperViolations = await runAxe(teacher);
@@ -155,6 +155,7 @@ test.describe("STEMSense Phase 2 Custom Quiz, Gradebook & Timed Runner (E2E + WC
       await dialog.getByRole("button", { name: /Next Question/i }).click();
       await dialog.getByRole("button", { name: /Hertz/i }).click();
       await dialog.getByRole("button", { name: /See Score/i }).click();
+      await expect(dialog.getByText(/Score saved to teacher gradebook/i)).toBeVisible({ timeout: 10_000 });
       await dialog.getByRole("button", { name: /Close/i }).first().click();
 
       // 4. Teacher opens Gradebook & Attendance, reviews score, overrides feedback, checks CSV

@@ -42,6 +42,7 @@ interface UseClassroomSyncOptions {
   onApplyTeacherState: (state: RoomState) => void;
   onOpenPushedQuiz: (quiz: PushedQuiz) => void;
   onNotice?: (message: string) => void;
+  onRoomEnded?: () => void;
 }
 
 export function useClassroomSync({
@@ -53,6 +54,7 @@ export function useClassroomSync({
   onApplyTeacherState,
   onOpenPushedQuiz,
   onNotice,
+  onRoomEnded,
 }: UseClassroomSyncOptions) {
   const [modalOpen, setModalOpen] = useState(false);
   const [role, setRole] = useState<RoomRole | null>(null);
@@ -102,6 +104,8 @@ export function useClassroomSync({
   const onApplyTeacherStateRef = useRef(onApplyTeacherState);
   const onOpenPushedQuizRef = useRef(onOpenPushedQuiz);
   const onNoticeRef = useRef(onNotice);
+  const onRoomEndedRef = useRef(onRoomEnded);
+  const roomEndedNotifiedRef = useRef(false);
 
   useEffect(() => {
     langRef.current = lang;
@@ -124,6 +128,9 @@ export function useClassroomSync({
   useEffect(() => {
     onNoticeRef.current = onNotice;
   }, [onNotice]);
+  useEffect(() => {
+    onRoomEndedRef.current = onRoomEnded;
+  }, [onRoomEnded]);
 
   // Reset cached teacher quiz batch when moving to a different page
   useEffect(() => {
@@ -186,6 +193,18 @@ export function useClassroomSync({
     (msg: ServerWsMessage) => {
       const curLang = langRef.current;
       const isHi = curLang === "hi";
+      const rawType = (msg as { type: string }).type;
+      if (rawType === "room_closed" || rawType === "room_ended") {
+        if (roomEndedNotifiedRef.current) return;
+        roomEndedNotifiedRef.current = true;
+        resetRoomState();
+        const notice = isHi
+          ? "शिक्षक ने कक्षा समाप्त कर दी।"
+          : "The teacher ended the classroom room.";
+        onNoticeRef.current?.(notice);
+        onRoomEndedRef.current?.();
+        return;
+      }
       switch (msg.type) {
         case "state_sync": {
           setTally((prev) => ({ ...prev, student_count: msg.student_count }));
@@ -346,9 +365,23 @@ export function useClassroomSync({
           }
         },
         onMessage: handleServerMessage,
-        onTerminalClose: (closeCode) => {
+        onTerminalClose: (closeCode, closeReason) => {
+          const isHi = langRef.current === "hi";
+          if (
+            closeCode === 1000 &&
+            (closeReason === "teacher_ended" || closeReason === "Room ended") &&
+            !roomEndedNotifiedRef.current
+          ) {
+            roomEndedNotifiedRef.current = true;
+            resetRoomState();
+            const notice = isHi
+              ? "शिक्षक ने कक्षा समाप्त कर दी।"
+              : "The teacher ended the classroom room.";
+            onNoticeRef.current?.(notice);
+            onRoomEndedRef.current?.();
+            return;
+          }
           if (closeCode === 4404 || closeCode === 4403 || closeCode === 4400) {
-            const isHi = langRef.current === "hi";
             resetRoomState();
             const err =
               closeCode === 4404
@@ -372,6 +405,7 @@ export function useClassroomSync({
     setErrorMessage(null);
     try {
       const created = await createRoom(options);
+      roomEndedNotifiedRef.current = false;
       setRole("teacher");
       roleRef.current = "teacher";
       setRoomCode(created.code);
@@ -427,6 +461,7 @@ export function useClassroomSync({
       setErrorMessage(null);
       try {
         const status = await getRoomStatus(code, serverBaseUrl);
+        roomEndedNotifiedRef.current = false;
         setRole("student");
         roleRef.current = "student";
         setRoomCode(status.code);
@@ -672,6 +707,7 @@ export function useClassroomSync({
   }, []);
 
   const endRoom = useCallback(() => {
+    roomEndedNotifiedRef.current = true;
     if (roleRef.current === "teacher") {
       socketRef.current?.send({ type: "end_room" });
     }
@@ -680,6 +716,7 @@ export function useClassroomSync({
     onNoticeRef.current?.(
       langRef.current === "hi" ? "कक्षा कमरा समाप्त हो गया।" : "Classroom room ended."
     );
+    onRoomEndedRef.current?.();
   }, [resetRoomState]);
 
   const leaveRoom = useCallback(() => {

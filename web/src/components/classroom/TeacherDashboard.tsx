@@ -9,7 +9,6 @@ import {
   GraduationCap,
   Headphones,
   Inbox,
-  Library,
   Plus,
   Radio,
   Trash2,
@@ -21,21 +20,31 @@ import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { AttendancePanel } from "@/components/classroom/AttendancePanel";
 import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
 import { GradebookPanel } from "@/components/classroom/GradebookPanel";
+import {
+  StartClassModal,
+  type StartClassSelection,
+} from "@/components/classroom/StartClassModal";
 import { TeacherDoubtInbox } from "@/components/classroom/TeacherDoubtInbox";
 import {
   type ClassRecord,
   type CustomQuizRecord,
   LmsApiError,
+  type RosterEntryInput,
   type RosterStudent,
+  addRosterStudent,
+  bulkAddRosterStudents,
   createClass,
   deleteClass,
   getClassRoster,
   listClasses,
+  removeRosterStudent,
 } from "@/lib/lmsClient";
 import { type VisionProfileId } from "@/lib/visionProfiles";
 import type { LanguageCode } from "@/types/stemsense";
 
-type TeacherTab = "classes" | "assignments" | "gradebook" | "doubts" | "library";
+export type { StartClassSelection };
+
+type TeacherTab = "classes" | "assignments" | "gradebook" | "doubts";
 
 const QUICK_VISION_OPTIONS: Array<{ id: VisionProfileId; labelEn: string; labelHi: string }> = [
   { id: "standard", labelEn: "Standard", labelHi: "मानक" },
@@ -53,8 +62,8 @@ interface TeacherDashboardProps {
   onChangeLang: (lang: LanguageCode) => void;
   onSelectVisionProfile: (id: VisionProfileId) => void;
   onToggleScreenReaderMode: () => void;
-  onLaunchLiveClass: (cls: ClassRecord) => Promise<void>;
-  onOpenLibrary: () => void;
+  onLaunchLiveClass: (cls: ClassRecord, selection?: StartClassSelection) => Promise<void>;
+  onOpenLibrary?: () => void;
   onPushQuizLive?: (quiz: CustomQuizRecord, cls: ClassRecord) => Promise<void>;
 }
 
@@ -68,7 +77,6 @@ export function TeacherDashboard({
   onSelectVisionProfile,
   onToggleScreenReaderMode,
   onLaunchLiveClass,
-  onOpenLibrary,
   onPushQuizLive,
 }: TeacherDashboardProps) {
   const isHi = lang === "hi";
@@ -87,11 +95,22 @@ export function TeacherDashboard({
   const [teacherName, setTeacherName] = useState("");
   const [creating, setCreating] = useState(false);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [startClassTarget, setStartClassTarget] = useState<ClassRecord | null>(null);
 
-  // Roster drawer
+  // Roster drawer & Google Classroom-style enrollment management
   const [rosterClass, setRosterClass] = useState<ClassRecord | null>(null);
   const [rosterStudents, setRosterStudents] = useState<RosterStudent[]>([]);
   const [rosterLoading, setRosterLoading] = useState(false);
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const [rosterNotice, setRosterNotice] = useState<string | null>(null);
+  const [newStudentName, setNewStudentName] = useState("");
+  const [newStudentEmail, setNewStudentEmail] = useState("");
+  const [addingStudent, setAddingStudent] = useState(false);
+  const [showBulkAdd, setShowBulkAdd] = useState(false);
+  const [bulkText, setBulkText] = useState("");
+  const [bulkAdding, setBulkAdding] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingStudentId, setRemovingStudentId] = useState<string | null>(null);
 
   const loadClasses = useCallback(async () => {
     setLoading(true);
@@ -169,12 +188,19 @@ export function TeacherDashboard({
   const handleViewRoster = async (cls: ClassRecord) => {
     setRosterClass(cls);
     setRosterStudents([]);
+    setRosterError(null);
+    setRosterNotice(null);
+    setNewStudentName("");
+    setNewStudentEmail("");
+    setShowBulkAdd(false);
+    setBulkText("");
+    setConfirmRemoveId(null);
     setRosterLoading(true);
     try {
       const res = await getClassRoster(cls.id);
       setRosterStudents(res.students);
     } catch (err) {
-      setErrorMsg(
+      setRosterError(
         err instanceof LmsApiError
           ? err.message
           : isHi
@@ -183,6 +209,131 @@ export function TeacherDashboard({
       );
     } finally {
       setRosterLoading(false);
+    }
+  };
+
+  const syncClassEnrolledCount = useCallback((classId: string, count: number) => {
+    setClasses((prev) =>
+      prev.map((c) => (c.id === classId ? { ...c, enrolled_count: count } : c))
+    );
+    setRosterClass((prev) =>
+      prev && prev.id === classId ? { ...prev, enrolled_count: count } : prev
+    );
+  }, []);
+
+  const handleAddStudent = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!rosterClass) return;
+    const cleanName = newStudentName.trim();
+    if (!cleanName) {
+      setRosterError(isHi ? "कृपया छात्र का नाम लिखें।" : "Please enter the student's name.");
+      return;
+    }
+    setAddingStudent(true);
+    setRosterError(null);
+    setRosterNotice(null);
+    try {
+      await addRosterStudent(rosterClass.id, {
+        full_name: cleanName,
+        email: newStudentEmail.trim() || undefined,
+      });
+      const refreshed = await getClassRoster(rosterClass.id);
+      setRosterStudents(refreshed.students);
+      syncClassEnrolledCount(rosterClass.id, refreshed.students.length);
+      setNewStudentName("");
+      setNewStudentEmail("");
+      const msg = isHi
+        ? `"${cleanName}" को सूची में जोड़ा गया।`
+        : `Added "${cleanName}" to the roster.`;
+      setRosterNotice(msg);
+      announceToScreenReader(msg, "polite");
+    } catch (err) {
+      setRosterError(
+        err instanceof LmsApiError
+          ? err.message
+          : isHi
+            ? "छात्र जोड़ा नहीं जा सका।"
+            : "Could not add student."
+      );
+    } finally {
+      setAddingStudent(false);
+    }
+  };
+
+  const handleBulkAdd = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!rosterClass) return;
+    const entries: RosterEntryInput[] = [];
+    for (const rawLine of bulkText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const parts = line.split(/[,\t;]/).map((p) => p.trim());
+      const full_name = parts[0] || "";
+      const email = parts[1] || "";
+      if (!full_name) continue;
+      entries.push(email ? { full_name, email } : { full_name });
+    }
+    if (entries.length === 0) {
+      setRosterError(
+        isHi
+          ? "कम से कम एक पंक्ति दर्ज करें (जैसे: आरव शर्मा, aarav@school.edu)।"
+          : "Enter at least one line (e.g. Aarav Sharma, aarav@school.edu)."
+      );
+      return;
+    }
+    setBulkAdding(true);
+    setRosterError(null);
+    setRosterNotice(null);
+    try {
+      const res = await bulkAddRosterStudents(rosterClass.id, entries);
+      setRosterStudents(res.students);
+      syncClassEnrolledCount(rosterClass.id, res.students.length);
+      setBulkText("");
+      setShowBulkAdd(false);
+      const msg = isHi
+        ? `${res.added_count} छात्र जोड़े गए (${res.skipped_count} पहले से थे)।`
+        : `Added ${res.added_count} student${res.added_count === 1 ? "" : "s"}${res.skipped_count ? ` (${res.skipped_count} skipped)` : ""}.`;
+      setRosterNotice(msg);
+      announceToScreenReader(msg, "polite");
+    } catch (err) {
+      setRosterError(
+        err instanceof LmsApiError
+          ? err.message
+          : isHi
+            ? "छात्र सूची एक साथ जोड़ी नहीं जा सकी।"
+            : "Could not bulk add students."
+      );
+    } finally {
+      setBulkAdding(false);
+    }
+  };
+
+  const handleRemoveStudent = async (stu: RosterStudent) => {
+    if (!rosterClass) return;
+    setRemovingStudentId(stu.student_id);
+    setRosterError(null);
+    setRosterNotice(null);
+    try {
+      await removeRosterStudent(rosterClass.id, stu.student_id);
+      const next = rosterStudents.filter((s) => s.student_id !== stu.student_id);
+      setRosterStudents(next);
+      syncClassEnrolledCount(rosterClass.id, next.length);
+      setConfirmRemoveId(null);
+      const msg = isHi
+        ? `"${stu.student_name}" को हटाया गया।`
+        : `Removed "${stu.student_name}" from roster.`;
+      setRosterNotice(msg);
+      announceToScreenReader(msg, "polite");
+    } catch (err) {
+      setRosterError(
+        err instanceof LmsApiError
+          ? err.message
+          : isHi
+            ? "छात्र हटाया नहीं जा सका।"
+            : "Could not remove student."
+      );
+    } finally {
+      setRemovingStudentId(null);
     }
   };
 
@@ -205,11 +356,12 @@ export function TeacherDashboard({
     }
   };
 
-  const handleLaunchLive = async (cls: ClassRecord) => {
+  const handleConfirmStartClass = async (cls: ClassRecord, selection: StartClassSelection) => {
     setLaunchingId(cls.id);
     setErrorMsg(null);
     try {
-      await onLaunchLiveClass(cls);
+      await onLaunchLiveClass(cls, selection);
+      setStartClassTarget(null);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -257,7 +409,6 @@ export function TeacherDashboard({
       icon: Inbox,
       badge: totalOpenDoubts,
     },
-    { id: "library", labelEn: "Textbook Library", labelHi: "पाठ्यपुस्तक पुस्तकालय", icon: Library },
   ];
 
   return (
@@ -366,13 +517,7 @@ export function TeacherDashboard({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  if (item.id === "library") {
-                    onOpenLibrary();
-                    return;
-                  }
-                  setActiveTab(item.id);
-                }}
+                onClick={() => setActiveTab(item.id)}
                 aria-current={isActive ? "page" : undefined}
                 className={`min-h-10 px-3 py-2 lms-control text-left text-sm font-semibold inline-flex items-center justify-between gap-2 whitespace-nowrap transition-colors ${
                   isActive
@@ -622,7 +767,7 @@ export function TeacherDashboard({
                           <button
                             type="button"
                             disabled={launchingId === cls.id}
-                            onClick={() => void handleLaunchLive(cls)}
+                            onClick={() => setStartClassTarget(cls)}
                             className="flex-1 min-w-[140px] min-h-9 px-3 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                           >
                             <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -660,28 +805,166 @@ export function TeacherDashboard({
                 </div>
               )}
 
-              {/* Roster Drawer / Panel */}
+              {/* Google Classroom-Style Roster Management Panel */}
               {rosterClass && (
                 <section
                   aria-labelledby="roster-heading"
-                  className="lms-card bg-[var(--bg-surface)] p-5 space-y-3"
+                  className="lms-card bg-[var(--bg-surface)] p-5 space-y-4"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 id="roster-heading" className="text-base font-bold">
-                      {isHi
-                        ? `${rosterClass.name} — छात्र सूची`
-                        : `${rosterClass.name} — Enrolled Roster`}
-                    </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 id="roster-heading" className="text-base font-bold">
+                        {isHi
+                          ? `${rosterClass.name} — छात्र सूची`
+                          : `${rosterClass.name} — Class Roster`}
+                      </h3>
+                      <p className="text-xs text-[var(--ink-secondary)]">
+                        {isHi
+                          ? "छात्रों को सीधे नाम व ईमेल से जोड़ें या पूरी कक्षा एक साथ पेस्ट करें।"
+                          : "Enroll students directly by name and email, or paste your whole roster at once."}
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setRosterClass(null)}
                       aria-label={isHi ? "सूची बंद करें" : "Close roster"}
-                      className="p-1.5 lms-control hover:bg-[var(--bg-subtle)]"
+                      className="min-h-9 min-w-9 inline-flex items-center justify-center lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)]"
                     >
                       <X className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
 
+                  {rosterError && (
+                    <div
+                      role="alert"
+                      className="p-2.5 lms-surface border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-semibold"
+                    >
+                      {rosterError}
+                    </div>
+                  )}
+
+                  {rosterNotice && !rosterError && (
+                    <output className="block p-2.5 lms-surface border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] text-xs font-semibold">
+                      {rosterNotice}
+                    </output>
+                  )}
+
+                  {/* Add Student Form */}
+                  <div className="p-4 lms-surface border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold mono-data">
+                        {isHi ? "छात्र जोड़ें" : "Add Student"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowBulkAdd((prev) => !prev);
+                          setRosterError(null);
+                        }}
+                        aria-expanded={showBulkAdd}
+                        className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold hover:bg-[var(--accent-soft)]"
+                      >
+                        {showBulkAdd
+                          ? isHi
+                            ? "एकल फ़ॉर्म दिखाएँ"
+                            : "Hide Bulk Add"
+                          : isHi
+                            ? "एक साथ जोड़ें (Bulk Add)"
+                            : "Bulk Add"}
+                      </button>
+                    </div>
+
+                    {!showBulkAdd ? (
+                      <form
+                        onSubmit={(e) => void handleAddStudent(e)}
+                        className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2.5 items-end"
+                      >
+                        <div className="space-y-1">
+                          <label htmlFor="roster-student-name" className="block text-[11px] font-bold mono-data">
+                            {isHi ? "छात्र का नाम *" : "Student Name *"}
+                          </label>
+                          <input
+                            id="roster-student-name"
+                            type="text"
+                            required
+                            value={newStudentName}
+                            onChange={(e) => setNewStudentName(e.target.value)}
+                            placeholder={isHi ? "जैसे: अनन्या वर्मा" : "e.g. Ananya Verma"}
+                            className="w-full min-h-9 px-3 lms-control border border-[var(--border-muted)] bg-[var(--bg-surface)] text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="roster-student-email" className="block text-[11px] font-bold mono-data">
+                            {isHi ? "ईमेल (वैकल्पिक)" : "Email (optional)"}
+                          </label>
+                          <input
+                            id="roster-student-email"
+                            type="email"
+                            value={newStudentEmail}
+                            onChange={(e) => setNewStudentEmail(e.target.value)}
+                            placeholder="ananya@school.edu"
+                            className="w-full min-h-9 px-3 lms-control border border-[var(--border-muted)] bg-[var(--bg-surface)] text-xs"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={addingStudent}
+                          className="min-h-9 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {addingStudent
+                              ? isHi
+                                ? "जोड़ रहे..."
+                                : "Adding..."
+                              : isHi
+                                ? "छात्र जोड़ें"
+                                : "Add Student"}
+                          </span>
+                        </button>
+                      </form>
+                    ) : (
+                      <form onSubmit={(e) => void handleBulkAdd(e)} className="space-y-2.5">
+                        <label htmlFor="roster-bulk-textarea" className="block text-xs font-semibold text-[var(--ink-secondary)]">
+                          {isHi
+                            ? "हर पंक्ति में एक छात्र लिखें (Name या Name, email@school.edu):"
+                            : "Paste one student per line (Name or Name, email@school.edu):"}
+                        </label>
+                        <textarea
+                          id="roster-bulk-textarea"
+                          rows={4}
+                          value={bulkText}
+                          onChange={(e) => setBulkText(e.target.value)}
+                          placeholder={"Aarav Sharma, aarav@school.edu\nMeera Nair, meera@school.edu\nRohan Patel"}
+                          className="w-full p-2.5 lms-control border border-[var(--border-muted)] bg-[var(--bg-surface)] text-xs font-mono"
+                        />
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowBulkAdd(false)}
+                            className="min-h-9 px-3 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold"
+                          >
+                            {isHi ? "रद्द करें" : "Cancel"}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={bulkAdding}
+                            className="min-h-9 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold disabled:opacity-60"
+                          >
+                            {bulkAdding
+                              ? isHi
+                                ? "जोड़ रहे..."
+                                : "Enrolling..."
+                              : isHi
+                                ? "सभी छात्र जोड़ें"
+                                : "Enroll Roster"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
+                  {/* Enrolled Students Table */}
                   {rosterLoading ? (
                     <p className="text-sm text-[var(--ink-secondary)]">
                       {isHi ? "सूची लोड हो रही है..." : "Loading roster..."}
@@ -689,8 +972,8 @@ export function TeacherDashboard({
                   ) : rosterStudents.length === 0 ? (
                     <p className="text-sm text-[var(--ink-secondary)]">
                       {isHi
-                        ? `अभी कोई छात्र नहीं जुड़ा है। कक्षा कोड ${rosterClass.code} छात्रों के साथ साझा करें।`
-                        : `No students enrolled yet. Share class code ${rosterClass.code} with your students.`}
+                        ? "अभी सूची में कोई छात्र नहीं है। ऊपर से छात्र जोड़ें या नीचे दिया गया कोड साझा करें।"
+                        : "No students on this roster yet. Add students above or share the self-join code below."}
                     </p>
                   ) : (
                     <div className="overflow-x-auto">
@@ -698,22 +981,132 @@ export function TeacherDashboard({
                         <thead>
                           <tr className="border-b border-[var(--border-subtle)] text-[var(--ink-secondary)] mono-data">
                             <th className="py-2 pr-3 font-bold">{isHi ? "छात्र का नाम" : "Student Name"}</th>
+                            <th className="py-2 pr-3 font-bold">{isHi ? "स्थिति" : "Status"}</th>
                             <th className="py-2 pr-3 font-bold">{isHi ? "उपस्थिति" : "Attendance"}</th>
-                            <th className="py-2 font-bold">{isHi ? "जमा कार्य" : "Submissions"}</th>
+                            <th className="py-2 pr-3 font-bold">{isHi ? "जमा कार्य" : "Submissions"}</th>
+                            <th className="py-2 text-right font-bold">{isHi ? "कार्रवाई" : "Action"}</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {rosterStudents.map((stu) => (
-                            <tr key={stu.student_id} className="border-b border-[var(--border-subtle)] last:border-b-0">
-                              <td className="py-2 pr-3 font-semibold">{stu.student_name}</td>
-                              <td className="py-2 pr-3 mono-data">{stu.attendance_count}</td>
-                              <td className="py-2 mono-data">{stu.submission_count}</td>
-                            </tr>
-                          ))}
+                          {rosterStudents.map((stu) => {
+                            const isJoined = stu.status === "joined";
+                            const isConfirming = confirmRemoveId === stu.student_id;
+                            const isRemoving = removingStudentId === stu.student_id;
+                            return (
+                              <tr
+                                key={stu.student_id}
+                                className="border-b border-[var(--border-subtle)] last:border-b-0"
+                              >
+                                <td className="py-2.5 pr-3">
+                                  <div className="font-semibold text-[var(--ink-primary)]">
+                                    {stu.student_name}
+                                  </div>
+                                  {stu.email && (
+                                    <div className="text-[11px] text-[var(--ink-secondary)]">
+                                      {stu.email}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 pr-3">
+                                  <span
+                                    className={`lms-pill px-2 py-0.5 text-[10px] font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap ${
+                                      isJoined
+                                        ? "bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--ink-primary)]"
+                                        : "bg-[var(--bg-canvas)] border border-[var(--border-muted)] text-[var(--ink-secondary)]"
+                                    }`}
+                                  >
+                                    {isJoined && <Check className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />}
+                                    <span>
+                                      {isJoined
+                                        ? isHi
+                                          ? "जुड़ चुके"
+                                          : "Joined"
+                                        : isHi
+                                          ? "आमंत्रित"
+                                          : "Invited"}
+                                    </span>
+                                  </span>
+                                </td>
+                                <td className="py-2.5 pr-3 mono-data">{stu.attendance_count}</td>
+                                <td className="py-2.5 pr-3 mono-data">{stu.submission_count}</td>
+                                <td className="py-2.5 text-right whitespace-nowrap">
+                                  {isConfirming ? (
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={isRemoving}
+                                        onClick={() => void handleRemoveStudent(stu)}
+                                        className="min-h-7 px-2 lms-control bg-[var(--danger-bg)] border border-[var(--danger-border)] text-[var(--danger-ink)] text-[11px] font-bold disabled:opacity-60"
+                                      >
+                                        {isRemoving
+                                          ? isHi
+                                            ? "हट रहा..."
+                                            : "Removing..."
+                                          : isHi
+                                            ? "पुष्टि करें"
+                                            : "Confirm"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isRemoving}
+                                        onClick={() => setConfirmRemoveId(null)}
+                                        className="min-h-7 px-2 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-bold"
+                                      >
+                                        {isHi ? "नहीं" : "Cancel"}
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmRemoveId(stu.student_id)}
+                                      aria-label={
+                                        isHi
+                                          ? `${stu.student_name} को सूची से हटाएँ`
+                                          : `Remove ${stu.student_name} from roster`
+                                      }
+                                      className="min-h-7 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--danger-ink)] text-[11px] font-bold hover:bg-[var(--danger-bg)]"
+                                    >
+                                      {isHi ? "हटाएँ" : "Remove"}
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
                   )}
+
+                  {/* Secondary self-join code option */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-subtle)]">
+                    <p className="text-xs text-[var(--ink-secondary)]">
+                      {isHi ? "या स्वयं जुड़ने के लिए कक्षा कोड साझा करें:" : "Or share class code for self-join:"}{" "}
+                      <span className="font-bold mono-data tracking-widest text-[var(--ink-primary)]">
+                        {rosterClass.code}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCode(rosterClass)}
+                      className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-bold inline-flex items-center gap-1 hover:bg-[var(--accent-soft)]"
+                    >
+                      {copiedId === rosterClass.id ? (
+                        <Check className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {copiedId === rosterClass.id
+                          ? isHi
+                            ? "कॉपी हुआ"
+                            : "Copied"
+                          : isHi
+                            ? "कोड कॉपी करें"
+                            : "Copy Code"}
+                      </span>
+                    </button>
+                  </div>
                 </section>
               )}
             </section>
@@ -779,6 +1172,17 @@ export function TeacherDashboard({
           )}
         </main>
       </div>
+
+      <StartClassModal
+        open={Boolean(startClassTarget)}
+        lang={lang}
+        classRecord={startClassTarget}
+        launching={Boolean(startClassTarget && launchingId === startClassTarget.id)}
+        onClose={() => {
+          if (!launchingId) setStartClassTarget(null);
+        }}
+        onStartClass={handleConfirmStartClass}
+      />
     </div>
   );
 }

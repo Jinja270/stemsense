@@ -23,6 +23,8 @@ from api.app.rooms import (
 )
 from api.app.storage.classroom_db import (
     _UNSET,
+    add_roster_student,
+    bulk_add_roster_students,
     create_assignment,
     create_class,
     create_custom_quiz,
@@ -40,10 +42,12 @@ from api.app.storage.classroom_db import (
     get_doubt_audio_filename,
     get_local_profile,
     get_study_note,
+    grade_assignment_submission,
     grade_submission,
     init_classroom_db,
     join_class_by_code,
     list_all_doubts,
+    list_assignment_submissions,
     list_class_assignments,
     list_class_attendance,
     list_class_doubts,
@@ -53,8 +57,10 @@ from api.app.storage.classroom_db import (
     list_student_doubts,
     list_student_work,
     list_study_notes,
+    remove_roster_student,
     reply_to_doubt,
     resolve_live_doubt,
+    submit_assignment_text,
     submit_quiz_or_assignment,
     update_attendance_status,
     update_custom_quiz,
@@ -134,6 +140,7 @@ class JoinClassRequest(BaseModel):
 
     student_id: str = Field(..., min_length=1, max_length=128)
     student_name: str = Field(..., min_length=1, max_length=120)
+    email: str | None = Field(default="", max_length=200)
 
     @field_validator("student_id", "student_name")
     @classmethod
@@ -142,6 +149,41 @@ class JoinClassRequest(BaseModel):
         if not cleaned:
             raise ValueError("Field must not be empty.")
         return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, value: str | None) -> str:
+        if not value:
+            return ""
+        return _sanitize_room_text(value).lower()
+
+
+class RosterStudentEntry(BaseModel):
+    """Single student entry for pre-enrollment."""
+
+    full_name: str = Field(..., min_length=1, max_length=120)
+    email: str | None = Field(default="", max_length=200)
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, value: str) -> str:
+        cleaned = _sanitize_room_text(value)
+        if not cleaned:
+            raise ValueError("full_name must not be empty.")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def _clean_entry_email(cls, value: str | None) -> str:
+        if not value:
+            return ""
+        return _sanitize_room_text(value).lower()
+
+
+class BulkRosterRequest(BaseModel):
+    """Payload for POST /api/v1/classes/{class_id}/roster/bulk."""
+
+    entries: list[RosterStudentEntry] = Field(..., min_length=1, max_length=500)
 
 
 @router.get("/edition")
@@ -212,6 +254,7 @@ def join_class_by_code_endpoint(code: str, payload: JoinClassRequest) -> dict[st
         code=cleaned,
         student_id=payload.student_id,
         student_name=payload.student_name,
+        email=payload.email or "",
     )
     if result is None:
         raise HTTPException(
@@ -223,7 +266,7 @@ def join_class_by_code_endpoint(code: str, payload: JoinClassRequest) -> dict[st
 
 @router.get("/classes/{class_id}/roster")
 def get_class_roster_endpoint(class_id: str) -> dict[str, Any]:
-    """Return the enrolled student roster with attendance and submission counts."""
+    """Return the enrolled and invited student roster with attendance and submission counts."""
     roster = get_class_roster(class_id)
     if roster is None:
         raise HTTPException(
@@ -231,6 +274,49 @@ def get_class_roster_endpoint(class_id: str) -> dict[str, Any]:
             detail="Class not found.",
         )
     return roster
+
+
+@router.post("/classes/{class_id}/roster", status_code=status.HTTP_201_CREATED)
+def add_roster_student_endpoint(class_id: str, payload: RosterStudentEntry) -> dict[str, Any]:
+    """Pre-enroll a student as 'invited' (idempotent by email or case-insensitive name)."""
+    student = add_roster_student(
+        class_id,
+        payload.full_name,
+        payload.email or "",
+    )
+    if student is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Class not found.",
+        )
+    return student
+
+
+@router.post("/classes/{class_id}/roster/bulk", status_code=status.HTTP_201_CREATED)
+def bulk_add_roster_students_endpoint(class_id: str, payload: BulkRosterRequest) -> dict[str, Any]:
+    """Bulk pre-enroll roster students idempotently as 'invited'."""
+    result = bulk_add_roster_students(
+        class_id,
+        [entry.model_dump() for entry in payload.entries],
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Class not found.",
+        )
+    return result
+
+
+@router.delete("/classes/{class_id}/roster/{student_id}")
+def remove_roster_student_endpoint(class_id: str, student_id: str) -> dict[str, Any]:
+    """Remove a student from a class roster."""
+    deleted = remove_roster_student(class_id, student_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Roster student not found.",
+        )
+    return {"deleted": True, "class_id": class_id, "student_id": student_id}
 
 
 @router.delete("/classes/{class_id}")
@@ -479,6 +565,117 @@ def update_quiz_endpoint(quiz_id: str, payload: UpdateQuizRequest) -> dict[str, 
     return quiz
 
 
+class SubmitQuizRequest(BaseModel):
+    """Payload for POST /api/v1/quizzes/{quiz_id}/submit."""
+
+    student_id: str = Field(..., min_length=1, max_length=128)
+    student_name: str | None = Field(default="Student", max_length=120)
+    answers: list[int | None] | dict[str, int | None] = Field(default_factory=list)
+    assignment_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("student_id")
+    @classmethod
+    def _clean_sid(cls, value: str) -> str:
+        cleaned = _sanitize_room_text(value)
+        if not cleaned:
+            raise ValueError("student_id must not be empty.")
+        return cleaned
+
+    @field_validator("student_name")
+    @classmethod
+    def _clean_sname(cls, value: str | None) -> str:
+        if not value:
+            return "Student"
+        return _sanitize_room_text(value) or "Student"
+
+
+class SubmitAssignmentTextRequest(BaseModel):
+    """Payload for POST /api/v1/assignments/{assignment_id}/submit."""
+
+    student_id: str = Field(..., min_length=1, max_length=128)
+    student_name: str | None = Field(default="", max_length=120)
+    text_content: str = Field(..., min_length=1, max_length=20000)
+
+    @field_validator("student_id")
+    @classmethod
+    def _clean_assign_sid(cls, value: str) -> str:
+        cleaned = _sanitize_room_text(value)
+        if not cleaned:
+            raise ValueError("student_id must not be empty.")
+        return cleaned
+
+    @field_validator("student_name")
+    @classmethod
+    def _clean_assign_sname(cls, value: str | None) -> str:
+        if not value:
+            return ""
+        return _sanitize_room_text(value)
+
+    @field_validator("text_content")
+    @classmethod
+    def _clean_text_content(cls, value: str) -> str:
+        cleaned = _sanitize_room_text(value)
+        if not cleaned:
+            raise ValueError("text_content must not be empty.")
+        return cleaned
+
+
+class GradeAssignmentSubmissionRequest(BaseModel):
+    """Payload for POST /api/v1/assignments/{assignment_id}/submissions/{submission_id}/grade."""
+
+    score: float = Field(..., ge=0, le=10000)
+    feedback: str | None = Field(default="", max_length=4000)
+
+    @field_validator("feedback")
+    @classmethod
+    def _clean_assign_feedback(cls, value: str | None) -> str:
+        if not value:
+            return ""
+        return _sanitize_room_text(value)
+
+
+@router.post("/quizzes/{quiz_id}/submit", status_code=status.HTTP_201_CREATED)
+def submit_quiz_endpoint(quiz_id: str, payload: SubmitQuizRequest) -> dict[str, Any]:
+    """Submit answers for a custom quiz, compute score/total_points from correct_index, and persist."""
+    quiz = get_custom_quiz(quiz_id)
+    if quiz is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found.")
+
+    questions = quiz.get("questions") or []
+    normalized_answers: list[int | None]
+    if isinstance(payload.answers, dict):
+        normalized_answers = []
+        for idx, q in enumerate(questions):
+            q_id = str(q.get("id") or f"q{idx + 1}")
+            val = payload.answers.get(q_id)
+            if val is None and str(idx) in payload.answers:
+                val = payload.answers.get(str(idx))
+            normalized_answers.append(val)
+    else:
+        normalized_answers = list(payload.answers)
+
+    try:
+        submission = submit_quiz_or_assignment(
+            class_id=quiz["class_id"],
+            student_id=payload.student_id,
+            student_name=payload.student_name or "Student",
+            quiz_id=quiz_id,
+            assignment_id=payload.assignment_id,
+            answers=normalized_answers,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if submission is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
+
+    breakdown = submission.get("question_breakdown") or []
+    return {
+        **submission,
+        "total_points": submission.get("max_score", 0.0),
+        "results": breakdown,
+    }
+
+
 @router.delete("/quizzes/{quiz_id}")
 def delete_quiz_endpoint(quiz_id: str) -> dict[str, Any]:
     """Delete a custom quiz by ID."""
@@ -513,6 +710,50 @@ def list_class_assignments_endpoint(class_id: str) -> dict[str, Any]:
     if assignments is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
     return {"assignments": assignments}
+
+
+@router.post("/assignments/{assignment_id}/submit", status_code=status.HTTP_201_CREATED)
+def submit_assignment_text_endpoint(
+    assignment_id: str,
+    payload: SubmitAssignmentTextRequest,
+) -> dict[str, Any]:
+    """Submit or resubmit text content for an assignment."""
+    submission = submit_assignment_text(
+        assignment_id=assignment_id,
+        student_id=payload.student_id,
+        student_name=payload.student_name or "",
+        text_content=payload.text_content,
+    )
+    if submission is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found.")
+    return submission
+
+
+@router.get("/assignments/{assignment_id}/submissions")
+def list_assignment_submissions_endpoint(assignment_id: str) -> dict[str, Any]:
+    """List all text submissions for an assignment."""
+    submissions = list_assignment_submissions(assignment_id)
+    if submissions is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found.")
+    return {"assignment_id": assignment_id, "submissions": submissions}
+
+
+@router.post("/assignments/{assignment_id}/submissions/{submission_id}/grade")
+def grade_assignment_submission_endpoint(
+    assignment_id: str,
+    submission_id: str,
+    payload: GradeAssignmentSubmissionRequest,
+) -> dict[str, Any]:
+    """Grade a student's text assignment submission."""
+    updated = grade_assignment_submission(
+        assignment_id,
+        submission_id,
+        score=payload.score,
+        feedback=payload.feedback or "",
+    )
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found.")
+    return updated
 
 
 @router.delete("/assignments/{assignment_id}")

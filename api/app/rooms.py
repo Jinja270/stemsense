@@ -600,6 +600,71 @@ class ClassroomRoomManager:
             for ws in sockets:
                 await _safe_send_and_close(ws, payload, code=1000, reason="Room expired")
 
+    async def close_room_by_teacher(
+        self,
+        code: str,
+        token: str | None,
+    ) -> str:
+        """Close an active room via REST DELETE, broadcasting room_closed + room_ended."""
+        if not _is_valid_code(code):
+            return "not_found"
+        async with self._lock:
+            room = self._rooms.get(code)
+            if room is None:
+                return "not_found"
+            if not token or not secrets.compare_digest(
+                token.encode("utf-8"),
+                room.teacher_token.encode("utf-8"),
+            ):
+                return "unauthorized"
+            ended_room = self._rooms.pop(code)
+        await self._finalize_ended_room(ended_room, reason="teacher_ended")
+        return "closed"
+
+    async def _finalize_ended_room(self, ended_room: _Room, reason: str = "teacher_ended") -> None:
+        code = ended_room.code
+        for p in list(ended_room.peers.values()):
+            if p.attendance_id:
+                try:
+                    record_attendance_leave(p.attendance_id)
+                except Exception:  # noqa: BLE001
+                    logger.debug(
+                        "Failed to record attendance leave on end_room: %s",
+                        p.attendance_id,
+                    )
+        if ended_room.class_id:
+            try:
+                set_class_active_room(ended_room.class_id, None)
+            except Exception:  # noqa: BLE001
+                logger.debug(
+                    "Failed to clear active_room_code for class %s",
+                    ended_room.class_id,
+                )
+        closed_payload = {
+            "type": "room_closed",
+            "room_code": code,
+            "code": code,
+            "reason": reason,
+        }
+        end_payload = {
+            "type": "room_ended",
+            "code": code,
+            "room_code": code,
+            "reason": reason,
+            "message": "Teacher ended the classroom session.",
+        }
+        student_targets = list(ended_room.student_sockets.values())
+        teacher_targets = list(ended_room.teacher_sockets.values())
+        for ws in student_targets:
+            await _safe_send_json(ws, closed_payload)
+        for ws in teacher_targets + student_targets:
+            await _safe_send_and_close(
+                ws,
+                end_payload,
+                code=1000,
+                reason=reason,
+            )
+
     async def cleanup_expired(self) -> int:
         async with self._lock:
             expired = self._pop_expired_locked(time.monotonic())
@@ -1072,39 +1137,7 @@ class ClassroomRoomManager:
                             ended_room = self._rooms.pop(code, None)
                         room_ended_by_this_socket = True
                         if ended_room is not None:
-                            for p in list(ended_room.peers.values()):
-                                if p.attendance_id:
-                                    try:
-                                        record_attendance_leave(p.attendance_id)
-                                    except Exception:  # noqa: BLE001
-                                        logger.debug(
-                                            "Failed to record attendance leave on end_room: %s",
-                                            p.attendance_id,
-                                        )
-                            if ended_room.class_id:
-                                try:
-                                    set_class_active_room(ended_room.class_id, None)
-                                except Exception:  # noqa: BLE001
-                                    logger.debug(
-                                        "Failed to clear active_room_code for class %s",
-                                        ended_room.class_id,
-                                    )
-                            end_payload = {
-                                "type": "room_ended",
-                                "code": code,
-                                "message": "Teacher ended the classroom session.",
-                            }
-                            all_targets = (
-                                list(ended_room.teacher_sockets.values())
-                                + list(ended_room.student_sockets.values())
-                            )
-                            for ws in all_targets:
-                                await _safe_send_and_close(
-                                    ws,
-                                    end_payload,
-                                    code=1000,
-                                    reason="Room ended",
-                                )
+                            await self._finalize_ended_room(ended_room, reason="teacher_ended")
                         break
 
                 # Student events (strictly anonymous counts).
@@ -1191,19 +1224,20 @@ class ClassroomRoomManager:
 
                 # WebRTC signaling relay (same room only; server stamps from_peer_id).
                 if msg_type in {"rtc_offer", "rtc_answer", "rtc_ice"}:
-                    target_peer_id = msg.get("target_peer_id")
-                    if not isinstance(target_peer_id, str) or not target_peer_id.strip():
+                    raw_target = msg.get("target_peer_id") or msg.get("to_peer_id")
+                    if not isinstance(raw_target, str) or not raw_target.strip():
                         await _safe_send_json(
                             websocket,
                             {"type": "error", "message": "Missing target_peer_id."},
                         )
                         continue
+                    target_id = raw_target.strip()
                     target_ws: WebSocket | None = None
                     async with self._lock:
                         room = self._rooms.get(code)
                         if room is None:
                             break
-                        target_peer = room.peers.get(target_peer_id.strip())
+                        target_peer = room.peers.get(target_id)
                         if target_peer is not None:
                             target_ws = target_peer.websocket
                             room.last_activity_monotonic = time.monotonic()
@@ -1217,7 +1251,8 @@ class ClassroomRoomManager:
                         "type": msg_type,
                         "code": code,
                         "from_peer_id": peer_id,
-                        "target_peer_id": target_peer_id.strip(),
+                        "target_peer_id": target_id,
+                        "to_peer_id": target_id,
                     }
                     if "sdp" in msg:
                         relay_payload["sdp"] = msg["sdp"]
@@ -1580,6 +1615,26 @@ async def get_room_status_endpoint(code: str) -> dict[str, Any]:
             detail="Classroom room not found or expired.",
         )
     return room
+
+
+@router.delete("/api/rooms/{code}")
+async def delete_room_endpoint(
+    code: str,
+    token: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """End an active classroom room, broadcasting room_closed + room_ended before closing sockets."""
+    result = await get_room_manager().close_room_by_teacher(code, token)
+    if result == "not_found":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Classroom room not found or expired.",
+        )
+    if result == "unauthorized":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or missing teacher token.",
+        )
+    return {"closed": True, "room_code": code, "reason": "teacher_ended"}
 
 
 @router.websocket("/ws/rooms/{code}")

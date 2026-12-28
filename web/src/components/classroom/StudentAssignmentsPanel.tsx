@@ -1,15 +1,33 @@
 "use client";
 
-import { CheckCircle2, ClipboardList, Clock, Play } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { QuizDialog } from "@/components/StudyDialogs";
+import {
+  Calendar,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardList,
+  Clock,
+  FileText,
+  Play,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type AssignmentDetailItem,
+  AssignmentDetailModal,
+} from "@/components/classroom/AssignmentDetailModal";
+import {
+  StudentTimedQuizModal,
+  type StudentTimedQuizResult,
+  type StudentTimedQuizSnapshot,
+} from "@/components/classroom/StudentTimedQuizModal";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import {
   LmsApiError,
   type StudentWorkItem,
   getOrCreateClientUuid,
   listStudentWork,
+  submitAssignmentText,
   submitClassWork,
+  submitQuizAnswers,
 } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
@@ -18,6 +36,48 @@ interface StudentAssignmentsPanelProps {
   studentName?: string;
   serverBaseUrl?: string | null;
   isEnrolled?: boolean;
+}
+
+function toAssignmentDetail(item: StudentWorkItem): AssignmentDetailItem {
+  const textSub = item.submission ?? null;
+  const legacySub = item.latest_submission ?? null;
+  const score = textSub?.score ?? legacySub?.score ?? null;
+  const maxScore = legacySub?.max_score ?? null;
+  const isGraded = Boolean(
+    textSub?.status === "graded" || (score !== null && score !== undefined)
+  );
+
+  return {
+    id: item.id,
+    class_id: item.class_id,
+    class_name: item.class_name,
+    title: item.title,
+    description: item.description || "",
+    due_at: item.due_at ?? null,
+    max_points: maxScore,
+    submission: textSub
+      ? {
+          id: textSub.id,
+          text_content: textSub.text_content,
+          status: isGraded ? "graded" : textSub.status,
+          score,
+          max_score: maxScore,
+          feedback: textSub.feedback || legacySub?.teacher_feedback || null,
+          submitted_at: textSub.submitted_at,
+          graded_at: textSub.graded_at ?? legacySub?.graded_at ?? null,
+        }
+      : null,
+  };
+}
+
+function formatDueShort(raw: string | null | undefined, lang: LanguageCode): string | null {
+  if (!raw) return null;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  return d.toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", {
+    day: "numeric",
+    month: "short",
+  });
 }
 
 export function StudentAssignmentsPanel({
@@ -30,7 +90,21 @@ export function StudentAssignmentsPanel({
   const [items, setItems] = useState<StudentWorkItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Active timed quiz snapshot (frozen on click so background refreshes never reset it)
   const [activeQuizItem, setActiveQuizItem] = useState<StudentWorkItem | null>(null);
+  const [activeQuizSnapshot, setActiveQuizSnapshot] =
+    useState<StudentTimedQuizSnapshot | null>(null);
+  const [quizSaveStatus, setQuizSaveStatus] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const [quizSaveError, setQuizSaveError] = useState<string | null>(null);
+  const pendingRefreshRef = useRef(false);
+
+  // Active text-based assignment detail modal
+  const [activeAssignment, setActiveAssignment] = useState<AssignmentDetailItem | null>(
+    null
+  );
 
   const loadWork = useCallback(async () => {
     setLoading(true);
@@ -56,40 +130,141 @@ export function StudentAssignmentsPanel({
     void loadWork();
   }, [loadWork]);
 
-  const handleQuizComplete = async (
-    item: StudentWorkItem,
-    result: { answers: (number | null)[]; score: number; maxScore: number; timedOut: boolean }
-  ) => {
-    try {
+  const openQuiz = (item: StudentWorkItem) => {
+    if (!item.questions || item.questions.length === 0) return;
+    setQuizSaveStatus("idle");
+    setQuizSaveError(null);
+    pendingRefreshRef.current = false;
+    setActiveQuizItem(item);
+    setActiveQuizSnapshot({
+      id: item.id,
+      title: item.title,
+      timeLimitSec: item.time_limit_sec ?? null,
+      questions: item.questions.map((q) => ({
+        id: q.id,
+        question: q.question,
+        options: [...q.options],
+        correct_index: q.correct_index,
+        explanation: q.explanation || "",
+        points: typeof q.points === "number" && q.points > 0 ? q.points : 1,
+      })),
+    });
+  };
+
+  const handleQuizSubmit = useCallback(
+    async (result: StudentTimedQuizResult) => {
+      const targetItem = activeQuizItem;
+      if (!targetItem) return;
+
+      setQuizSaveStatus("saving");
+      setQuizSaveError(null);
+      pendingRefreshRef.current = true;
+
+      try {
+        const clientId = getOrCreateClientUuid();
+        const targetQuizId =
+          targetItem.kind === "quiz" ? targetItem.id : targetItem.quiz_id;
+        if (targetQuizId) {
+          await submitQuizAnswers(
+            targetQuizId,
+            {
+              student_id: clientId,
+              student_name: studentName || "Student",
+              answers: result.answers,
+              assignment_id: targetItem.kind === "assignment" ? targetItem.id : null,
+            },
+            serverBaseUrl
+          );
+        } else {
+          await submitClassWork(
+            targetItem.class_id,
+            {
+              student_id: clientId,
+              student_name: studentName || "Student",
+              quiz_id: null,
+              assignment_id: targetItem.id,
+              answers: result.answers,
+            },
+            serverBaseUrl
+          );
+        }
+        setQuizSaveStatus("saved");
+        announceToScreenReader(
+          isHi
+            ? `उत्तर जमा किए गए। स्कोर: ${result.earnedPoints} / ${result.totalPoints} अंक।`
+            : `Submission saved. Score: ${result.earnedPoints} out of ${result.totalPoints} points.`,
+          "polite"
+        );
+      } catch (err) {
+        const msg =
+          err instanceof LmsApiError
+            ? err.message
+            : isHi
+              ? "प्रश्नोत्तरी उत्तर सहेजे नहीं जा सके।"
+              : "Could not record quiz submission.";
+        setQuizSaveStatus("error");
+        setQuizSaveError(msg);
+      }
+    },
+    [activeQuizItem, isHi, serverBaseUrl, studentName]
+  );
+
+  const handleQuizClose = useCallback(() => {
+    setActiveQuizSnapshot(null);
+    setActiveQuizItem(null);
+    setQuizSaveStatus("idle");
+    setQuizSaveError(null);
+    if (pendingRefreshRef.current) {
+      pendingRefreshRef.current = false;
+      void loadWork();
+    }
+  }, [loadWork]);
+
+  const handleAssignmentSubmitText = useCallback(
+    async (assignmentId: string, textContent: string) => {
       const clientId = getOrCreateClientUuid();
-      const targetQuizId = item.kind === "quiz" ? item.id : item.quiz_id;
-      await submitClassWork(
-        item.class_id,
+      const saved = await submitAssignmentText(
+        assignmentId,
         {
           student_id: clientId,
           student_name: studentName || "Student",
-          quiz_id: targetQuizId || null,
-          assignment_id: item.kind === "assignment" ? item.id : null,
-          answers: result.answers,
+          text_content: textContent,
         },
         serverBaseUrl
       );
-      await loadWork();
-      announceToScreenReader(
-        isHi
-          ? `उत्तर जमा किए गए। स्कोर: ${result.score} / ${result.maxScore}`
-          : `Submission saved. Score: ${result.score} out of ${result.maxScore}.`,
-        "polite"
+
+      setActiveAssignment((prev) =>
+        prev && prev.id === assignmentId
+          ? {
+              ...prev,
+              submission: {
+                id: saved.id,
+                text_content: saved.text_content,
+                status: saved.status,
+                score: saved.score,
+                max_score: prev.max_points ?? null,
+                feedback: saved.feedback || null,
+                submitted_at: saved.submitted_at,
+                graded_at: saved.graded_at,
+              },
+            }
+          : prev
       );
-    } catch (err) {
-      setErrorMsg(
-        err instanceof LmsApiError ? err.message : "Could not record quiz submission."
-      );
-    }
-  };
+
+      void loadWork();
+    },
+    [loadWork, serverBaseUrl, studentName]
+  );
+
+  const speakText = useCallback((txt: string) => {
+    announceToScreenReader(txt, "polite");
+  }, []);
 
   return (
-    <section aria-labelledby="student-work-heading" className="lms-card bg-[var(--bg-surface)] p-5 space-y-4">
+    <section
+      aria-labelledby="student-work-heading"
+      className="lms-card bg-[var(--bg-surface)] p-5 space-y-4"
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ClipboardList className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
@@ -129,79 +304,190 @@ export function StudentAssignmentsPanel({
         <ul className="space-y-2.5">
           {items.map((item) => {
             const sub = item.latest_submission;
+            const textSub = item.submission ?? null;
             const hasQuestions = Boolean(item.questions && item.questions.length > 0);
-            return (
-              <li
-                key={`${item.class_id}-${item.kind}-${item.id}`}
-                className="p-3.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold">{item.title}</span>
-                    <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                      {item.class_name}
-                    </span>
-                  </div>
-                  {item.description && (
-                    <p className="text-xs text-[var(--ink-secondary)]">{item.description}</p>
-                  )}
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] mono-data text-[var(--ink-secondary)]">
-                    {item.time_limit_sec ? (
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3" aria-hidden="true" />
-                        {Math.round(item.time_limit_sec / 60)} min
-                      </span>
-                    ) : null}
-                    {sub && (
-                      <span className="inline-flex items-center gap-1 font-bold text-[var(--accent)]">
-                        <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                        {sub.score ?? "—"} / {sub.max_score ?? "—"}
-                      </span>
-                    )}
-                    {sub?.teacher_feedback && (
-                      <span className="text-[var(--ink-primary)]">
-                        {isHi ? "टिप्पणी:" : "Feedback:"} {sub.teacher_feedback}
-                      </span>
-                    )}
-                  </div>
-                </div>
+            const dueShort = formatDueShort(item.due_at, lang);
 
-                {hasQuestions && (
+            if (hasQuestions) {
+              return (
+                <li
+                  key={`${item.class_id}-${item.kind}-${item.id}`}
+                  className="p-3.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold break-words">{item.title}</span>
+                      <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                        {item.class_name}
+                      </span>
+                      {sub ? (
+                        <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
+                          <span>
+                            {isHi ? "अंकित:" : "Graded:"} {sub.score ?? "—"} /{" "}
+                            {sub.max_score ?? "—"}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
+                          {isHi ? "शुरू नहीं हुआ" : "Not Started"}
+                        </span>
+                      )}
+                    </div>
+                    {item.description && (
+                      <p className="text-xs text-[var(--ink-secondary)] line-clamp-2">
+                        {item.description}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] mono-data text-[var(--ink-secondary)]">
+                      {item.time_limit_sec ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" aria-hidden="true" />
+                          {Math.round(item.time_limit_sec / 60)} min
+                        </span>
+                      ) : null}
+                      {dueShort && (
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3 h-3" aria-hidden="true" />
+                          {isHi ? "अंतिम तिथि:" : "Due:"} {dueShort}
+                        </span>
+                      )}
+                      {sub?.teacher_feedback && (
+                        <span className="text-[var(--ink-primary)]">
+                          {isHi ? "टिप्पणी:" : "Feedback:"} {sub.teacher_feedback}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => setActiveQuizItem(item)}
-                    className="min-h-9 px-3.5 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5"
+                    onClick={() => openQuiz(item)}
+                    className="min-h-9 px-3.5 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
                   >
                     <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{sub ? (isHi ? "पुनः दें" : "Retake") : isHi ? "शुरू करें" : "Start Quiz"}</span>
+                    <span>
+                      {sub ? (isHi ? "पुनः दें" : "Retake") : isHi ? "शुरू करें" : "Start Quiz"}
+                    </span>
                   </button>
-                )}
+                </li>
+              );
+            }
+
+            // Clickable text-based Assignment card
+            const score = textSub?.score ?? sub?.score ?? null;
+            const maxScore = sub?.max_score ?? null;
+            const isGraded = Boolean(
+              textSub?.status === "graded" || (score !== null && score !== undefined)
+            );
+            const isSubmitted = Boolean(textSub || sub);
+
+            return (
+              <li key={`${item.class_id}-${item.kind}-${item.id}`}>
+                <button
+                  type="button"
+                  onClick={() => setActiveAssignment(toAssignmentDetail(item))}
+                  className="w-full text-left p-3.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)] hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] transition-colors flex flex-wrap items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FileText
+                        className="w-4 h-4 text-[var(--accent)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="text-sm font-bold break-words">{item.title}</span>
+                      <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                        {item.class_name}
+                      </span>
+                      {isGraded ? (
+                        <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] inline-flex items-center gap-1">
+                          <CheckCircle2
+                            className="w-3 h-3 text-[var(--accent)]"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {isHi ? "अंकित:" : "Graded:"} {score ?? "—"}
+                            {maxScore !== null ? `/${maxScore}` : ""}
+                          </span>
+                        </span>
+                      ) : isSubmitted ? (
+                        <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent)] inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                          <span>{isHi ? "जमा किया गया" : "Submitted"}</span>
+                        </span>
+                      ) : (
+                        <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
+                          {isHi ? "शुरू नहीं हुआ" : "Not Started"}
+                        </span>
+                      )}
+                    </div>
+
+                    {item.description && (
+                      <p className="text-xs text-[var(--ink-secondary)] line-clamp-2">
+                        {item.description}
+                      </p>
+                    )}
+
+                    {(dueShort || textSub?.feedback || sub?.teacher_feedback) && (
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] mono-data text-[var(--ink-secondary)]">
+                        {dueShort && (
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="w-3 h-3" aria-hidden="true" />
+                            {isHi ? "अंतिम तिथि:" : "Due:"} {dueShort}
+                          </span>
+                        )}
+                        {(textSub?.feedback || sub?.teacher_feedback) && (
+                          <span className="text-[var(--ink-primary)] line-clamp-1">
+                            {isHi ? "टिप्पणी:" : "Feedback:"}{" "}
+                            {textSub?.feedback || sub?.teacher_feedback}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <span className="min-h-8 px-3 lms-control border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold inline-flex items-center gap-1 shrink-0">
+                    <span>
+                      {isGraded
+                        ? isHi
+                          ? "देखें"
+                          : "View"
+                        : isSubmitted
+                          ? isHi
+                            ? "खोलें"
+                            : "Open"
+                          : isHi
+                            ? "खोलें"
+                            : "Open"}
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </span>
+                </button>
               </li>
             );
           })}
         </ul>
       )}
 
-      {activeQuizItem && activeQuizItem.questions && (
-        <QuizDialog
-          open={Boolean(activeQuizItem)}
-          lang={lang}
-          pageContext={activeQuizItem.title}
-          quizTitle={activeQuizItem.title}
-          timeLimitSec={activeQuizItem.time_limit_sec ?? null}
-          isTeacherPushed={true}
-          pushedQuizId={activeQuizItem.id}
-          pushedQuestions={activeQuizItem.questions.map((q) => ({
-            question: q.question,
-            options: q.options,
-            correct_index: q.correct_index,
-            explanation: q.explanation || "",
-          }))}
-          onComplete={(result) => void handleQuizComplete(activeQuizItem, result)}
-          onClose={() => setActiveQuizItem(null)}
-          onSpeakText={(txt) => announceToScreenReader(txt, "polite")}
-        />
-      )}
+      <StudentTimedQuizModal
+        open={Boolean(activeQuizSnapshot)}
+        quiz={activeQuizSnapshot}
+        lang={lang}
+        saveStatus={quizSaveStatus}
+        saveError={quizSaveError}
+        onSubmitResult={handleQuizSubmit}
+        onRetrySave={handleQuizSubmit}
+        onClose={handleQuizClose}
+        onSpeakText={speakText}
+      />
+
+      <AssignmentDetailModal
+        open={Boolean(activeAssignment)}
+        assignment={activeAssignment}
+        lang={lang}
+        onSubmitText={handleAssignmentSubmitText}
+        onClose={() => setActiveAssignment(null)}
+      />
     </section>
   );
 }
