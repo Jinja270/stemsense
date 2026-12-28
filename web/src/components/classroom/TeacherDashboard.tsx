@@ -227,26 +227,32 @@ export function TeacherDashboard({
     e.preventDefault();
     if (!rosterClass) return;
     const cleanName = newStudentName.trim();
-    if (!cleanName) {
-      setRosterError(isHi ? "कृपया छात्र का नाम लिखें।" : "Please enter the student's name.");
+    const cleanEmail = newStudentEmail.trim().toLowerCase();
+    if (!cleanEmail && !cleanName) {
+      setRosterError(
+        isHi
+          ? "कृपया छात्र का ईमेल या नाम (कम से कम एक) दर्ज करें।"
+          : "Please enter at least the student's email or name."
+      );
       return;
     }
     setAddingStudent(true);
     setRosterError(null);
     setRosterNotice(null);
     try {
-      await addRosterStudent(rosterClass.id, {
-        full_name: cleanName,
-        email: newStudentEmail.trim() || undefined,
+      const added = await addRosterStudent(rosterClass.id, {
+        ...(cleanName ? { full_name: cleanName } : {}),
+        ...(cleanEmail ? { email: cleanEmail } : {}),
       });
       const refreshed = await getClassRoster(rosterClass.id);
       setRosterStudents(refreshed.students);
       syncClassEnrolledCount(rosterClass.id, refreshed.students.length);
       setNewStudentName("");
       setNewStudentEmail("");
+      const label = cleanName || cleanEmail || added.student_name;
       const msg = isHi
-        ? `"${cleanName}" को सूची में जोड़ा गया।`
-        : `Added "${cleanName}" to the roster.`;
+        ? `"${label}" को सूची में जोड़ा गया।`
+        : `Added "${label}" to the roster.`;
       setRosterNotice(msg);
       announceToScreenReader(msg, "polite");
     } catch (err) {
@@ -269,17 +275,33 @@ export function TeacherDashboard({
     for (const rawLine of bulkText.split(/\r?\n/)) {
       const line = rawLine.trim();
       if (!line) continue;
-      const parts = line.split(/[,\t;]/).map((p) => p.trim());
-      const full_name = parts[0] || "";
-      const email = parts[1] || "";
-      if (!full_name) continue;
-      entries.push(email ? { full_name, email } : { full_name });
+      const parts = line
+        .split(/[,\t;]/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length === 0) continue;
+      if (parts.length === 1) {
+        const token = parts[0];
+        if (token.includes("@")) {
+          entries.push({ email: token });
+        } else {
+          entries.push({ full_name: token });
+        }
+      } else {
+        const first = parts[0];
+        const second = parts[1];
+        if (first.includes("@") && !second.includes("@")) {
+          entries.push({ email: first, full_name: second });
+        } else {
+          entries.push({ full_name: first, email: second });
+        }
+      }
     }
     if (entries.length === 0) {
       setRosterError(
         isHi
-          ? "कम से कम एक पंक्ति दर्ज करें (जैसे: आरव शर्मा, aarav@school.edu)।"
-          : "Enter at least one line (e.g. Aarav Sharma, aarav@school.edu)."
+          ? "कम से कम एक पंक्ति दर्ज करें (जैसे: aarav@school.edu या आरव शर्मा, aarav@school.edu)।"
+          : "Enter at least one line (e.g. aarav@school.edu or Aarav Sharma, aarav@school.edu)."
       );
       return;
     }
@@ -835,8 +857,8 @@ export function TeacherDashboard({
                       </h3>
                       <p className="text-xs text-[var(--ink-secondary)]">
                         {isHi
-                          ? "छात्रों को सीधे नाम व ईमेल से जोड़ें या पूरी कक्षा एक साथ पेस्ट करें।"
-                          : "Enroll students directly by name and email, or paste your whole roster at once."}
+                          ? "छात्रों को केवल ईमेल से, केवल नाम से, या दोनों से जोड़ें — या पूरी कक्षा एक साथ पेस्ट करें।"
+                          : "Add students by email only, name only, or both — or paste your whole roster at once."}
                       </p>
                     </div>
                     <button
@@ -895,22 +917,8 @@ export function TeacherDashboard({
                         className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2.5 items-end"
                       >
                         <div className="space-y-1">
-                          <label htmlFor="roster-student-name" className="block text-[11px] font-bold mono-data">
-                            {isHi ? "छात्र का नाम *" : "Student Name *"}
-                          </label>
-                          <input
-                            id="roster-student-name"
-                            type="text"
-                            required
-                            value={newStudentName}
-                            onChange={(e) => setNewStudentName(e.target.value)}
-                            placeholder={isHi ? "जैसे: अनन्या वर्मा" : "e.g. Ananya Verma"}
-                            className="w-full min-h-9 px-3 lms-control border border-[var(--border-muted)] bg-[var(--bg-surface)] text-xs"
-                          />
-                        </div>
-                        <div className="space-y-1">
                           <label htmlFor="roster-student-email" className="block text-[11px] font-bold mono-data">
-                            {isHi ? "ईमेल (वैकल्पिक)" : "Email (optional)"}
+                            {isHi ? "ईमेल" : "Email"}
                           </label>
                           <input
                             id="roster-student-email"
@@ -918,6 +926,19 @@ export function TeacherDashboard({
                             value={newStudentEmail}
                             onChange={(e) => setNewStudentEmail(e.target.value)}
                             placeholder="ananya@school.edu"
+                            className="w-full min-h-9 px-3 lms-control border border-[var(--border-muted)] bg-[var(--bg-surface)] text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="roster-student-name" className="block text-[11px] font-bold mono-data">
+                            {isHi ? "छात्र का नाम (वैकल्पिक)" : "Student Name (optional)"}
+                          </label>
+                          <input
+                            id="roster-student-name"
+                            type="text"
+                            value={newStudentName}
+                            onChange={(e) => setNewStudentName(e.target.value)}
+                            placeholder={isHi ? "जैसे: अनन्या वर्मा" : "e.g. Ananya Verma"}
                             className="w-full min-h-9 px-3 lms-control border border-[var(--border-muted)] bg-[var(--bg-surface)] text-xs"
                           />
                         </div>
@@ -942,15 +963,15 @@ export function TeacherDashboard({
                       <form onSubmit={(e) => void handleBulkAdd(e)} className="space-y-2.5">
                         <label htmlFor="roster-bulk-textarea" className="block text-xs font-semibold text-[var(--ink-secondary)]">
                           {isHi
-                            ? "हर पंक्ति में एक छात्र लिखें (Name या Name, email@school.edu):"
-                            : "Paste one student per line (Name or Name, email@school.edu):"}
+                            ? "हर पंक्ति में एक छात्र लिखें (email@school.edu, Name, email@school.edu, या Name):"
+                            : "Paste one student per line (email@school.edu, Name, email@school.edu, or Name):"}
                         </label>
                         <textarea
                           id="roster-bulk-textarea"
                           rows={4}
                           value={bulkText}
                           onChange={(e) => setBulkText(e.target.value)}
-                          placeholder={"Aarav Sharma, aarav@school.edu\nMeera Nair, meera@school.edu\nRohan Patel"}
+                          placeholder={"ananya@school.edu\nAarav Sharma, aarav@school.edu\nRohan Patel"}
                           className="w-full p-2.5 lms-control border border-[var(--border-muted)] bg-[var(--bg-surface)] text-xs font-mono"
                         />
                         <div className="flex flex-wrap justify-end gap-2">
@@ -996,6 +1017,7 @@ export function TeacherDashboard({
                         <thead>
                           <tr className="border-b border-[var(--border-subtle)] text-[var(--ink-secondary)] mono-data">
                             <th className="py-2 pr-3 font-bold">{isHi ? "छात्र का नाम" : "Student Name"}</th>
+                            <th className="py-2 pr-3 font-bold">{isHi ? "ईमेल" : "Email"}</th>
                             <th className="py-2 pr-3 font-bold">{isHi ? "स्थिति" : "Status"}</th>
                             <th className="py-2 pr-3 font-bold">{isHi ? "उपस्थिति" : "Attendance"}</th>
                             <th className="py-2 pr-3 font-bold">{isHi ? "जमा कार्य" : "Submissions"}</th>
@@ -1016,10 +1038,14 @@ export function TeacherDashboard({
                                   <div className="font-semibold text-[var(--ink-primary)]">
                                     {stu.student_name}
                                   </div>
-                                  {stu.email && (
-                                    <div className="text-[11px] text-[var(--ink-secondary)]">
+                                </td>
+                                <td className="py-2.5 pr-3">
+                                  {stu.email ? (
+                                    <span className="font-medium text-[var(--ink-primary)] break-all">
                                       {stu.email}
-                                    </div>
+                                    </span>
+                                  ) : (
+                                    <span className="text-[var(--ink-secondary)]">—</span>
                                   )}
                                 </td>
                                 <td className="py-2.5 pr-3">
@@ -1037,8 +1063,8 @@ export function TeacherDashboard({
                                           ? "जुड़ चुके"
                                           : "Joined"
                                         : isHi
-                                          ? "आमंत्रित"
-                                          : "Invited"}
+                                          ? "आमंत्रित · छात्र साइन इन की प्रतीक्षा"
+                                          : "Invited · waiting for student sign-in"}
                                     </span>
                                   </span>
                                 </td>

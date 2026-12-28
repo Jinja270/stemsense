@@ -8,12 +8,15 @@ import json
 import os
 import secrets
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent.parent.parent / "data" / "stemsense.db"
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
+_WAL_LOCK = threading.Lock()
+_WAL_INITIALIZED: set[Path] = set()
 
 
 def resolve_db_path(db_path: Path | None = None) -> Path:
@@ -27,11 +30,23 @@ def resolve_db_path(db_path: Path | None = None) -> Path:
 
 
 def _connect(db_path: Path | None = None) -> sqlite3.Connection:
-    target = resolve_db_path(db_path)
+    target = resolve_db_path(db_path).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target), timeout=15.0)
+    conn = sqlite3.connect(str(target), timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=30000;")
+    if target not in _WAL_INITIALIZED:
+        with _WAL_LOCK:
+            if target not in _WAL_INITIALIZED:
+                for attempt in range(5):
+                    try:
+                        conn.execute("PRAGMA journal_mode=WAL;")
+                        _WAL_INITIALIZED.add(target)
+                        break
+                    except sqlite3.OperationalError:
+                        if attempt == 4:
+                            raise
+                        time.sleep(0.1 * (attempt + 1))
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 

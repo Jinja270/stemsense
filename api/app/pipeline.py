@@ -33,6 +33,45 @@ _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _PAGE_LOCKS: dict[tuple[str, int], asyncio.Lock] = {}
 _PREFETCH_TASKS: dict[tuple[str, int], asyncio.Task[Any]] = {}
+DEFAULT_PAGE_EXTRACT_TIMEOUT_S = 25.0
+DEFAULT_BLOCK_EXTRACT_TIMEOUT_S = 18.0
+
+
+def _get_page_extract_timeout_s() -> float:
+    raw = os.getenv("STEMSENSE_PAGE_EXTRACT_TIMEOUT_S", "").strip()
+    if raw:
+        try:
+            return max(3.0, min(120.0, float(raw)))
+        except ValueError:
+            pass
+    return DEFAULT_PAGE_EXTRACT_TIMEOUT_S
+
+
+def _get_block_extract_timeout_s() -> float:
+    raw = os.getenv("STEMSENSE_BLOCK_EXTRACT_TIMEOUT_S", "").strip()
+    if raw:
+        try:
+            return max(2.0, min(60.0, float(raw)))
+        except ValueError:
+            pass
+    return DEFAULT_BLOCK_EXTRACT_TIMEOUT_S
+
+
+def _build_timeout_fallback_block(crop: RegionCrop, exc: Exception) -> PageBlock:
+    """Build a clean, crop/text-hint-preserving fallback block when Vision times out."""
+    from api.app.extract.parser import _build_fallback_block, _text_hint_block
+
+    hint_block = _text_hint_block(crop)
+    if hint_block is not None:
+        return hint_block
+    return _build_fallback_block(crop, exc)
+
+
+def _build_timeout_fallback_blocks(crops: list[RegionCrop], exc: Exception) -> list[PageBlock]:
+    """Build ordered fallback blocks for all crops on a timed-out page."""
+    blocks = [_build_timeout_fallback_block(crop, exc) for crop in crops]
+    blocks.sort(key=lambda blk: (blk.page_number, blk.order_index))
+    return blocks
 
 
 def _get_page_lock(session_id: str, page_number: int) -> asyncio.Lock:
@@ -283,8 +322,33 @@ async def analyze_document(
         }
         if "max_concurrency" in extract_sig.parameters:
             extract_kwargs["max_concurrency"] = cfg.MAX_CONCURRENT_EXTRACTIONS
+        if "enable_pass2_audit" in extract_sig.parameters:
+            extract_kwargs["enable_pass2_audit"] = False
 
-        blocks: list[PageBlock] = await _maybe_await(extract(**extract_kwargs))
+        if extract_fn is None and page.crops:
+            page_timeout = _get_page_extract_timeout_s()
+            try:
+                blocks = await asyncio.wait_for(
+                    _maybe_await(extract(**extract_kwargs)),
+                    timeout=page_timeout,
+                )
+            except asyncio.TimeoutError:
+                timeout_exc = TimeoutError(
+                    f"AI extraction timed out after {page_timeout:.0f}s; showing original text/crops."
+                )
+                logger.warning(
+                    "Page %d extraction timed out after %.1fs for %s; returning fast fallback blocks.",
+                    page.page_number,
+                    page_timeout,
+                    filename,
+                )
+                warnings.append(
+                    f"Page {page.page_number} AI extraction timed out after {page_timeout:.0f}s; "
+                    "showing available PDF text and original crops."
+                )
+                blocks = _build_timeout_fallback_blocks(page.crops, timeout_exc)
+        else:
+            blocks = await _maybe_await(extract(**extract_kwargs))
         verified_blocks: list[PageBlock] = await _maybe_await(verify(blocks))
         verified_blocks.sort(key=lambda b: b.order_index)
         _populate_crop_metadata(
@@ -462,7 +526,33 @@ async def analyze_session_page(
         if "enable_pass2_audit" in extract_sig.parameters:
             extract_kwargs["enable_pass2_audit"] = False
 
-        blocks: list[PageBlock] = await _maybe_await(extract(**extract_kwargs))
+        page_warnings: list[str] = []
+        timed_out = False
+        if extract_fn is None and page.crops:
+            page_timeout = _get_page_extract_timeout_s()
+            try:
+                blocks = await asyncio.wait_for(
+                    _maybe_await(extract(**extract_kwargs)),
+                    timeout=page_timeout,
+                )
+            except asyncio.TimeoutError:
+                timed_out = True
+                timeout_exc = TimeoutError(
+                    f"AI extraction timed out after {page_timeout:.0f}s; showing original text/crops."
+                )
+                logger.warning(
+                    "Session %s page %d extraction timed out after %.1fs; returning fast fallback blocks.",
+                    session_id,
+                    page_number,
+                    page_timeout,
+                )
+                page_warnings.append(
+                    f"Page {page_number} AI extraction timed out after {page_timeout:.0f}s; "
+                    "showing available PDF text and original crops."
+                )
+                blocks = _build_timeout_fallback_blocks(page.crops, timeout_exc)
+        else:
+            blocks = await _maybe_await(extract(**extract_kwargs))
         verified_blocks: list[PageBlock] = await _maybe_await(verify(blocks))
         verified_blocks.sort(key=lambda b: b.order_index)
         _populate_crop_metadata(
@@ -484,10 +574,10 @@ async def analyze_session_page(
             page_count=total_pages,
             pages=[page],
             processing_ms=elapsed_ms,
-            warnings=[],
+            warnings=page_warnings,
         )
 
-        if not include_base64:
+        if not include_base64 and not timed_out:
             tmp_cache = session_dir / f"page_{page_number:03d}_result.tmp.{os.getpid()}.json"
             tmp_cache.write_text(
                 response.model_dump_json(),
@@ -796,6 +886,9 @@ async def stream_session_page(
 
                 semaphore = asyncio.Semaphore(max(1, cfg.MAX_CONCURRENT_EXTRACTIONS))
                 circuit_breaker: dict[str, Any] = {"open": False, "exc": None}
+                stream_timed_out = False
+                stream_warnings: list[str] = []
+                block_timeout = _get_block_extract_timeout_s()
                 page_is_large: bool | None = None
                 if page.clean_page_image_path:
                     try:
@@ -806,18 +899,45 @@ async def stream_session_page(
                     except Exception:  # noqa: BLE001
                         page_is_large = False
 
-                pending_tasks = [
-                    asyncio.create_task(
-                        extract_region_block(
-                            page_clean_path=page.clean_page_image_path,
-                            crop=crop,
-                            client=client,
-                            semaphore=semaphore,
-                            enable_pass2_audit=False,
-                            circuit_breaker=circuit_breaker,
-                            page_is_large=page_is_large,
+                async def _extract_with_timeout(crop: RegionCrop) -> PageBlock:
+                    nonlocal stream_timed_out
+                    try:
+                        return await asyncio.wait_for(
+                            extract_region_block(
+                                page_clean_path=page.clean_page_image_path,
+                                crop=crop,
+                                client=client,
+                                semaphore=semaphore,
+                                enable_pass2_audit=False,
+                                circuit_breaker=circuit_breaker,
+                                page_is_large=page_is_large,
+                            ),
+                            timeout=block_timeout,
                         )
-                    )
+                    except asyncio.TimeoutError:
+                        stream_timed_out = True
+                        timeout_exc = TimeoutError(
+                            f"Block extraction timed out after {block_timeout:.0f}s; showing original text/crop."
+                        )
+                        circuit_breaker["open"] = True
+                        circuit_breaker["exc"] = timeout_exc
+                        msg = (
+                            f"Region {crop.region_id} timed out after {block_timeout:.0f}s; "
+                            "showing available text and original crop."
+                        )
+                        if msg not in stream_warnings:
+                            stream_warnings.append(msg)
+                        logger.warning(
+                            "SSE block extraction timed out for session=%s page=%d region=%s after %.1fs.",
+                            session_id,
+                            page_number,
+                            crop.region_id,
+                            block_timeout,
+                        )
+                        return _build_timeout_fallback_block(crop, timeout_exc)
+
+                pending_tasks = [
+                    asyncio.create_task(_extract_with_timeout(crop))
                     for crop in page.crops
                 ]
 
@@ -891,16 +1011,18 @@ async def stream_session_page(
             )
 
             elapsed_float_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            final_warnings = stream_warnings if (extract_fn is None and page.crops) else []
+            had_timeout = stream_timed_out if (extract_fn is None and page.crops) else False
             response = DocumentAnalysisResponse(
                 session_id=session_id,
                 filename=filename,
                 page_count=total_pages,
                 pages=[page],
                 processing_ms=elapsed_float_ms,
-                warnings=[],
+                warnings=final_warnings,
             )
 
-            if not include_base64:
+            if not include_base64 and not had_timeout:
                 tmp_cache = session_dir / f"page_{page_number:03d}_result.tmp.{os.getpid()}.json"
                 tmp_cache.write_text(
                     response.model_dump_json(),

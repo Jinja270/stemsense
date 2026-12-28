@@ -1,6 +1,6 @@
 "use client";
 
-import { Cloud, CloudOff, LogOut, RefreshCw, X } from "lucide-react";
+import { Check, CloudOff, Copy, LogIn, LogOut, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import {
@@ -40,6 +40,7 @@ export function CloudAuthButton({
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"teacher" | "student">(defaultRole);
   const [busy, setBusy] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -186,35 +187,94 @@ export function CloudAuthButton({
     }
   };
 
+  const handleCopyEmail = async () => {
+    if (!profile?.email) return;
+    try {
+      await navigator.clipboard.writeText(profile.email);
+      setCopiedEmail(true);
+      announceToScreenReader(
+        isHi ? `ईमेल ${profile.email} कॉपी हो गया।` : `Copied email ${profile.email}.`,
+        "polite"
+      );
+      window.setTimeout(() => setCopiedEmail(false), 1800);
+    } catch {
+      setInfoMsg(profile.email);
+    }
+  };
+
+  const displayName = profile
+    ? (profile.full_name || profile.email.split("@")[0] || (isHi ? "उपयोगकर्ता" : "User")).trim()
+    : "";
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p.charAt(0).toUpperCase())
+    .join("") || "?";
+
   if (!configured) return null;
 
   return (
     <>
       <button
         type="button"
+        title={
+          profile
+            ? `${displayName}${profile.email ? ` · ${profile.email}` : ""}${!online ? (isHi ? " (ऑफ़लाइन)" : " (offline)") : ""}${pendingCount > 0 ? ` (${pendingCount} ${isHi ? "प्रतीक्षित" : "pending"})` : ""}`
+            : isHi
+              ? "साइन इन"
+              : "Sign In"
+        }
         onClick={() => {
           setErrorMsg(null);
           setInfoMsg(null);
+          setCopiedEmail(false);
           setModalOpen(true);
         }}
-        className="lms-pill px-3 py-1.5 text-xs font-bold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--accent)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+        className="lms-pill min-h-9 px-2.5 sm:px-3 py-1 text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--accent)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 max-w-[260px] cursor-pointer"
       >
-        {online ? (
-          <Cloud className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+        {profile ? (
+          <>
+            <span
+              aria-hidden="true"
+              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[10px] font-extrabold shrink-0"
+            >
+              {initials}
+            </span>
+            <span className="truncate font-bold">{displayName}</span>
+            {profile.email && (
+              <>
+                <span aria-hidden="true" className="hidden sm:inline text-[var(--ink-secondary)]">
+                  ·
+                </span>
+                <span className="hidden sm:inline truncate text-[11px] font-medium text-[var(--ink-secondary)] max-w-[140px]">
+                  {profile.email}
+                </span>
+                <span className="sr-only sm:hidden"> ({profile.email})</span>
+              </>
+            )}
+            {!online && (
+              <CloudOff
+                className="w-3.5 h-3.5 text-[var(--ink-secondary)] shrink-0"
+                aria-hidden="true"
+              />
+            )}
+            {pendingCount > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold mono-data text-[var(--warn-ink)] shrink-0">
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--warn-border)]"
+                />
+                <span>({pendingCount})</span>
+              </span>
+            )}
+          </>
         ) : (
-          <CloudOff className="w-3.5 h-3.5 text-[var(--ink-secondary)]" aria-hidden="true" />
+          <>
+            <LogIn className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <span className="font-bold">{isHi ? "साइन इन" : "Sign In"}</span>
+          </>
         )}
-        <span>
-          {profile
-            ? pendingCount > 0
-              ? `${isHi ? "सिंक" : "Sync"} (${pendingCount})`
-              : isHi
-                ? "क्लाउड चालू"
-                : "Cloud On"
-            : isHi
-              ? "क्लाउड साइन इन"
-              : "Cloud Sign In"}
-        </span>
       </button>
 
       <dialog
@@ -233,20 +293,20 @@ export function CloudAuthButton({
               <h2 id="cloud-auth-title" className="text-lg font-extrabold">
                 {profile
                   ? isHi
-                    ? "क्लाउड सिंक सक्रिय"
-                    : "Cloud Sync Account"
+                    ? "आपका खाता"
+                    : "Your Account"
                   : mode === "signin"
                     ? isHi
-                      ? "क्लाउड सिंक में साइन इन करें"
-                      : "Sign in to Cloud Sync"
+                      ? "साइन इन करें"
+                      : "Sign In"
                     : isHi
-                      ? "क्लाउड खाता बनाएँ"
-                      : "Create Cloud Account"}
+                      ? "खाता बनाएँ"
+                      : "Create Account"}
               </h2>
               <p className="text-xs text-[var(--ink-secondary)] mt-0.5">
                 {isHi
                   ? "ऑफ़लाइन होने पर डेटा स्थानीय रूप से सहेजा जाता है और ऑनलाइन आने पर अपने आप सिंक होता है।"
-                  : "Everything works offline on your device and syncs via Supabase when online."}
+                  : "Everything works offline on your device and syncs automatically when online."}
               </p>
             </div>
             <button
@@ -277,9 +337,45 @@ export function CloudAuthButton({
 
           {profile ? (
             <div className="space-y-4">
-              <div className="p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1 text-sm">
-                <p className="font-bold">{profile.full_name}</p>
-                <p className="text-xs text-[var(--ink-secondary)]">{profile.email}</p>
+              <div className="p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-extrabold shrink-0"
+                    >
+                      {initials}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-bold truncate">{displayName}</p>
+                      <p className="text-xs text-[var(--ink-secondary)] break-all">
+                        {profile.email}
+                      </p>
+                    </div>
+                  </div>
+                  {profile.email && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyEmail()}
+                      className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-bold inline-flex items-center gap-1 hover:border-[var(--accent)] shrink-0 cursor-pointer"
+                    >
+                      {copiedEmail ? (
+                        <Check className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      <span>
+                        {copiedEmail
+                          ? isHi
+                            ? "कॉपी हुआ"
+                            : "Copied"
+                          : isHi
+                            ? "ईमेल कॉपी"
+                            : "Copy Email"}
+                      </span>
+                    </button>
+                  )}
+                </div>
                 <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent)]">
                   {profile.role === "teacher"
                     ? isHi
@@ -289,7 +385,7 @@ export function CloudAuthButton({
                       ? "छात्र"
                       : "Student"}
                 </p>
-                <p className="text-xs text-[var(--ink-secondary)] pt-1">
+                <p className="text-xs text-[var(--ink-secondary)]">
                   {online
                     ? isHi
                       ? `ऑनलाइन · प्रतीक्षित परिवर्तन: ${pendingCount}`

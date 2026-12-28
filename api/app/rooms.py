@@ -44,11 +44,17 @@ SAFE_ORIGIN_HOST_RE = re.compile(
 DEFAULT_ROOM_TTL_SECONDS = 2 * 60 * 60  # 2 hours idle TTL
 DEFAULT_MAX_ROOMS = 200
 DEFAULT_FRONTEND_PORT = 3000
-MAX_WS_MESSAGE_BYTES = 64 * 1024  # 64 KB cap per frame
+MAX_WS_MESSAGE_BYTES = 128 * 1024  # 128 KB cap per frame (supports text-only page snapshots)
+MAX_PAGE_SNAPSHOT_BYTES = 96 * 1024  # 96 KB cap per sanitized page snapshot
+MAX_PAGE_SNAPSHOTS_PER_ROOM = 20
+MAX_SNAPSHOT_BLOCKS = 80
+MAX_SNAPSHOT_TEXT_LEN = 8000
 MAX_FIELD_STR_LEN = 256
 MAX_QUIZ_TEXT_LEN = 2000
 MAX_QUIZ_OPTIONS = 6
 MAX_NODE_PATH_LEN = 64
+
+_FORBIDDEN_SNAPSHOT_KEYS = {"image_base64", "base64", "data_url", "png_base64", "raw_bytes"}
 
 _SCRIPT_STYLE_BLOCK_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?>")
@@ -368,6 +374,131 @@ def _normalize_quiz(raw_quiz: Any) -> dict[str, Any]:
     return normalized
 
 
+def _sanitize_snapshot_value(value: Any, *, depth: int = 0) -> Any:
+    """Recursively sanitize a JSON value for room page snapshots, stripping binary/base64 blobs."""
+    if depth > 6 or value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        stripped = _sanitize_room_text(value)
+        if stripped.lower().startswith("data:image/"):
+            return ""
+        return stripped[:MAX_SNAPSHOT_TEXT_LEN]
+    if isinstance(value, list):
+        return [_sanitize_snapshot_value(item, depth=depth + 1) for item in value[:120]]
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                continue
+            kl = k.lower()
+            if kl in _FORBIDDEN_SNAPSHOT_KEYS or kl.endswith("_base64"):
+                continue
+            cleaned[k[:64]] = _sanitize_snapshot_value(v, depth=depth + 1)
+        return cleaned
+    return None
+
+
+def _normalize_page_snapshot(raw: Any) -> dict[str, Any]:
+    """Validate, sanitize, and size-cap a Teacher's extracted page/explanation snapshot."""
+    if not isinstance(raw, dict):
+        raise ValueError("Page snapshot payload must be a JSON object.")
+
+    doc_id = _normalize_optional_str(raw.get("doc_id"), max_len=256)
+    if not doc_id:
+        raise ValueError("Page snapshot 'doc_id' must be a non-empty string.")
+
+    raw_page = raw.get("page_number") if "page_number" in raw else raw.get("page")
+    if isinstance(raw_page, bool) or not isinstance(raw_page, int) or raw_page < 1 or raw_page > 10_000:
+        raise ValueError("Page snapshot 'page_number' must be a positive integer.")
+
+    title = _normalize_optional_str(raw.get("title"), max_len=300)
+
+    raw_blocks = raw.get("blocks")
+    if raw_blocks is None:
+        raw_blocks = []
+    if not isinstance(raw_blocks, list):
+        raise ValueError("Page snapshot 'blocks' must be a list.")
+
+    sanitized_blocks: list[dict[str, Any]] = []
+    for item in raw_blocks[:MAX_SNAPSHOT_BLOCKS]:
+        if not isinstance(item, dict):
+            continue
+        blk: dict[str, Any] = {}
+        for key in (
+            "block_id",
+            "page_number",
+            "order_index",
+            "block_type",
+            "text_en",
+            "text_hi",
+            "explanation",
+            "diagram_summary",
+            "diagram",
+            "equation",
+            "table",
+            "verification",
+            "source_crop",
+        ):
+            if key in item and item[key] is not None:
+                blk[key] = _sanitize_snapshot_value(item[key])
+        if blk.get("block_id"):
+            sanitized_blocks.append(blk)
+
+    raw_narrations = raw.get("narrations")
+    sanitized_narrations: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_narrations, dict):
+        for bid, n_val in list(raw_narrations.items())[:MAX_SNAPSHOT_BLOCKS]:
+            if not isinstance(bid, str) or not isinstance(n_val, dict):
+                continue
+            clean_bid = _sanitize_room_text(bid)[:128]
+            if not clean_bid:
+                continue
+            clean_n: dict[str, Any] = {}
+            for key in (
+                "narration",
+                "key_concept",
+                "glossary",
+                "tour_steps",
+                "lang",
+                "style",
+                "model",
+                "fallback",
+                "skipped",
+            ):
+                if key in n_val and n_val[key] is not None:
+                    clean_n[key] = _sanitize_snapshot_value(n_val[key])
+            if clean_n:
+                sanitized_narrations[clean_bid] = clean_n
+
+    snapshot: dict[str, Any] = {
+        "doc_id": doc_id,
+        "page_number": raw_page,
+        "blocks": sanitized_blocks,
+        "narrations": sanitized_narrations,
+        "updated_at": _utc_now_iso(),
+    }
+    if title is not None:
+        snapshot["title"] = title
+
+    encoded_len = len(json.dumps(snapshot, ensure_ascii=False).encode("utf-8"))
+    if encoded_len > MAX_PAGE_SNAPSHOT_BYTES:
+        # Trim optional tour/crop metadata first before rejecting oversized payloads.
+        for blk in snapshot["blocks"]:
+            blk.pop("source_crop", None)
+        for n_val in snapshot["narrations"].values():
+            n_val.pop("glossary", None)
+        encoded_len = len(json.dumps(snapshot, ensure_ascii=False).encode("utf-8"))
+        if encoded_len > MAX_PAGE_SNAPSHOT_BYTES:
+            raise ValueError(
+                f"Page snapshot exceeds maximum size ({MAX_PAGE_SNAPSHOT_BYTES // 1024} KB)."
+            )
+    return snapshot
+
+
+def _clone_page_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    return json.loads(json.dumps(snapshot, ensure_ascii=False))
+
+
 def _default_state(now_iso: str) -> dict[str, Any]:
     return {
         "doc_id": None,
@@ -498,6 +629,25 @@ class _Room:
     student_sockets: dict[str, WebSocket] = field(default_factory=dict)
     peers: dict[str, _PeerRecord] = field(default_factory=dict)
     live_doubts: list[dict[str, Any]] = field(default_factory=list)
+    page_snapshots: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
+
+    def current_page_snapshot(self) -> dict[str, Any] | None:
+        doc_id = self.state.get("doc_id")
+        page = self.state.get("page")
+        if isinstance(doc_id, str) and isinstance(page, int):
+            snap = self.page_snapshots.get((doc_id, page))
+            if snap is not None:
+                return _clone_page_snapshot(snap)
+        return None
+
+    def store_page_snapshot(self, snapshot: dict[str, Any]) -> None:
+        key = (str(snapshot["doc_id"]), int(snapshot["page_number"]))
+        if key in self.page_snapshots:
+            self.page_snapshots.pop(key, None)
+        elif len(self.page_snapshots) >= MAX_PAGE_SNAPSHOTS_PER_ROOM:
+            oldest_key = next(iter(self.page_snapshots))
+            self.page_snapshots.pop(oldest_key, None)
+        self.page_snapshots[key] = snapshot
 
     def participants_list(self) -> list[dict[str, Any]]:
         return [p.public_info() for p in self.peers.values()]
@@ -748,6 +898,27 @@ class ClassroomRoomManager:
             await self._close_expired_rooms(expired)
         return payload
 
+    async def get_room_page_snapshot(
+        self,
+        code: str,
+        doc_id: str,
+        page_number: int,
+    ) -> dict[str, Any] | None:
+        if not _is_valid_code(code):
+            return None
+        clean_doc = _normalize_optional_str(doc_id, max_len=256)
+        if not clean_doc or page_number < 1:
+            return None
+        now_mono = time.monotonic()
+        async with self._lock:
+            expired = self._pop_expired_locked(now_mono)
+            room = self._rooms.get(code)
+            snap = room.page_snapshots.get((clean_doc, page_number)) if room is not None else None
+            payload = _clone_page_snapshot(snap) if snap is not None else None
+        if expired:
+            await self._close_expired_rooms(expired)
+        return payload
+
     async def _broadcast_and_prune(
         self,
         code: str,
@@ -905,6 +1076,7 @@ class ClassroomRoomManager:
                 room_class_id_for_attendance = room.class_id
                 room_session_id_for_attendance = room.session_id
                 initial_sync = room.state_sync_message()
+                current_snapshot = room.current_page_snapshot()
                 initial_sync.update(
                     {
                         "peer_id": peer_id,
@@ -914,6 +1086,8 @@ class ClassroomRoomManager:
                         "live_doubts": list(room.live_doubts),
                     }
                 )
+                if current_snapshot is not None:
+                    initial_sync["page_snapshot"] = current_snapshot
                 initial_tally = room.tally_update_message()
                 participants_msg = room.participants_update_message()
 
@@ -1010,11 +1184,62 @@ class ClassroomRoomManager:
                     continue
 
                 # Teacher-only commands.
-                if msg_type in {"sync_state", "push_quiz", "clear_repeat_pings", "end_room"}:
+                if msg_type in {"sync_state", "sync_page_content", "push_quiz", "clear_repeat_pings", "end_room"}:
                     if normalized_role != "teacher":
                         await _safe_send_json(
                             websocket,
                             {"type": "error", "message": "Unauthorized"},
+                        )
+                        continue
+
+                    if msg_type == "sync_page_content":
+                        raw_snapshot = (
+                            msg.get("snapshot")
+                            if isinstance(msg.get("snapshot"), dict)
+                            else msg.get("payload")
+                            if isinstance(msg.get("payload"), dict)
+                            else msg
+                        )
+                        try:
+                            normalized_snapshot = _normalize_page_snapshot(raw_snapshot)
+                        except ValueError as exc:
+                            await _safe_send_json(
+                                websocket,
+                                {"type": "error", "message": str(exc)},
+                            )
+                            continue
+
+                        async with self._lock:
+                            room = self._rooms.get(code)
+                            if room is None:
+                                break
+                            room.store_page_snapshot(normalized_snapshot)
+                            now_iso = normalized_snapshot["updated_at"]
+                            room.updated_at = now_iso
+                            room.last_activity_monotonic = time.monotonic()
+                            snapshot_msg = {
+                                "type": "page_snapshot",
+                                "code": code,
+                                "snapshot": _clone_page_snapshot(normalized_snapshot),
+                                "updated_at": now_iso,
+                            }
+
+                        await self._broadcast_and_prune(
+                            code,
+                            students=True,
+                            teachers=True,
+                            exclude_conn_id=conn_id,
+                            message=snapshot_msg,
+                        )
+                        await _safe_send_json(
+                            websocket,
+                            {
+                                "type": "page_snapshot_ack",
+                                "code": code,
+                                "doc_id": normalized_snapshot["doc_id"],
+                                "page_number": normalized_snapshot["page_number"],
+                                "updated_at": snapshot_msg["updated_at"],
+                            },
                         )
                         continue
 
@@ -1615,6 +1840,22 @@ async def get_room_status_endpoint(code: str) -> dict[str, Any]:
             detail="Classroom room not found or expired.",
         )
     return room
+
+
+@router.get("/api/rooms/{code}/page-content")
+async def get_room_page_content_endpoint(
+    code: str,
+    doc_id: str = Query(..., min_length=1, max_length=256),
+    page_number: int = Query(..., ge=1, le=10000),
+) -> dict[str, Any]:
+    """Return the Teacher's cached text/explanation snapshot for a room page."""
+    snapshot = await get_room_manager().get_room_page_snapshot(code, doc_id, page_number)
+    if snapshot is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Synced page content not found for this room and page.",
+        )
+    return {"code": code, "snapshot": snapshot}
 
 
 @router.delete("/api/rooms/{code}")
