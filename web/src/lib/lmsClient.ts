@@ -1,7 +1,21 @@
 "use client";
 
 import { normalizeServerBaseUrl } from "@/lib/classroomSync";
-import { enqueueCloudSync } from "@/lib/cloudSync";
+import { enqueueCloudSync, uploadDoubtAudioToCloud } from "@/lib/cloudSync";
+import {
+  mergeById,
+  mergeRoster,
+  pullCloudAssignmentSubmissions,
+  pullCloudAssignments,
+  pullCloudAttendance,
+  pullCloudClasses,
+  pullCloudDoubts,
+  pullCloudGradebook,
+  pullCloudQuizzes,
+  pullCloudRoster,
+  pullCloudStudentWork,
+  pullCloudStudyNotes,
+} from "@/lib/cloudPull";
 
 export type AppEdition = "both" | "teacher" | "student";
 
@@ -465,7 +479,9 @@ export async function listClasses(serverBaseUrl?: string | null): Promise<ClassR
     );
   }
   const data = (await res.json()) as { classes?: ClassRecord[] };
-  return Array.isArray(data.classes) ? data.classes : [];
+  const local = Array.isArray(data.classes) ? data.classes : [];
+  const remote = await pullCloudClasses();
+  return remote ? mergeById(local, remote) : local;
 }
 
 export async function createClass(
@@ -562,7 +578,11 @@ export async function getClassRoster(
       await parseErrorDetail(res, `Failed to load roster (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as ClassRosterResponse;
+  const local = (await res.json()) as ClassRosterResponse;
+  const remote = await pullCloudRoster(classId);
+  if (!remote) return local;
+  const merged = mergeRoster(local.students || [], remote);
+  return { ...local, students: merged };
 }
 
 export async function addRosterStudent(
@@ -695,7 +715,9 @@ export async function listClassQuizzes(
     );
   }
   const data = (await res.json()) as { quizzes?: CustomQuizRecord[] };
-  return Array.isArray(data.quizzes) ? data.quizzes : [];
+  const local = Array.isArray(data.quizzes) ? data.quizzes : [];
+  const remote = await pullCloudQuizzes(classId);
+  return remote ? mergeById(local, remote) : local;
 }
 
 export async function createCustomQuiz(
@@ -785,7 +807,9 @@ export async function listClassAssignments(
     );
   }
   const data = (await res.json()) as { assignments?: AssignmentRecord[] };
-  return Array.isArray(data.assignments) ? data.assignments : [];
+  const local = Array.isArray(data.assignments) ? data.assignments : [];
+  const remote = await pullCloudAssignments(classId);
+  return remote ? mergeById(local, remote) : local;
 }
 
 export async function createAssignment(
@@ -927,7 +951,9 @@ export async function listAssignmentSubmissions(
     );
   }
   const data = (await res.json()) as { submissions?: AssignmentSubmissionRecord[] };
-  return Array.isArray(data.submissions) ? data.submissions : [];
+  const local = Array.isArray(data.submissions) ? data.submissions : [];
+  const remote = await pullCloudAssignmentSubmissions(assignmentId);
+  return remote ? mergeById(local, remote) : local;
 }
 
 export async function gradeAssignmentSubmission(
@@ -1050,7 +1076,18 @@ export async function getClassGradebook(
       await parseErrorDetail(res, `Failed to load gradebook (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as ClassGradebookResponse;
+  const local = (await res.json()) as ClassGradebookResponse;
+  const remote = await pullCloudGradebook(classId);
+  if (!remote) return local;
+  return {
+    ...local,
+    students: mergeRoster(local.students || [], remote.students || []),
+    items: local.items?.length ? local.items : remote.items,
+    submissions: mergeById(local.submissions || [], remote.submissions || []),
+    matrix: { ...remote.matrix, ...local.matrix },
+    student_averages: { ...remote.student_averages, ...local.student_averages },
+    summary: remote.students.length >= (local.students?.length || 0) ? remote.summary : local.summary,
+  };
 }
 
 export function getGradebookCsvUrl(classId: string, serverBaseUrl?: string | null): string {
@@ -1074,7 +1111,9 @@ export async function listStudentWork(
     );
   }
   const data = (await res.json()) as { items?: StudentWorkItem[] };
-  return Array.isArray(data.items) ? data.items : [];
+  const local = Array.isArray(data.items) ? data.items : [];
+  const remote = await pullCloudStudentWork();
+  return remote ? mergeById(local, remote) : local;
 }
 
 export async function getClassAttendance(
@@ -1093,7 +1132,15 @@ export async function getClassAttendance(
       await parseErrorDetail(res, `Failed to load attendance (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as AttendanceResponse;
+  const local = (await res.json()) as AttendanceResponse;
+  const remote = await pullCloudAttendance(classId);
+  if (!remote) return local;
+  return {
+    ...local,
+    logs: mergeById(local.logs || [], remote.logs || []),
+    sessions: local.sessions?.length ? local.sessions : remote.sessions,
+    summary: remote.logs.length >= (local.logs?.length || 0) ? remote.summary : local.summary,
+  };
 }
 
 export async function updateAttendanceStatus(
@@ -1250,7 +1297,22 @@ export async function generateStudyNote(
       await parseErrorDetail(res, `Failed to generate study note (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as StudyNoteRecord;
+  const note = (await res.json()) as StudyNoteRecord;
+  enqueueCloudSync("upsert_study_note", {
+    id: note.id,
+    class_id: note.class_id ?? null,
+    session_id: note.session_id ?? null,
+    doc_id: note.doc_id ?? null,
+    doc_title: note.doc_title ?? null,
+    page_number: note.page_number ?? null,
+    block_id: note.block_id ?? null,
+    section_title: note.section_title ?? null,
+    transcript_text: note.transcript_text || "",
+    summary_md: note.summary_md || "",
+    key_points_json: note.key_points || [],
+    created_at: note.created_at,
+  });
+  return note;
 }
 
 export async function listStudyNotes(
@@ -1272,7 +1334,13 @@ export async function listStudyNotes(
     );
   }
   const data = (await res.json()) as { notes?: StudyNoteRecord[] };
-  return Array.isArray(data.notes) ? data.notes : [];
+  const local = Array.isArray(data.notes) ? data.notes : [];
+  const remote = await pullCloudStudyNotes({
+    docId: options?.docId,
+    classId: options?.classId,
+    sessionId: options?.sessionId,
+  });
+  return remote ? mergeById(local, remote) : local;
 }
 
 export async function deleteStudyNote(
@@ -1335,7 +1403,31 @@ export async function submitAudioDoubt(
       await parseErrorDetail(res, `Failed to submit doubt (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as DoubtRecord;
+  const created = (await res.json()) as DoubtRecord;
+  void (async () => {
+    let storagePath: string | null = null;
+    if (payload.audio) {
+      const ext = (payload.audioFilename || "doubt.webm").split(".").pop() || "webm";
+      storagePath = await uploadDoubtAudioToCloud(payload.audio, created.id, ext);
+    }
+    enqueueCloudSync("upsert_doubt", {
+      id: created.id,
+      class_id: created.class_id ?? payload.class_id,
+      student_name: created.student_name || payload.student_name,
+      mode: created.mode || payload.mode || "async",
+      doc_id: created.doc_id ?? null,
+      page_number: created.page_number ?? null,
+      block_id: created.block_id ?? null,
+      region_label: created.region_label ?? null,
+      ai_attempt: created.ai_attempt ?? null,
+      question_text: created.question_text || "",
+      question_audio_url: storagePath,
+      status: created.status || "open",
+      reply_text: created.reply_text ?? null,
+      created_at: created.created_at,
+    });
+  })();
+  return created;
 }
 
 export async function replyToDoubt(
@@ -1363,7 +1455,26 @@ export async function replyToDoubt(
       await parseErrorDetail(res, `Failed to send reply (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as DoubtRecord;
+  const updated = (await res.json()) as DoubtRecord;
+  void (async () => {
+    let replyPath: string | null = null;
+    if (payload.audio) {
+      const ext = (payload.audioFilename || "reply.webm").split(".").pop() || "webm";
+      replyPath = await uploadDoubtAudioToCloud(payload.audio, `${updated.id}-reply`, ext);
+    }
+    enqueueCloudSync("upsert_doubt", {
+      id: updated.id,
+      class_id: updated.class_id ?? null,
+      student_name: updated.student_name || "Student",
+      mode: updated.mode || "async",
+      question_text: updated.question_text || "",
+      status: "answered",
+      reply_text: updated.reply_text ?? payload.reply_text ?? null,
+      reply_audio_url: replyPath,
+      replied_at: updated.replied_at ?? new Date().toISOString(),
+    });
+  })();
+  return updated;
 }
 
 export async function listStudentDoubts(
@@ -1386,7 +1497,13 @@ export async function listStudentDoubts(
     );
   }
   const data = (await res.json()) as { doubts?: DoubtRecord[] };
-  return Array.isArray(data.doubts) ? data.doubts : [];
+  const local = Array.isArray(data.doubts) ? data.doubts : [];
+  const remote = await pullCloudDoubts({
+    classId: options?.classId,
+    status: options?.status,
+    studentOnly: true,
+  });
+  return remote ? mergeById(local, remote) : local;
 }
 
 export async function listAllTeacherDoubts(
@@ -1408,7 +1525,14 @@ export async function listAllTeacherDoubts(
     );
   }
   const data = (await res.json()) as { doubts?: DoubtRecord[] };
-  return Array.isArray(data.doubts) ? data.doubts : [];
+  const local = Array.isArray(data.doubts) ? data.doubts : [];
+  const remote = await pullCloudDoubts({
+    classId: options?.classId,
+    status: options?.status,
+    mode: options?.mode,
+    studentOnly: false,
+  });
+  return remote ? mergeById(local, remote) : local;
 }
 
 // --- Offline Doubt Queue (localStorage) ---

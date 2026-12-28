@@ -15,10 +15,11 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { AttendancePanel } from "@/components/classroom/AttendancePanel";
 import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
+import type { CloudUserProfile } from "@/lib/cloudSync";
 import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
 import { GradebookPanel } from "@/components/classroom/GradebookPanel";
 import {
@@ -412,6 +413,18 @@ export function TeacherDashboard({
     },
   ];
 
+  const lastCloudUserRef = useRef<string | null>(null);
+  const handleCloudAuthChange = useCallback(
+    (profile: CloudUserProfile | null) => {
+      const nextId = profile?.id ?? null;
+      if (lastCloudUserRef.current !== nextId) {
+        lastCloudUserRef.current = nextId;
+        void loadClasses();
+      }
+    },
+    [loadClasses]
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] overflow-x-clip">
       <header
@@ -440,7 +453,7 @@ export function TeacherDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <CloudAuthButton defaultRole="teacher" lang={lang} />
+            <CloudAuthButton defaultRole="teacher" lang={lang} onAuthChange={handleCloudAuthChange} />
             <button
               type="button"
               onClick={onToggleScreenReaderMode}

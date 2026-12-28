@@ -14,10 +14,14 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
 import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
+import {
+  type CloudUserProfile,
+  claimStudentInvitesAndListClasses,
+} from "@/lib/cloudSync";
 import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmentsPanel";
 import { StudentDoubtsPanel } from "@/components/classroom/StudentDoubtsPanel";
 import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
@@ -112,6 +116,30 @@ export function StudentHome({
   const [studentDoubtsCount, setStudentDoubtsCount] = useState(doubtsCount);
   const [asyncDoubtOpen, setAsyncDoubtOpen] = useState(false);
   const [enrolledClass, setEnrolledClass] = useState<EnrolledClassSummary | null>(null);
+  const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
+  const lastCloudUserRef = useRef<string | null>(null);
+  const handleCloudAuthChange = useCallback((profile: CloudUserProfile | null) => {
+    const nextId = profile?.id ?? null;
+    if (lastCloudUserRef.current === nextId) return;
+    lastCloudUserRef.current = nextId;
+    setCloudRefreshTick((n) => n + 1);
+    if (profile) {
+      void claimStudentInvitesAndListClasses().then((classes) => {
+        if (classes.length > 0) {
+          const first = classes[0];
+          setEnrolledClass({ id: first.id, name: first.name, code: first.code });
+          try {
+            window.localStorage.setItem(
+              "stemsense.enrolled_class.v1",
+              JSON.stringify({ id: first.id, name: first.name, code: first.code })
+            );
+          } catch {
+            // ignore storage errors
+          }
+        }
+      });
+    }
+  }, []);
   const [storedClassEndedNotice, setStoredClassEndedNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -335,7 +363,7 @@ export function StudentHome({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <CloudAuthButton defaultRole="student" lang={lang} />
+            <CloudAuthButton defaultRole="student" lang={lang} onAuthChange={handleCloudAuthChange} />
             <button
               type="button"
               onClick={onToggleScreenReaderMode}
@@ -704,6 +732,7 @@ export function StudentHome({
         </div>
 
         <StudentAssignmentsPanel
+          key={`work-${cloudRefreshTick}`}
           lang={lang}
           studentName={studentName || "Student"}
           serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
