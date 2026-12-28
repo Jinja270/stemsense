@@ -1,8 +1,21 @@
 "use client";
 
+import type { LiveDoubtItem } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 export type RoomRole = "teacher" | "student";
+
+export interface ParticipantInfo {
+  peer_id: string;
+  role: RoomRole;
+  student_id: string | null;
+  display_name: string | null;
+  hand_raised: boolean;
+  mic_allowed: boolean;
+  mic_on: boolean;
+  speaking: boolean;
+  joined_at: string;
+}
 
 export interface PushedQuizQuestion {
   id?: string;
@@ -31,6 +44,8 @@ export interface RoomState {
   doc_id: string | null;
   page: number | null;
   active_figure_id: string | null;
+  active_block_id?: string | null;
+  active_section_title?: string | null;
   tour_step: number | null;
   math_equation_id: string | null;
   math_node_path: string | (string | number)[] | null;
@@ -85,6 +100,11 @@ export type ServerWsMessage =
       state: RoomState;
       student_count: number;
       updated_at: string;
+      peer_id?: string;
+      role?: RoomRole;
+      session_id?: string;
+      participants?: ParticipantInfo[];
+      live_doubts?: LiveDoubtItem[];
     }
   | {
       type: "state_ack";
@@ -124,6 +144,50 @@ export type ServerWsMessage =
       message: string;
     }
   | {
+      type: "welcome";
+      peer_id: string;
+      role: RoomRole;
+      session_id: string;
+      participants: ParticipantInfo[];
+      live_doubts: LiveDoubtItem[];
+    }
+  | {
+      type: "participants_update";
+      participants: ParticipantInfo[];
+    }
+  | {
+      type: "rtc_offer";
+      from_peer_id: string;
+      target_peer_id?: string;
+      sdp: RTCSessionDescriptionInit;
+    }
+  | {
+      type: "rtc_answer";
+      from_peer_id: string;
+      target_peer_id?: string;
+      sdp: RTCSessionDescriptionInit;
+    }
+  | {
+      type: "rtc_ice";
+      from_peer_id: string;
+      target_peer_id?: string;
+      candidate: RTCIceCandidateInit;
+    }
+  | {
+      type: "live_doubt_raised";
+      doubt: LiveDoubtItem;
+    }
+  | {
+      type: "live_doubt_ack";
+      doubt: LiveDoubtItem;
+    }
+  | {
+      type: "live_doubt_resolved";
+      doubt_id: string;
+      doubt: LiveDoubtItem | null;
+      reply_text?: string | null;
+    }
+  | {
       type: "pong";
     };
 
@@ -134,6 +198,24 @@ export type ClientWsMessage =
   | { type: "end_room" }
   | { type: "ping_repeat" }
   | { type: "quiz_answer"; correct: boolean; quiz_id?: string }
+  | { type: "rtc_offer"; target_peer_id: string; sdp: RTCSessionDescriptionInit }
+  | { type: "rtc_answer"; target_peer_id: string; sdp: RTCSessionDescriptionInit }
+  | { type: "rtc_ice"; target_peer_id: string; candidate: RTCIceCandidateInit }
+  | { type: "audio_state"; mic_on: boolean; speaking?: boolean }
+  | { type: "raise_hand" }
+  | { type: "lower_hand" }
+  | { type: "grant_mic"; target_peer_id: string }
+  | { type: "revoke_mic"; target_peer_id: string }
+  | {
+      type: "raise_live_doubt";
+      question_text: string;
+      ai_attempt?: string | null;
+      doc_id?: string | null;
+      page_number?: number | null;
+      block_id?: string | null;
+      region_label?: string | null;
+    }
+  | { type: "resolve_live_doubt"; doubt_id: string; reply_text?: string | null }
   | { type: "ping" };
 
 export class RoomApiError extends Error {
@@ -178,12 +260,19 @@ export function buildRoomWsUrl(
   code: string,
   role: RoomRole,
   teacherToken?: string | null,
-  serverBaseUrl?: string | null
+  serverBaseUrl?: string | null,
+  identity?: { studentId?: string | null; displayName?: string | null }
 ): string {
   const override = normalizeServerBaseUrl(serverBaseUrl);
   const params = new URLSearchParams({ role });
   if (role === "teacher" && teacherToken) {
     params.set("token", teacherToken);
+  }
+  if (identity?.studentId) {
+    params.set("student_id", identity.studentId);
+  }
+  if (identity?.displayName) {
+    params.set("display_name", identity.displayName);
   }
   if (override) {
     const wsOverride = override.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
@@ -303,6 +392,8 @@ export function statesEqual(a: SyncStatePayload, b: SyncStatePayload): boolean {
     (a.doc_id ?? null) === (b.doc_id ?? null) &&
     (a.page ?? null) === (b.page ?? null) &&
     (a.active_figure_id ?? null) === (b.active_figure_id ?? null) &&
+    (a.active_block_id ?? null) === (b.active_block_id ?? null) &&
+    (a.active_section_title ?? null) === (b.active_section_title ?? null) &&
     (a.tour_step ?? null) === (b.tour_step ?? null) &&
     (a.math_equation_id ?? null) === (b.math_equation_id ?? null) &&
     normalizeNodePath(a.math_node_path) === normalizeNodePath(b.math_node_path)
@@ -379,7 +470,8 @@ export function connectClassroomSocket(
   role: RoomRole,
   teacherToken: string | null | undefined,
   handlers: ClassroomSocketHandlers,
-  serverBaseUrl?: string | null
+  serverBaseUrl?: string | null,
+  identity?: { studentId?: string | null; displayName?: string | null }
 ): ClassroomSocketHandle {
   let disposed = false;
   let ws: WebSocket | null = null;
@@ -401,7 +493,7 @@ export function connectClassroomSocket(
   const openSocket = () => {
     if (disposed || typeof window === "undefined") return;
     handlers.onStatusChange?.(retryAttempt === 0 ? "connecting" : "reconnecting");
-    const url = buildRoomWsUrl(code, role, teacherToken, serverBaseUrl);
+    const url = buildRoomWsUrl(code, role, teacherToken, serverBaseUrl, identity);
     let socket: WebSocket;
     try {
       socket = new WebSocket(url);

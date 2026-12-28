@@ -5,9 +5,14 @@ import {
   Compass,
   Hand,
   LogOut,
+  Mic,
+  MicOff,
   Radio,
   RefreshCw,
   Send,
+  Volume2,
+  VolumeX,
+  X,
 } from "lucide-react";
 import { useState } from "react";
 import type { ClassroomConnectionStatus } from "@/components/ClassroomModal";
@@ -25,6 +30,16 @@ interface ClassroomStudentBarProps {
   onRequestRepeat: () => void;
   onOpenPushedQuiz: () => void;
   onLeaveRoom: () => void;
+  handRaised?: boolean;
+  micAllowed?: boolean;
+  micOn?: boolean;
+  teacherMutedLocally?: boolean;
+  activeSectionTitle?: string | null;
+  audioError?: string | null;
+  onToggleRaiseHand?: () => void;
+  onToggleMic?: () => void;
+  onToggleTeacherMute?: () => void;
+  onClearAudioError?: () => void;
 }
 
 export function ClassroomStudentBar({
@@ -39,6 +54,16 @@ export function ClassroomStudentBar({
   onRequestRepeat,
   onOpenPushedQuiz,
   onLeaveRoom,
+  handRaised = false,
+  micAllowed = false,
+  micOn = false,
+  teacherMutedLocally = false,
+  activeSectionTitle = null,
+  audioError = null,
+  onToggleRaiseHand,
+  onToggleMic,
+  onToggleTeacherMute,
+  onClearAudioError,
 }: ClassroomStudentBarProps) {
   const isHi = lang === "hi";
   const [repeatSent, setRepeatSent] = useState(false);
@@ -88,9 +113,61 @@ export function ClassroomStudentBar({
                 : `Room ${roomCode} · ${modeText}`}
             </span>
           </span>
+          {activeSectionTitle && (
+            <span className="lms-pill px-2 py-0.5 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] truncate max-w-[200px]">
+              {activeSectionTitle}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {onToggleTeacherMute && (
+            <button
+              type="button"
+              onClick={onToggleTeacherMute}
+              aria-pressed={teacherMutedLocally}
+              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1"
+            >
+              {teacherMutedLocally ? (
+                <VolumeX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{teacherMutedLocally ? (isHi ? "अनम्यूट" : "Unmute") : isHi ? "ऑडियो" : "Audio"}</span>
+            </button>
+          )}
+
+          {onToggleRaiseHand && (
+            <button
+              type="button"
+              onClick={onToggleRaiseHand}
+              aria-pressed={handRaised}
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 ${
+                handRaised
+                  ? "border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+              }`}
+            >
+              <Hand className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{handRaised ? (isHi ? "हाथ नीचे" : "Lower Hand") : isHi ? "हाथ उठाएँ" : "Raise Hand"}</span>
+            </button>
+          )}
+
+          {micAllowed && onToggleMic && (
+            <button
+              type="button"
+              onClick={onToggleMic}
+              aria-pressed={micOn}
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 ${
+                micOn
+                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent)]"
+              }`}
+            >
+              {micOn ? <Mic className="w-3.5 h-3.5" aria-hidden="true" /> : <MicOff className="w-3.5 h-3.5" aria-hidden="true" />}
+              <span>{micOn ? (isHi ? "माइक चालू" : "Mic On") : isHi ? "माइक खोलें" : "Unmute Mic"}</span>
+            </button>
+          )}
           {!following && hasBufferedUpdate ? (
             <button
               type="button"
@@ -183,6 +260,19 @@ export function ClassroomStudentBar({
       </div>
 
       {/* Dedicated polite live region: announces sync updates ONLY while following */}
+      {audioError && (
+        <div
+          role="alert"
+          className="max-w-[1600px] mx-auto mt-1.5 px-2.5 py-1 lms-surface border border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs font-semibold flex items-center justify-between gap-2"
+        >
+          <span>{audioError}</span>
+          {onClearAudioError && (
+            <button type="button" onClick={onClearAudioError} aria-label="Dismiss audio alert" className="p-0.5">
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
       <output aria-live="polite" className="sr-only">
         {following ? liveAnnouncement : ""}
       </output>

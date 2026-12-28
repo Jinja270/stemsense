@@ -23,6 +23,7 @@ from api.app.storage.classroom_db import (
     create_assignment,
     create_class,
     create_custom_quiz,
+    create_doubt,
     delete_assignment,
     delete_class,
     delete_custom_quiz,
@@ -35,11 +36,15 @@ from api.app.storage.classroom_db import (
     init_classroom_db,
     join_class_by_code,
     list_class_assignments,
+    list_class_attendance,
+    list_class_doubts,
     list_class_quizzes,
     list_class_submissions,
     list_classes,
     list_student_work,
+    resolve_live_doubt,
     submit_quiz_or_assignment,
+    update_attendance_status,
     update_custom_quiz,
     upsert_local_profile,
 )
@@ -620,3 +625,172 @@ def get_student_work_endpoint(
     if not cleaned_id:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid student_id.")
     return list_student_work(cleaned_id, class_id=class_id)
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: Attendance & Live/Async Doubts REST Endpoints
+# ---------------------------------------------------------------------------
+
+
+class UpdateAttendanceRequest(BaseModel):
+    """Payload for PATCH /api/v1/attendance/{attendance_id}."""
+
+    status: Literal["present", "late", "excused", "absent"]
+
+
+class CreateDoubtRequest(BaseModel):
+    """Payload for POST /api/v1/classes/{class_id}/doubts."""
+
+    student_id: str | None = Field(default=None, max_length=128)
+    student_name: str | None = Field(default=None, max_length=120)
+    mode: Literal["live", "async"] = "live"
+    doc_id: str | None = Field(default=None, max_length=128)
+    page_number: int | None = Field(default=None, ge=1, le=10000)
+    block_id: str | None = Field(default=None, max_length=128)
+    region_label: str | None = Field(default=None, max_length=200)
+    ai_attempt: str | None = Field(default=None, max_length=4000)
+    question_text: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("question_text")
+    @classmethod
+    def _clean_question_text(cls, value: str) -> str:
+        cleaned = _sanitize_room_text(value)
+        if not cleaned:
+            raise ValueError("question_text must not be empty.")
+        return cleaned
+
+    @field_validator("student_id", "student_name", "doc_id", "block_id", "region_label", "ai_attempt")
+    @classmethod
+    def _clean_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _sanitize_room_text(value)
+        return cleaned or None
+
+
+class ResolveDoubtRequest(BaseModel):
+    """Payload for PATCH /api/v1/doubts/{doubt_id}/resolve."""
+
+    reply_text: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("reply_text")
+    @classmethod
+    def _clean_reply(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _sanitize_room_text(value)
+        return cleaned or None
+
+
+@router.get("/classes/{class_id}/attendance")
+def get_class_attendance_endpoint(
+    class_id: str,
+    session_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Return attendance sessions, logs, and summary KPIs for a class."""
+    data = list_class_attendance(class_id, session_id=session_id)
+    if data is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
+    return data
+
+
+@router.patch("/attendance/{attendance_id}")
+def update_attendance_endpoint(attendance_id: str, payload: UpdateAttendanceRequest) -> dict[str, Any]:
+    """Manually update an attendance log's status."""
+    updated = update_attendance_status(attendance_id, payload.status)
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attendance log not found.")
+    return updated
+
+
+@router.get("/classes/{class_id}/attendance.csv")
+def export_class_attendance_csv_endpoint(
+    class_id: str,
+    session_id: str | None = Query(default=None),
+) -> Response:
+    """Export class attendance logs as a formula-safe CSV attachment."""
+    data = list_class_attendance(class_id, session_id=session_id)
+    if data is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        [
+            "Student Name",
+            "Student ID",
+            "Session ID",
+            "Room Code",
+            "Joined At",
+            "Left At",
+            "Duration (sec)",
+            "Status",
+        ]
+    )
+    for log in data["logs"]:
+        writer.writerow(
+            [
+                _csv_safe_cell(log["student_name"]),
+                _csv_safe_cell(log["student_id"]),
+                _csv_safe_cell(log["session_id"]),
+                _csv_safe_cell(log["room_code"]),
+                _csv_safe_cell(log["joined_at"]),
+                _csv_safe_cell(log["left_at"]),
+                _csv_safe_cell(log["duration_sec"]),
+                _csv_safe_cell(log["status"]),
+            ]
+        )
+
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="stemsense-attendance-{class_id[:8]}.csv"'
+        },
+    )
+
+
+@router.post("/classes/{class_id}/doubts", status_code=status.HTTP_201_CREATED)
+def create_doubt_endpoint(class_id: str, payload: CreateDoubtRequest) -> dict[str, Any]:
+    """Create a live or async doubt linked to a class."""
+    doubt = create_doubt(
+        class_id=class_id,
+        student_id=payload.student_id,
+        student_name=payload.student_name,
+        question_text=payload.question_text,
+        mode=payload.mode,
+        doc_id=payload.doc_id,
+        page_number=payload.page_number,
+        block_id=payload.block_id,
+        region_label=payload.region_label,
+        ai_attempt=payload.ai_attempt,
+    )
+    if doubt is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
+    return doubt
+
+
+@router.get("/classes/{class_id}/doubts")
+def list_class_doubts_endpoint(
+    class_id: str,
+    status_filter: str | None = Query(default=None, alias="status"),
+    mode_filter: str | None = Query(default=None, alias="mode"),
+) -> dict[str, Any]:
+    """List doubts for a class, optionally filtered by status and mode."""
+    doubts = list_class_doubts(
+        class_id,
+        status_filter=status_filter,
+        mode_filter=mode_filter,
+    )
+    if doubts is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
+    return {"doubts": doubts}
+
+
+@router.patch("/doubts/{doubt_id}/resolve")
+def resolve_doubt_endpoint(doubt_id: str, payload: ResolveDoubtRequest) -> dict[str, Any]:
+    """Mark a doubt as answered with an optional teacher reply note."""
+    updated = resolve_live_doubt(doubt_id, reply_text=payload.reply_text)
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found.")
+    return updated

@@ -33,6 +33,7 @@ import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnou
 import { AskPageDialog, JumpPageDialog, QuizDialog } from "@/components/StudyDialogs";
 import { LibraryHub } from "@/components/LibraryHub";
 import { StudentHome } from "@/components/classroom/StudentHome";
+import { ClassroomMeetBar } from "@/components/classroom/ClassroomMeetBar";
 import { TeacherDashboard } from "@/components/classroom/TeacherDashboard";
 import { ParitySuiteModal, type ParityTab } from "@/components/ParitySuiteModal";
 import {
@@ -41,6 +42,7 @@ import {
   normalizeNodePath,
 } from "@/lib/classroomSync";
 import { useClassroomSync } from "@/lib/useClassroomSync";
+import { useClassroomAudio } from "@/lib/useClassroomAudio";
 import { useEdition } from "@/lib/useEdition";
 import { openLibraryPdfSession } from "@/lib/parityClient";
 import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
@@ -4474,6 +4476,40 @@ export function WorkspaceShell() {
     />
   );
 
+  const classroomAudio = useClassroomAudio({
+    role: classroom.role,
+    roomCode: classroom.roomCode,
+    myPeerId: classroom.myPeerId,
+    participants: classroom.participants,
+    lang,
+    sendSignal: classroom.sendSignalMessage,
+    subscribeSignal: classroom.subscribeSignal,
+  });
+
+  const classroomMeetBarEl =
+    classroom.role === "teacher" && classroom.roomCode ? (
+      <ClassroomMeetBar
+        roomCode={classroom.roomCode}
+        lang={lang}
+        micOn={classroomAudio.micOn}
+        audioLevel={classroomAudio.audioLevel}
+        audioError={classroomAudio.audioError}
+        activeSectionTitle={classroom.activeSectionTitle}
+        participants={classroom.participants}
+        liveDoubts={classroom.liveDoubts}
+        onToggleMic={() => void classroomAudio.toggleMic()}
+        onClearAudioError={classroomAudio.clearAudioError}
+        onGrantMic={classroom.grantStudentMic}
+        onRevokeMic={classroom.revokeStudentMic}
+        onResolveDoubt={classroom.resolveLiveDoubt}
+        onEndRoom={classroom.endRoom}
+      />
+    ) : null;
+
+  const myStudentParticipant = classroom.participants.find(
+    (p) => p.peer_id === classroom.myPeerId
+  );
+
   const classroomStudentBarEl =
     classroom.role === "student" && classroom.roomCode ? (
       <ClassroomStudentBar
@@ -4484,6 +4520,18 @@ export function WorkspaceShell() {
         hasBufferedUpdate={classroom.studentHasBufferedUpdate}
         hasActiveQuiz={Boolean(classroom.activePushedQuiz)}
         liveAnnouncement={classroom.studentLiveAnnouncement}
+        handRaised={Boolean(myStudentParticipant?.hand_raised)}
+        micAllowed={classroomAudio.micAllowed}
+        micOn={classroomAudio.micOn}
+        teacherMutedLocally={classroomAudio.teacherMutedLocally}
+        activeSectionTitle={classroom.activeSectionTitle}
+        audioError={classroomAudio.audioError}
+        onToggleRaiseHand={() => classroom.toggleRaiseHand()}
+        onToggleMic={() => void classroomAudio.toggleMic()}
+        onToggleTeacherMute={() =>
+          classroomAudio.setTeacherMutedLocally(!classroomAudio.teacherMutedLocally)
+        }
+        onClearAudioError={classroomAudio.clearAudioError}
         onToggleFollowing={classroom.toggleStudentFollowing}
         onRequestRepeat={classroom.requestRepeat}
         onOpenPushedQuiz={classroom.openActivePushedQuiz}
@@ -4580,8 +4628,8 @@ export function WorkspaceShell() {
               magnifierOpenRef.current = false;
             }
           }}
-          onJoinLiveRoom={async (code, serverBaseUrl) => {
-            const ok = await classroom.joinRoomAsStudent(code, serverBaseUrl);
+          onJoinLiveRoom={async (code, serverBaseUrl, identity) => {
+            const ok = await classroom.joinRoomAsStudent(code, serverBaseUrl, identity);
             if (ok) {
               setEditionHomeDismissed(true);
               setAppScreen("reader");
@@ -4608,7 +4656,12 @@ export function WorkspaceShell() {
 
   return appScreen === "library" ? (
     <>
+      {classroomMeetBarEl}
       {classroomStudentBarEl}
+      {/* Hidden audio element for remote WebRTC classroom audio */}
+      {classroom.roomCode && (
+        <audio ref={classroomAudio.remoteAudioRef} autoPlay playsInline className="hidden" />
+      )}
       <LibraryHub
         lang={lang}
         studyLang={studyLang}
@@ -5164,7 +5217,12 @@ export function WorkspaceShell() {
           </div>
         </div>
       </header>
+      {classroomMeetBarEl}
       {classroomStudentBarEl}
+      {/* Hidden audio element for remote WebRTC classroom audio */}
+      {classroom.roomCode && (
+        <audio ref={classroomAudio.remoteAudioRef} autoPlay playsInline className="hidden" />
+      )}
 
       {/* Hidden file input always mounted so Menu -> Upload works on all screen sizes */}
       <label htmlFor="stemsense-file-upload" className="sr-only">
@@ -5649,6 +5707,12 @@ export function WorkspaceShell() {
                       : { equationId, nodePath }
                   );
                 }}
+                isTeacherHosting={classroom.role === "teacher" && Boolean(classroom.roomCode)}
+                activeSectionBlockId={classroom.activeBlockId}
+                isStudentFollowing={classroom.role === "student" && classroom.studentFollowing}
+                onTeachBlock={(blockId, title, figureId) => {
+                  classroom.broadcastActiveSection(blockId, title, figureId);
+                }}
               />
             </div>
 
@@ -5946,6 +6010,16 @@ export function WorkspaceShell() {
           reannouncePostDialogState(wasPageComplete, wasTourCompleteBid);
         }}
         onSpeakText={speakAnnouncement}
+        canEscalateToTeacher={classroom.role === "student" && Boolean(classroom.roomCode)}
+        onEscalateDoubt={({ question: q, aiAnswer }) => {
+          classroom.raiseLiveDoubt({
+            question_text: q,
+            ai_attempt: aiAnswer,
+            doc_id: syncDocKey || doc.filename || null,
+            page_number: currentPage?.page_number ?? null,
+            block_id: activeBlockId,
+          });
+        }}
         onAnswerReceived={(q, ans) => {
           // Match Q&A back to the closest diagram/equation Guided Tour step so the UI highlights it live
           const words = `${q} ${ans}`

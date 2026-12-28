@@ -40,6 +40,8 @@ interface AskPageDialogProps {
   onClose: () => void;
   onSpeakText: (text: string) => void;
   onAnswerReceived?: (question: string, answer: string) => void;
+  canEscalateToTeacher?: boolean;
+  onEscalateDoubt?: (payload: { question: string; aiAnswer: string }) => Promise<void> | void;
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -167,11 +169,15 @@ export function AskPageDialog({
   onClose,
   onSpeakText,
   onAnswerReceived,
+  canEscalateToTeacher = false,
+  onEscalateDoubt,
 }: AskPageDialogProps) {
   const titleId = useId();
   const [question, setQuestion] = useState("");
   const [lastQuestion, setLastQuestion] = useState<string | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
+  const [escalated, setEscalated] = useState(false);
+  const [escalating, setEscalating] = useState(false);
   const [followUp, setFollowUp] = useState<string | null>(null);
   const [history, setHistory] = useState<AskHistoryItem[]>([]);
   const [showHistory, setShowHistory] = useState(false);
@@ -796,6 +802,35 @@ export function AskPageDialog({
                     <span>{lang === "hi" ? "सुनें (3)" : "Replay (3)"}</span>
                   </button>
                 </div>
+                {canEscalateToTeacher && onEscalateDoubt && lastQuestion && (
+                  <div className="mt-2.5 pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                    {escalated ? (
+                      <output aria-live="polite" className="text-xs font-bold text-[var(--accent)]">
+                        {lang === "hi" ? "प्रश्न शिक्षक को भेजा गया।" : "Doubt sent to teacher."}
+                      </output>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={escalating}
+                        onClick={() => {
+                          setEscalating(true);
+                          void Promise.resolve(onEscalateDoubt({ question: lastQuestion, aiAnswer: answer }))
+                            .then(() => setEscalated(true))
+                            .finally(() => setEscalating(false));
+                        }}
+                        className="min-h-8 px-3 lms-control border border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent)] text-xs font-bold hover:bg-[var(--accent-soft)] disabled:opacity-60"
+                      >
+                        {escalating
+                          ? lang === "hi"
+                            ? "भेजा जा रहा है..."
+                            : "Sending..."
+                          : lang === "hi"
+                            ? "अस्पष्ट है? शिक्षक से पूछें"
+                            : "Still unclear? Raise Doubt to Teacher"}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )
           )}
