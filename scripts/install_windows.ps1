@@ -11,11 +11,14 @@
       5. ML Models (DocLayout-YOLO ONNX + hardware-gated Kokoro-82M INT8 ONNX & voices)
       6. Desktop & Start Menu shortcuts pointing to Launch_STEMSense.bat
 
-    Supports flags: -DryRun, -CheckOnly, -SkipLayoutModel, -ForceLayoutModel, -SkipSupertonic, -ForceSupertonic, -SkipKokoro, -ForceKokoro, -InstallDir
+    Supports flags: -Edition (both|teacher|student), -SkipShortcuts, -DryRun, -CheckOnly, -SkipLayoutModel, -ForceLayoutModel, -SkipSupertonic, -ForceSupertonic, -SkipKokoro, -ForceKokoro, -InstallDir
 #>
 
 [CmdletBinding()]
 param(
+    [ValidateSet("both", "teacher", "student")]
+    [string]$Edition = "both",
+    [switch]$SkipShortcuts,
     [switch]$DryRun,
     [switch]$CheckOnly,
     [switch]$SkipLayoutModel,
@@ -56,7 +59,27 @@ $EnvFile = Join-Path $InstallDir ".env"
 $EnvExample = Join-Path $InstallDir ".env.example"
 $ProbeScript = Join-Path $InstallDir "scripts\hardware_probe.py"
 $FetchLayoutScript = Join-Path $InstallDir "scripts\fetch_layout_model.py"
-$LauncherBat = Join-Path $InstallDir "Launch_STEMSense.bat"
+switch ($Edition) {
+    "teacher" {
+        $LauncherFileName = "Launch_STEMSense_Teacher.bat"
+        $ShortcutName = "STEMSense Teacher"
+        $ShortcutDescription = "Launch STEMSense Teacher Edition"
+        $BackendUrl = "http://127.0.0.1:8000"
+    }
+    "student" {
+        $LauncherFileName = "Launch_STEMSense_Student.bat"
+        $ShortcutName = "STEMSense Student"
+        $ShortcutDescription = "Launch STEMSense Student Edition"
+        $BackendUrl = "http://127.0.0.1:8001"
+    }
+    default {
+        $LauncherFileName = "Launch_STEMSense.bat"
+        $ShortcutName = "STEMSense"
+        $ShortcutDescription = "Launch STEMSense Accessible STEM Reader"
+        $BackendUrl = "http://127.0.0.1:8000"
+    }
+}
+$LauncherBat = Join-Path $InstallDir $LauncherFileName
 
 $PythonEmbedUrl = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
 $NodeLtsVersion = "20.18.1"
@@ -338,7 +361,7 @@ if ($CheckOnly) {
     exit 0
 }
 
-Write-Status "INFO" "STEMSense Windows Installer"
+Write-Status "INFO" "STEMSense Windows Installer (edition=$Edition)"
 Write-Status "INFO" "Install directory: $InstallDir"
 if ($DryRun) {
     Write-Status "INFO" "Mode: DRY-RUN (no files, downloads, or shortcuts will be modified)."
@@ -478,7 +501,7 @@ if ($DryRun) {
     } else {
         Write-Status "DRY-RUN" "Would create .venv at $VenvDir and run pip install -e $InstallDir."
     }
-    Write-Status "DRY-RUN" "Would run 'npm ci' and 'npm run build' in $WebDir."
+    Write-Status "DRY-RUN" "Would run 'npm ci' and 'npm run build' in $WebDir with NEXT_PUBLIC_STEMSENSE_EDITION=$Edition and BACKEND_URL=$BackendUrl."
 } else {
     if (-not (Test-Path $VenvPython)) {
         Write-Status "INFO" "Creating Python virtual environment at $VenvDir..."
@@ -501,17 +524,23 @@ if ($DryRun) {
     }
     Write-Status "INFO" "Installing frontend packages (npm ci)..."
     Push-Location $WebDir
+    $prevEditionEnv = $env:NEXT_PUBLIC_STEMSENSE_EDITION
+    $prevBackendUrlEnv = $env:BACKEND_URL
     try {
         & $npmCmd ci
         if ($LASTEXITCODE -ne 0) {
             throw "Frontend npm ci failed."
         }
-        Write-Status "INFO" "Building frontend (npm run build)..."
+        Write-Status "INFO" "Building frontend (npm run build, edition=$Edition, BACKEND_URL=$BackendUrl)..."
+        $env:NEXT_PUBLIC_STEMSENSE_EDITION = $Edition
+        $env:BACKEND_URL = $BackendUrl
         & $npmCmd run build
         if ($LASTEXITCODE -ne 0) {
             throw "Frontend npm run build failed."
         }
     } finally {
+        if ($null -eq $prevEditionEnv) { Remove-Item Env:NEXT_PUBLIC_STEMSENSE_EDITION -ErrorAction SilentlyContinue } else { $env:NEXT_PUBLIC_STEMSENSE_EDITION = $prevEditionEnv }
+        if ($null -eq $prevBackendUrlEnv) { Remove-Item Env:BACKEND_URL -ErrorAction SilentlyContinue } else { $env:BACKEND_URL = $prevBackendUrlEnv }
         Pop-Location
     }
     Write-Status "OK" "Backend and frontend setup complete."
@@ -632,24 +661,26 @@ if ($SkipKokoro) {
 
 # --- Step 6: Desktop & Start Menu shortcuts ---
 Write-Status "STEP 6/6" "Configuring Desktop and Start Menu shortcuts..."
-if ($DryRun) {
-    Write-Status "DRY-RUN" "Would create Desktop and Start Menu shortcuts pointing to $LauncherBat."
+if ($SkipShortcuts) {
+    Write-Status "SKIP" "Skipping shortcut creation because -SkipShortcuts was specified."
+} elseif ($DryRun) {
+    Write-Status "DRY-RUN" "Would create Desktop and Start Menu shortcuts named '$ShortcutName.lnk' pointing to $LauncherBat."
 } elseif (-not (Test-Path $LauncherBat)) {
     Write-Status "WARN" "Launcher not found at $LauncherBat; skipping shortcut creation."
 } else {
     $ws = New-Object -ComObject WScript.Shell
-    $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "STEMSense.lnk"
-    $startMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "STEMSense"
+    $desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "$ShortcutName.lnk"
+    $startMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) $ShortcutName
     if (-not (Test-Path $startMenuDir)) {
         New-Item -ItemType Directory -Path $startMenuDir -Force | Out-Null
     }
-    $startMenuLnk = Join-Path $startMenuDir "STEMSense.lnk"
+    $startMenuLnk = Join-Path $startMenuDir "$ShortcutName.lnk"
 
     foreach ($lnkPath in @($desktopLnk, $startMenuLnk)) {
         $shortcut = $ws.CreateShortcut($lnkPath)
         $shortcut.TargetPath = $LauncherBat
         $shortcut.WorkingDirectory = $InstallDir
-        $shortcut.Description = "Launch STEMSense Accessible STEM Reader"
+        $shortcut.Description = $ShortcutDescription
         $iconPath = Join-Path $InstallDir "assets\stemsense.ico"
         if (Test-Path $iconPath) {
             $shortcut.IconLocation = "$iconPath,0"

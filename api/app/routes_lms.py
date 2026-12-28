@@ -636,7 +636,7 @@ def get_student_work_endpoint(
     """List published quizzes and assignments across a student's enrolled classes."""
     cleaned_id = _sanitize_room_text(student_id)
     if not cleaned_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid student_id.")
+        raise HTTPException(status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422), detail="Invalid student_id.")
     return list_student_work(cleaned_id, class_id=class_id)
 
 
@@ -856,7 +856,7 @@ async def _save_validated_audio(upload: UploadFile) -> tuple[str, Path]:
         total += len(chunk)
         if total > MAX_DOUBT_AUDIO_BYTES:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
                 detail="Audio file exceeds the 10 MB limit.",
             )
         chunks.append(chunk)
@@ -947,9 +947,9 @@ async def generate_study_note_endpoint(request: Request) -> dict[str, Any]:
         try:
             body = await request.json()
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid JSON body.") from exc
+            raise HTTPException(status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422), detail="Invalid JSON body.") from exc
         if not isinstance(body, dict):
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Body must be a JSON object.")
+            raise HTTPException(status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422), detail="Body must be a JSON object.")
         class_id = _safe_opt_str(body.get("class_id"), 128)
         session_id = _safe_opt_str(body.get("session_id"), 128)
         doc_id = _safe_opt_str(body.get("doc_id"), 128)
@@ -1068,13 +1068,13 @@ async def create_audio_doubt_endpoint(
     """Create a text and/or voice doubt with validated local audio storage."""
     norm_mode = (mode or "async").strip().lower()
     if norm_mode not in {"live", "async"}:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="mode must be 'live' or 'async'.")
+        raise HTTPException(status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422), detail="mode must be 'live' or 'async'.")
 
     clean_text = _safe_opt_str(question_text, 2000) or ""
     has_audio = audio is not None and bool((audio.filename or "").strip() or (audio.content_type or "").strip())
     if not clean_text and not has_audio:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
             detail="Provide question_text or an audio recording.",
         )
 
@@ -1129,7 +1129,7 @@ async def reply_to_doubt_endpoint(
     has_audio = audio is not None and bool((audio.filename or "").strip() or (audio.content_type or "").strip())
     if not clean_reply and not has_audio:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
             detail="Provide reply_text or an audio reply recording.",
         )
 
@@ -1180,7 +1180,7 @@ def list_student_doubts_endpoint(
     """List all live and async doubts submitted by a student."""
     cleaned_id = _sanitize_room_text(student_id)
     if not cleaned_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid student_id.")
+        raise HTTPException(status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422), detail="Invalid student_id.")
     return {
         "doubts": list_student_doubts(
             cleaned_id,
