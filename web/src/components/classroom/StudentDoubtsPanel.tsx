@@ -1,0 +1,241 @@
+"use client";
+
+import { MessageSquare, Plus, RefreshCw, Volume2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { announceToScreenReader } from "@/components/SrAnnouncer";
+import {
+  type DoubtRecord,
+  LmsApiError,
+  type OfflinePendingDoubt,
+  getOrCreateClientUuid,
+  getPendingOfflineDoubts,
+  listStudentDoubts,
+  resolveDoubtAudioUrl,
+  syncPendingOfflineDoubts,
+} from "@/lib/lmsClient";
+import type { LanguageCode } from "@/types/stemsense";
+
+interface StudentDoubtsPanelProps {
+  lang: LanguageCode;
+  serverBaseUrl?: string | null;
+  onSpeakText?: (text: string) => void;
+  onOpenAskDoubt?: () => void;
+  onCountChange?: (count: number) => void;
+}
+
+export function StudentDoubtsPanel({
+  lang,
+  serverBaseUrl = null,
+  onSpeakText,
+  onOpenAskDoubt,
+  onCountChange,
+}: StudentDoubtsPanelProps) {
+  const isHi = lang === "hi";
+  const [doubts, setDoubts] = useState<DoubtRecord[]>([]);
+  const [pendingOffline, setPendingOffline] = useState<OfflinePendingDoubt[]>([]);
+  const [autoSpeakReplies, setAutoSpeakReplies] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadDoubts = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    const localPending = getPendingOfflineDoubts();
+    setPendingOffline(localPending);
+    try {
+      const clientId = getOrCreateClientUuid();
+      const remote = await listStudentDoubts(clientId, { serverBaseUrl });
+      setDoubts(remote);
+      onCountChange?.(remote.length + localPending.length);
+      if (autoSpeakReplies) {
+        const newestAnswered = remote.find((d) => d.status === "answered" && d.reply_text);
+        if (newestAnswered && newestAnswered.reply_text) {
+          onSpeakText?.(newestAnswered.reply_text);
+        }
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof LmsApiError
+          ? err.message
+          : isHi
+            ? "प्रश्न लोड नहीं हो सके।"
+            : "Could not load doubts from server."
+      );
+      onCountChange?.(localPending.length);
+    } finally {
+      setLoading(false);
+    }
+  }, [serverBaseUrl, isHi, onCountChange, autoSpeakReplies, onSpeakText]);
+
+  useEffect(() => {
+    void loadDoubts();
+  }, [loadDoubts]);
+
+  const handleSyncNow = async () => {
+    setSyncing(true);
+    try {
+      const res = await syncPendingOfflineDoubts(serverBaseUrl);
+      await loadDoubts();
+      announceToScreenReader(
+        isHi
+          ? `${res.syncedCount} प्रश्न सिंक किए गए।`
+          : `Synced ${res.syncedCount} pending doubt${res.syncedCount === 1 ? "" : "s"}.`,
+        "polite"
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const speakReply = (text: string) => {
+    if (onSpeakText) {
+      onSpeakText(text);
+      return;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = isHi ? "hi-IN" : "en-IN";
+        window.speechSynthesis.speak(u);
+      } catch {
+        announceToScreenReader(text, "polite");
+      }
+    } else {
+      announceToScreenReader(text, "polite");
+    }
+  };
+
+  return (
+    <section aria-labelledby="student-doubts-heading" className="lms-card bg-[var(--bg-surface)] p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <MessageSquare className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+          <h3 id="student-doubts-heading" className="text-base font-bold">
+            {isHi ? "मेरे प्रश्न (Doubts)" : "My Doubts"}
+          </h3>
+          <span className="lms-pill px-2 py-0.5 text-[11px] font-bold mono-data bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+            {doubts.length + pendingOffline.length}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoSpeakReplies}
+              onChange={(e) => setAutoSpeakReplies(e.target.checked)}
+              className="w-3.5 h-3.5 accent-[var(--accent)]"
+            />
+            <span>{isHi ? "नए उत्तर स्वतः सुनें" : "Auto-Speak New Replies"}</span>
+          </label>
+
+          {pendingOffline.length > 0 && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void handleSyncNow()}
+              className="min-h-8 px-2.5 lms-control border border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs font-bold inline-flex items-center gap-1"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isHi ? `सिंक करें (${pendingOffline.length})` : `Sync Now (${pendingOffline.length})`}</span>
+            </button>
+          )}
+
+          {onOpenAskDoubt && (
+            <button
+              type="button"
+              onClick={onOpenAskDoubt}
+              className="min-h-8 px-3 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isHi ? "नया प्रश्न" : "Ask Teacher"}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-2.5 lms-surface border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-semibold"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      {pendingOffline.length > 0 && (
+        <ul className="space-y-2">
+          {pendingOffline.map((p) => (
+            <li
+              key={p.local_id}
+              className="p-3 lms-control border border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold">{p.question_text}</span>
+                <span className="lms-pill px-2 py-0.5 text-[10px] font-bold bg-[var(--bg-surface)] border border-[var(--warn-border)]">
+                  {isHi ? "सिंक लंबित" : "Pending Sync"}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {loading ? (
+        <p className="text-xs text-[var(--ink-secondary)]">
+          {isHi ? "लोड हो रहा है..." : "Loading doubts..."}
+        </p>
+      ) : doubts.length === 0 && pendingOffline.length === 0 ? (
+        <p className="text-xs text-[var(--ink-secondary)]">
+          {isHi
+            ? "अभी कोई प्रश्न नहीं भेजा गया है।"
+            : "No doubts submitted yet. Ask a typed or voice question anytime."}
+        </p>
+      ) : (
+        <ul className="space-y-3">
+          {doubts.map((d) => {
+            const qAudio = resolveDoubtAudioUrl(d.question_audio_url, serverBaseUrl);
+            const rAudio = resolveDoubtAudioUrl(d.reply_audio_url, serverBaseUrl);
+            return (
+              <li
+                key={d.id}
+                className="p-4 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-sm">{d.question_text}</span>
+                  <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                    {d.status === "answered" ? (isHi ? "उत्तरित" : "Answered") : isHi ? "खुला" : "Open"}
+                  </span>
+                </div>
+                {qAudio && <audio controls src={qAudio} className="w-full h-9" />}
+                {d.status === "answered" && (d.reply_text || rAudio) && (
+                  <div className="p-3 lms-surface border border-[var(--accent)] bg-[var(--accent-soft)] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--accent)]">
+                        {isHi ? "शिक्षक का उत्तर:" : "Teacher Reply:"}
+                      </span>
+                      {d.reply_text && (
+                        <button
+                          type="button"
+                          onClick={() => speakReply(d.reply_text!)}
+                          className="min-h-7 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{isHi ? "सुनें" : "Read Aloud"}</span>
+                        </button>
+                      )}
+                    </div>
+                    {d.reply_text && <p className="text-xs leading-relaxed">{d.reply_text}</p>}
+                    {rAudio && <audio controls src={rAudio} className="w-full h-9" />}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

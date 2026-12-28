@@ -41,6 +41,7 @@ interface AskPageDialogProps {
   onSpeakText: (text: string) => void;
   onAnswerReceived?: (question: string, answer: string) => void;
   canEscalateToTeacher?: boolean;
+  escalateLabel?: string;
   onEscalateDoubt?: (payload: { question: string; aiAnswer: string }) => Promise<void> | void;
 }
 
@@ -170,6 +171,7 @@ export function AskPageDialog({
   onSpeakText,
   onAnswerReceived,
   canEscalateToTeacher = false,
+  escalateLabel,
   onEscalateDoubt,
 }: AskPageDialogProps) {
   const titleId = useId();
@@ -824,9 +826,10 @@ export function AskPageDialog({
                           ? lang === "hi"
                             ? "भेजा जा रहा है..."
                             : "Sending..."
-                          : lang === "hi"
-                            ? "अस्पष्ट है? शिक्षक से पूछें"
-                            : "Still unclear? Raise Doubt to Teacher"}
+                          : escalateLabel ||
+                            (lang === "hi"
+                              ? "अस्पष्ट है? शिक्षक से पूछें"
+                              : "Still unclear? Raise Doubt to Teacher")}
                       </button>
                     )}
                   </div>

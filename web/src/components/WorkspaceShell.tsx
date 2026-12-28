@@ -32,6 +32,7 @@ import { ScreenMaskRuler } from "@/components/ScreenMaskRuler";
 import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import { AskPageDialog, JumpPageDialog, QuizDialog } from "@/components/StudyDialogs";
 import { LibraryHub } from "@/components/LibraryHub";
+import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
 import { StudentHome } from "@/components/classroom/StudentHome";
 import { ClassroomMeetBar } from "@/components/classroom/ClassroomMeetBar";
 import { TeacherDashboard } from "@/components/classroom/TeacherDashboard";
@@ -43,6 +44,7 @@ import {
 } from "@/lib/classroomSync";
 import { useClassroomSync } from "@/lib/useClassroomSync";
 import { useClassroomAudio } from "@/lib/useClassroomAudio";
+import { useClassNotesRecorder } from "@/lib/useClassNotesRecorder";
 import { useEdition } from "@/lib/useEdition";
 import { openLibraryPdfSession } from "@/lib/parityClient";
 import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
@@ -4414,6 +4416,11 @@ export function WorkspaceShell() {
 
   const editionInfo = useEdition();
   const [editionHomeDismissed, setEditionHomeDismissed] = useState(false);
+  const [selfStudyDoubt, setSelfStudyDoubt] = useState<{
+    open: boolean;
+    question: string;
+    aiAnswer: string;
+  }>({ open: false, question: "", aiAnswer: "" });
 
   const classroom = useClassroomSync({
     lang,
@@ -4486,6 +4493,20 @@ export function WorkspaceShell() {
     subscribeSignal: classroom.subscribeSignal,
   });
 
+  const notesRecorder = useClassNotesRecorder({
+    enabledInRoom: classroom.role === "student" && Boolean(classroom.roomCode),
+    remoteAudioStream: classroomAudio.remoteAudioStream,
+    classId: classroom.activeClassId,
+    sessionId: classroom.sessionId,
+    docId: syncDocKey || doc.filename || null,
+    docTitle: doc.filename || null,
+    pageNumber: currentPage?.page_number ?? null,
+    activeBlockId: classroom.activeBlockId,
+    activeSectionTitle: classroom.activeSectionTitle,
+    textbookContext: pageContext,
+    lang,
+  });
+
   const classroomMeetBarEl =
     classroom.role === "teacher" && classroom.roomCode ? (
       <ClassroomMeetBar
@@ -4532,6 +4553,13 @@ export function WorkspaceShell() {
           classroomAudio.setTeacherMutedLocally(!classroomAudio.teacherMutedLocally)
         }
         onClearAudioError={classroomAudio.clearAudioError}
+        autoRecordNotes={notesRecorder.autoRecordEnabled}
+        notesSaving={notesRecorder.isSaving}
+        notesStatus={notesRecorder.lastSavedStatus}
+        onToggleAutoRecordNotes={() =>
+          notesRecorder.setAutoRecordEnabled(!notesRecorder.autoRecordEnabled)
+        }
+        onSaveNoteNow={() => void notesRecorder.saveNoteNow()}
         onToggleFollowing={classroom.toggleStudentFollowing}
         onRequestRepeat={classroom.requestRepeat}
         onOpenPushedQuiz={classroom.openActivePushedQuiz}
@@ -4589,6 +4617,16 @@ export function WorkspaceShell() {
           }}
         />
         {classroomModalEl}
+      <AsyncDoubtDialog
+        open={selfStudyDoubt.open}
+        lang={lang}
+        docId={syncDocKey || doc.filename || null}
+        pageNumber={currentPage?.page_number ?? null}
+        blockId={activeBlockId}
+        initialQuestion={selfStudyDoubt.question}
+        aiAttempt={selfStudyDoubt.aiAnswer}
+        onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
+      />
       </>
     );
   }
@@ -4650,6 +4688,16 @@ export function WorkspaceShell() {
           }}
         />
         {classroomModalEl}
+      <AsyncDoubtDialog
+        open={selfStudyDoubt.open}
+        lang={lang}
+        docId={syncDocKey || doc.filename || null}
+        pageNumber={currentPage?.page_number ?? null}
+        blockId={activeBlockId}
+        initialQuestion={selfStudyDoubt.question}
+        aiAttempt={selfStudyDoubt.aiAnswer}
+        onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
+      />
       </>
     );
   }
@@ -4872,6 +4920,16 @@ export function WorkspaceShell() {
         }}
       />
       {classroomModalEl}
+      <AsyncDoubtDialog
+        open={selfStudyDoubt.open}
+        lang={lang}
+        docId={syncDocKey || doc.filename || null}
+        pageNumber={currentPage?.page_number ?? null}
+        blockId={activeBlockId}
+        initialQuestion={selfStudyDoubt.question}
+        aiAttempt={selfStudyDoubt.aiAnswer}
+        onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
+      />
     </>
   ) : (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
@@ -6010,15 +6068,28 @@ export function WorkspaceShell() {
           reannouncePostDialogState(wasPageComplete, wasTourCompleteBid);
         }}
         onSpeakText={speakAnnouncement}
-        canEscalateToTeacher={classroom.role === "student" && Boolean(classroom.roomCode)}
+        canEscalateToTeacher={classroom.role !== "teacher"}
+        escalateLabel={
+          classroom.role === "student" && classroom.roomCode
+            ? lang === "hi"
+              ? "अस्पष्ट है? शिक्षक से पूछें"
+              : "Still unclear? Raise Doubt to Teacher"
+            : lang === "hi"
+              ? "अस्पष्ट है? शिक्षक को भेजें"
+              : "Still unclear? Send Doubt to Teacher"
+        }
         onEscalateDoubt={({ question: q, aiAnswer }) => {
-          classroom.raiseLiveDoubt({
-            question_text: q,
-            ai_attempt: aiAnswer,
-            doc_id: syncDocKey || doc.filename || null,
-            page_number: currentPage?.page_number ?? null,
-            block_id: activeBlockId,
-          });
+          if (classroom.role === "student" && classroom.roomCode) {
+            classroom.raiseLiveDoubt({
+              question_text: q,
+              ai_attempt: aiAnswer,
+              doc_id: syncDocKey || doc.filename || null,
+              page_number: currentPage?.page_number ?? null,
+              block_id: activeBlockId,
+            });
+          } else {
+            setSelfStudyDoubt({ open: true, question: q, aiAnswer });
+          }
         }}
         onAnswerReceived={(q, ans) => {
           // Match Q&A back to the closest diagram/equation Guided Tour step so the UI highlights it live
@@ -6272,6 +6343,16 @@ export function WorkspaceShell() {
         }}
       />
       {classroomModalEl}
+      <AsyncDoubtDialog
+        open={selfStudyDoubt.open}
+        lang={lang}
+        docId={syncDocKey || doc.filename || null}
+        pageNumber={currentPage?.page_number ?? null}
+        blockId={activeBlockId}
+        initialQuestion={selfStudyDoubt.question}
+        aiAttempt={selfStudyDoubt.aiAnswer}
+        onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
+      />
     </div>
   );
 }

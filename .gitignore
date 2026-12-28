@@ -27,6 +27,7 @@ data/backups/
 data/stemsense.db
 data/stemsense.db-wal
 data/stemsense.db-shm
+data/doubt_audio/
 scripts/bench_fixtures/
 *.log
 mindmap-out/

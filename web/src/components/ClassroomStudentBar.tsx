@@ -40,6 +40,11 @@ interface ClassroomStudentBarProps {
   onToggleMic?: () => void;
   onToggleTeacherMute?: () => void;
   onClearAudioError?: () => void;
+  autoRecordNotes?: boolean;
+  notesSaving?: boolean;
+  notesStatus?: string;
+  onToggleAutoRecordNotes?: () => void;
+  onSaveNoteNow?: () => void;
 }
 
 export function ClassroomStudentBar({
@@ -64,6 +69,11 @@ export function ClassroomStudentBar({
   onToggleMic,
   onToggleTeacherMute,
   onClearAudioError,
+  autoRecordNotes = false,
+  notesSaving = false,
+  notesStatus = "",
+  onToggleAutoRecordNotes,
+  onSaveNoteNow,
 }: ClassroomStudentBarProps) {
   const isHi = lang === "hi";
   const [repeatSent, setRepeatSent] = useState(false);
@@ -248,6 +258,32 @@ export function ClassroomStudentBar({
             </span>
           </button>
 
+          {onToggleAutoRecordNotes && (
+            <button
+              type="button"
+              onClick={onToggleAutoRecordNotes}
+              aria-pressed={autoRecordNotes}
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 ${
+                autoRecordNotes
+                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+              }`}
+            >
+              <span>{autoRecordNotes ? (isHi ? "नोट्स रिकॉर्डिंग चालू" : "Recording Notes") : isHi ? "ऑटो-रिकॉर्ड नोट्स" : "Auto-Record Notes"}</span>
+            </button>
+          )}
+
+          {onSaveNoteNow && (
+            <button
+              type="button"
+              disabled={notesSaving}
+              onClick={onSaveNoteNow}
+              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+            >
+              {notesSaving ? (isHi ? "सहेज रहे..." : "Saving...") : isHi ? "नोट सहेजें" : "Save Note Now"}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onLeaveRoom}
@@ -274,7 +310,7 @@ export function ClassroomStudentBar({
         </div>
       )}
       <output aria-live="polite" className="sr-only">
-        {following ? liveAnnouncement : ""}
+        {notesStatus || (following ? liveAnnouncement : "")}
       </output>
     </section>
   );

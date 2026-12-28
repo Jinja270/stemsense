@@ -5,11 +5,14 @@ from __future__ import annotations
 import csv
 import io
 import os
+from pathlib import Path
 import secrets
 from typing import Any, Literal
 from urllib.parse import urlparse
+import uuid
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api.app.config import get_settings
@@ -24,30 +27,40 @@ from api.app.storage.classroom_db import (
     create_class,
     create_custom_quiz,
     create_doubt,
+    create_study_note,
     delete_assignment,
     delete_class,
     delete_custom_quiz,
+    delete_study_note,
     get_class_by_code,
     get_class_gradebook,
     get_class_roster,
     get_custom_quiz,
+    get_doubt,
+    get_doubt_audio_filename,
     get_local_profile,
+    get_study_note,
     grade_submission,
     init_classroom_db,
     join_class_by_code,
+    list_all_doubts,
     list_class_assignments,
     list_class_attendance,
     list_class_doubts,
     list_class_quizzes,
     list_class_submissions,
     list_classes,
+    list_student_doubts,
     list_student_work,
+    list_study_notes,
+    reply_to_doubt,
     resolve_live_doubt,
     submit_quiz_or_assignment,
     update_attendance_status,
     update_custom_quiz,
     upsert_local_profile,
 )
+from api.app.tutor.companion import generate_study_notes_async
 
 router = APIRouter(prefix="/api/v1", tags=["lms"])
 
@@ -794,3 +807,400 @@ def resolve_doubt_endpoint(doubt_id: str, payload: ResolveDoubtRequest) -> dict[
     if updated is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found.")
     return updated
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Study Notes Generator & Bidirectional Audio/Text Doubts
+# ---------------------------------------------------------------------------
+
+MAX_DOUBT_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB hard cap
+ALLOWED_AUDIO_EXTENSIONS = {".webm", ".ogg", ".wav", ".mp3", ".mp4", ".m4a"}
+DEFAULT_MEDIA_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "doubt_audio"
+
+
+def _resolve_media_dir() -> Path:
+    env_dir = os.getenv("STEMSENSE_MEDIA_DIR", "").strip()
+    target = Path(env_dir) if env_dir else DEFAULT_MEDIA_DIR
+    target.mkdir(parents=True, exist_ok=True)
+    return target.resolve()
+
+
+async def _save_validated_audio(upload: UploadFile) -> tuple[str, Path]:
+    """Validate audio extension & 10 MB cap and save under a server-generated UUID name."""
+    raw_name = (upload.filename or "").strip()
+    ext = Path(raw_name).suffix.lower() if raw_name else ""
+    if not ext:
+        ct = (upload.content_type or "").lower()
+        if "ogg" in ct:
+            ext = ".ogg"
+        elif "wav" in ct:
+            ext = ".wav"
+        elif "mpeg" in ct or "mp3" in ct:
+            ext = ".mp3"
+        elif "mp4" in ct or "m4a" in ct:
+            ext = ".m4a"
+        elif "webm" in ct:
+            ext = ".webm"
+    if ext not in ALLOWED_AUDIO_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported audio format '{ext or 'unknown'}'. Allowed: {', '.join(sorted(ALLOWED_AUDIO_EXTENSIONS))}.",
+        )
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(64 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_DOUBT_AUDIO_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Audio file exceeds the 10 MB limit.",
+            )
+        chunks.append(chunk)
+
+    if total == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Audio recording is empty.",
+        )
+
+    media_dir = _resolve_media_dir()
+    safe_filename = f"{uuid.uuid4().hex}{ext}"
+    dest = (media_dir / safe_filename).resolve()
+    if not dest.is_relative_to(media_dir):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
+    dest.write_bytes(b"".join(chunks))
+    return safe_filename, dest
+
+
+async def _transcribe_audio_safe(audio_path: Path, lang: str = "en", fallback_text: str = "") -> str:
+    """Transcribe saved audio via Groq Whisper when configured; fall back cleanly offline."""
+    cfg = get_settings()
+    explicit_key = cfg.GROQ_API_KEY.strip()
+    if not explicit_key:
+        return fallback_text or "Audio recorded (offline — transcript unavailable)"
+    try:
+        from groq import AsyncGroq
+
+        norm_lang = "hi" if lang.strip().lower().startswith("hi") else "en"
+        client = AsyncGroq(api_key=explicit_key, max_retries=0, timeout=20.0)
+        try:
+            with audio_path.open("rb") as fh:
+                resp = await client.audio.transcriptions.create(
+                    file=(audio_path.name, fh.read()),
+                    model="whisper-large-v3-turbo",
+                    language=norm_lang,
+                )
+            text = (getattr(resp, "text", None) or "").strip()
+            return _sanitize_room_text(text) if text else (fallback_text or "Audio recorded (offline — transcript unavailable)")
+        finally:
+            try:
+                await client.close()
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        return fallback_text or "Audio recorded (offline — transcript unavailable)"
+
+
+def _safe_opt_str(value: Any, max_len: int = 2000) -> str | None:
+    if value is None:
+        return None
+    cleaned = _sanitize_room_text(str(value))
+    return cleaned[:max_len] if cleaned else None
+
+
+def _safe_opt_int(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        parsed = int(value)
+        return parsed if parsed >= 1 else None
+    except (TypeError, ValueError):
+        return None
+
+
+@router.post("/study-notes/generate", status_code=status.HTTP_201_CREATED)
+async def generate_study_note_endpoint(request: Request) -> dict[str, Any]:
+    """Generate and persist Markdown study notes from JSON or multipart (with optional audio)."""
+    content_type = (request.headers.get("content-type") or "").lower()
+    uploaded_audio: UploadFile | None = None
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        class_id = _safe_opt_str(form.get("class_id"), 128)
+        session_id = _safe_opt_str(form.get("session_id"), 128)
+        doc_id = _safe_opt_str(form.get("doc_id"), 128)
+        doc_title = _safe_opt_str(form.get("doc_title"), 200)
+        page_number = _safe_opt_int(form.get("page_number"))
+        block_id = _safe_opt_str(form.get("block_id"), 128)
+        section_title = _safe_opt_str(form.get("section_title"), 200)
+        textbook_context = _safe_opt_str(form.get("textbook_context"), 6000) or ""
+        transcript_text = _safe_opt_str(form.get("transcript_text"), 6000) or ""
+        lang = _safe_opt_str(form.get("lang"), 16) or "en"
+        raw_audio = form.get("audio")
+        if hasattr(raw_audio, "read") and getattr(raw_audio, "filename", None):
+            uploaded_audio = raw_audio  # type: ignore[assignment]
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid JSON body.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Body must be a JSON object.")
+        class_id = _safe_opt_str(body.get("class_id"), 128)
+        session_id = _safe_opt_str(body.get("session_id"), 128)
+        doc_id = _safe_opt_str(body.get("doc_id"), 128)
+        doc_title = _safe_opt_str(body.get("doc_title"), 200)
+        page_number = _safe_opt_int(body.get("page_number"))
+        block_id = _safe_opt_str(body.get("block_id"), 128)
+        section_title = _safe_opt_str(body.get("section_title"), 200)
+        textbook_context = _safe_opt_str(body.get("textbook_context"), 6000) or ""
+        transcript_text = _safe_opt_str(body.get("transcript_text"), 6000) or ""
+        lang = _safe_opt_str(body.get("lang"), 16) or "en"
+
+    if uploaded_audio is not None:
+        _, saved_path = await _save_validated_audio(uploaded_audio)
+        try:
+            transcribed = await _transcribe_audio_safe(saved_path, lang=lang)
+            if not transcript_text:
+                transcript_text = transcribed
+            elif transcribed and "offline" not in transcribed.lower():
+                transcript_text = f"{transcript_text}\n{transcribed}"
+        finally:
+            # Study-note audio is transient once transcribed.
+            try:
+                saved_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    generated = await generate_study_notes_async(
+        section_title=section_title or "",
+        textbook_context=textbook_context,
+        transcript_text=transcript_text,
+        lang=lang,
+    )
+    return create_study_note(
+        class_id=class_id,
+        session_id=session_id,
+        doc_id=doc_id,
+        doc_title=doc_title,
+        page_number=page_number,
+        block_id=block_id,
+        section_title=section_title,
+        transcript_text=transcript_text,
+        summary_md=generated["summary_md"],
+        key_points=generated["key_points"],
+    )
+
+
+@router.get("/study-notes")
+def list_study_notes_endpoint(
+    doc_id: str | None = Query(default=None),
+    class_id: str | None = Query(default=None),
+    session_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """List saved study notes filtered optionally by doc_id, class_id, or session_id."""
+    return {
+        "notes": list_study_notes(
+            doc_id=doc_id,
+            class_id=class_id,
+            session_id=session_id,
+        )
+    }
+
+
+@router.get("/study-notes/{note_id}/export.md")
+def export_study_note_md_endpoint(note_id: str) -> Response:
+    """Export a saved study note as a downloadable Markdown file."""
+    note = get_study_note(note_id)
+    if note is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study note not found.")
+
+    lines: list[str] = []
+    if note.get("doc_title"):
+        lines.append(f"# {note['doc_title']}")
+    if note.get("section_title"):
+        lines.append(f"**Section:** {note['section_title']}")
+    if note.get("page_number"):
+        lines.append(f"**Page:** {note['page_number']}")
+    lines.append("")
+    lines.append(note.get("summary_md") or "")
+    if note.get("transcript_text"):
+        lines.append("")
+        lines.append("### Transcript")
+        lines.append(note["transcript_text"])
+
+    return Response(
+        content="\n".join(lines).strip() + "\n",
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="stemsense-note-{note_id[:8]}.md"'
+        },
+    )
+
+
+@router.delete("/study-notes/{note_id}")
+def delete_study_note_endpoint(note_id: str) -> dict[str, Any]:
+    """Delete a saved study note by ID."""
+    if not delete_study_note(note_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study note not found.")
+    return {"deleted": True, "id": note_id}
+
+
+@router.post("/doubts/audio", status_code=status.HTTP_201_CREATED)
+async def create_audio_doubt_endpoint(
+    class_id: str | None = Form(default=None),
+    student_id: str | None = Form(default=None),
+    student_name: str | None = Form(default=None),
+    mode: str = Form(default="async"),
+    doc_id: str | None = Form(default=None),
+    page_number: str | None = Form(default=None),
+    block_id: str | None = Form(default=None),
+    region_label: str | None = Form(default=None),
+    ai_attempt: str | None = Form(default=None),
+    question_text: str | None = Form(default=None),
+    lang: str = Form(default="en"),
+    audio: UploadFile | None = File(default=None),
+) -> dict[str, Any]:
+    """Create a text and/or voice doubt with validated local audio storage."""
+    norm_mode = (mode or "async").strip().lower()
+    if norm_mode not in {"live", "async"}:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="mode must be 'live' or 'async'.")
+
+    clean_text = _safe_opt_str(question_text, 2000) or ""
+    has_audio = audio is not None and bool((audio.filename or "").strip() or (audio.content_type or "").strip())
+    if not clean_text and not has_audio:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Provide question_text or an audio recording.",
+        )
+
+    saved_filename: str | None = None
+    if audio is not None and has_audio:
+        saved_filename, saved_path = await _save_validated_audio(audio)
+        if not clean_text:
+            clean_text = await _transcribe_audio_safe(
+                saved_path,
+                lang=lang,
+                fallback_text="[Voice doubt recorded]",
+            )
+
+    clean_class_id = _safe_opt_str(class_id, 128)
+    doubt = create_doubt(
+        class_id=clean_class_id,
+        student_id=_safe_opt_str(student_id, 128),
+        student_name=_safe_opt_str(student_name, 120) or "Student",
+        question_text=clean_text,
+        mode=norm_mode,
+        doc_id=_safe_opt_str(doc_id, 128),
+        page_number=_safe_opt_int(page_number),
+        block_id=_safe_opt_str(block_id, 128),
+        region_label=_safe_opt_str(region_label, 200),
+        ai_attempt=_safe_opt_str(ai_attempt, 4000),
+        question_audio_path=saved_filename,
+        synced=1,
+    )
+    if doubt is None:
+        if saved_filename:
+            try:
+                (_resolve_media_dir() / saved_filename).unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
+    return doubt
+
+
+@router.post("/doubts/{doubt_id}/reply")
+async def reply_to_doubt_endpoint(
+    doubt_id: str,
+    reply_text: str | None = Form(default=None),
+    lang: str = Form(default="en"),
+    audio: UploadFile | None = File(default=None),
+) -> dict[str, Any]:
+    """Answer a doubt with text and/or a recorded teacher voice reply."""
+    existing = get_doubt(doubt_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found.")
+
+    clean_reply = _safe_opt_str(reply_text, 2000) or ""
+    has_audio = audio is not None and bool((audio.filename or "").strip() or (audio.content_type or "").strip())
+    if not clean_reply and not has_audio:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Provide reply_text or an audio reply recording.",
+        )
+
+    saved_filename: str | None = None
+    if audio is not None and has_audio:
+        saved_filename, saved_path = await _save_validated_audio(audio)
+        if not clean_reply:
+            clean_reply = await _transcribe_audio_safe(
+                saved_path,
+                lang=lang,
+                fallback_text="[Teacher voice reply]",
+            )
+
+    updated = reply_to_doubt(
+        doubt_id,
+        reply_text=clean_reply or None,
+        reply_audio_path=saved_filename,
+    )
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found.")
+    return updated
+
+
+@router.get("/doubts/{doubt_id}/audio/{kind}")
+def get_doubt_audio_endpoint(doubt_id: str, kind: str) -> FileResponse:
+    """Serve stored question/reply audio with strict directory containment checks."""
+    if kind not in {"question", "reply"}:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio not found.")
+    filename = get_doubt_audio_filename(doubt_id, kind)
+    if not filename:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio not found.")
+    # Reject any path separators or traversal attempts outright.
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio not found.")
+    media_root = _resolve_media_dir()
+    candidate = (media_root / filename).resolve()
+    if not candidate.is_relative_to(media_root) or not candidate.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio not found.")
+    return FileResponse(path=candidate, filename=candidate.name)
+
+
+@router.get("/students/{student_id}/doubts")
+def list_student_doubts_endpoint(
+    student_id: str,
+    class_id: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+) -> dict[str, Any]:
+    """List all live and async doubts submitted by a student."""
+    cleaned_id = _sanitize_room_text(student_id)
+    if not cleaned_id:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid student_id.")
+    return {
+        "doubts": list_student_doubts(
+            cleaned_id,
+            class_id=class_id,
+            status_filter=status_filter,
+        )
+    }
+
+
+@router.get("/doubts")
+def list_all_doubts_endpoint(
+    class_id: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    mode_filter: str | None = Query(default=None, alias="mode"),
+) -> dict[str, Any]:
+    """Teacher global doubt inbox across all classes."""
+    return {
+        "doubts": list_all_doubts(
+            class_id=class_id,
+            status_filter=status_filter,
+            mode_filter=mode_filter,
+        )
+    }

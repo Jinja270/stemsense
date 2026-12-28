@@ -1221,8 +1221,13 @@ def _serialize_attendance_row(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def _serialize_doubt_row(row: sqlite3.Row) -> dict[str, Any]:
-    return {
-        "id": row["id"],
+    doubt_id = row["id"]
+    keys = row.keys()
+    q_audio = row["question_audio_path"] if "question_audio_path" in keys else None
+    r_audio = row["reply_audio_path"] if "reply_audio_path" in keys else None
+    synced_val = row["synced"] if "synced" in keys else 1
+    data: dict[str, Any] = {
+        "id": doubt_id,
         "class_id": row["class_id"],
         "student_id": row["student_id"],
         "student_name": row["student_name"],
@@ -1233,11 +1238,17 @@ def _serialize_doubt_row(row: sqlite3.Row) -> dict[str, Any]:
         "region_label": row["region_label"],
         "ai_attempt": row["ai_attempt"],
         "question_text": row["question_text"],
+        "question_audio_url": f"/api/v1/doubts/{doubt_id}/audio/question" if q_audio else None,
         "status": row["status"],
         "reply_text": row["reply_text"],
+        "reply_audio_url": f"/api/v1/doubts/{doubt_id}/audio/reply" if r_audio else None,
+        "synced": bool(synced_val),
         "created_at": row["created_at"],
         "replied_at": row["replied_at"],
     }
+    if "class_name" in keys and row["class_name"] is not None:
+        data["class_name"] = row["class_name"]
+    return data
 
 
 def record_attendance_join(
@@ -1411,7 +1422,7 @@ def list_class_attendance(
 
 def create_doubt(
     *,
-    class_id: str,
+    class_id: str | None,
     student_id: str | None,
     student_name: str | None,
     question_text: str,
@@ -1421,18 +1432,21 @@ def create_doubt(
     block_id: str | None = None,
     region_label: str | None = None,
     ai_attempt: str | None = None,
+    question_audio_path: str | None = None,
+    synced: int = 1,
     db_path: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Create a persistent doubt row for a class. Returns None if class missing."""
+    """Create a persistent doubt row. If class_id is provided and missing, returns None."""
     if mode not in VALID_DOUBT_MODES:
         raise ValueError(f"Invalid doubt mode: {mode}")
     init_classroom_db(db_path)
     doubt_id = uuid.uuid4().hex
     now = _utc_now_iso()
     with _classroom_conn(db_path) as conn:
-        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
-        if cls_row is None:
-            return None
+        if class_id is not None:
+            cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+            if cls_row is None:
+                return None
         conn.execute(
             """
             INSERT INTO doubts (
@@ -1440,7 +1454,7 @@ def create_doubt(
                 block_id, region_label, ai_attempt, question_text, question_audio_path,
                 status, reply_text, reply_audio_path, synced, created_at, replied_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'open', NULL, NULL, 1, ?, NULL)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, ?, ?, NULL)
             """,
             (
                 doubt_id,
@@ -1454,10 +1468,20 @@ def create_doubt(
                 region_label,
                 ai_attempt,
                 question_text,
+                question_audio_path,
+                1 if synced else 0,
                 now,
             ),
         )
-        row = conn.execute("SELECT * FROM doubts WHERE id = ?", (doubt_id,)).fetchone()
+        row = conn.execute(
+            """
+            SELECT d.*, c.name AS class_name
+            FROM doubts d
+            LEFT JOIN classes c ON c.id = d.class_id
+            WHERE d.id = ?
+            """,
+            (doubt_id,),
+        ).fetchone()
         return _serialize_doubt_row(row)
 
 
@@ -1507,5 +1531,277 @@ def resolve_live_doubt(
             "UPDATE doubts SET status = 'answered', reply_text = ?, replied_at = ? WHERE id = ?",
             (next_reply, now, doubt_id),
         )
-        row = conn.execute("SELECT * FROM doubts WHERE id = ?", (doubt_id,)).fetchone()
+        row = conn.execute(
+            """
+            SELECT d.*, c.name AS class_name
+            FROM doubts d
+            LEFT JOIN classes c ON c.id = d.class_id
+            WHERE d.id = ?
+            """,
+            (doubt_id,),
+        ).fetchone()
         return _serialize_doubt_row(row)
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Study Notes CRUD & Bidirectional Audio/Text Doubts Helpers
+# ---------------------------------------------------------------------------
+
+
+def get_doubt(doubt_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    """Return a single doubt joined with class_name, or None if not found."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT d.*, c.name AS class_name
+            FROM doubts d
+            LEFT JOIN classes c ON c.id = d.class_id
+            WHERE d.id = ?
+            """,
+            (doubt_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _serialize_doubt_row(row)
+
+
+def get_doubt_audio_filename(
+    doubt_id: str,
+    kind: str,
+    db_path: Path | None = None,
+) -> str | None:
+    """Return the stored audio filename for a doubt's question or reply."""
+    if kind not in {"question", "reply"}:
+        return None
+    col = "question_audio_path" if kind == "question" else "reply_audio_path"
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        row = conn.execute(f"SELECT {col} FROM doubts WHERE id = ?", (doubt_id,)).fetchone()
+        if row is None:
+            return None
+        return row[col]
+
+
+def reply_to_doubt(
+    doubt_id: str,
+    *,
+    reply_text: str | None = None,
+    reply_audio_path: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Answer a doubt with text and/or audio reply, flipping status to answered."""
+    init_classroom_db(db_path)
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        existing = conn.execute("SELECT * FROM doubts WHERE id = ?", (doubt_id,)).fetchone()
+        if existing is None:
+            return None
+        next_text = existing["reply_text"] if reply_text is None else reply_text
+        next_audio = existing["reply_audio_path"] if reply_audio_path is None else reply_audio_path
+        conn.execute(
+            """
+            UPDATE doubts
+            SET status = 'answered', reply_text = ?, reply_audio_path = ?, replied_at = ?
+            WHERE id = ?
+            """,
+            (next_text, next_audio, now, doubt_id),
+        )
+        row = conn.execute(
+            """
+            SELECT d.*, c.name AS class_name
+            FROM doubts d
+            LEFT JOIN classes c ON c.id = d.class_id
+            WHERE d.id = ?
+            """,
+            (doubt_id,),
+        ).fetchone()
+        return _serialize_doubt_row(row)
+
+
+def list_student_doubts(
+    student_id: str,
+    *,
+    class_id: str | None = None,
+    status_filter: str | None = None,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return all doubts (live + async) submitted by a student, newest first."""
+    init_classroom_db(db_path)
+    clauses = ["d.student_id = ?"]
+    params: list[Any] = [student_id]
+    if class_id:
+        clauses.append("d.class_id = ?")
+        params.append(class_id)
+    if status_filter in VALID_DOUBT_STATUSES:
+        clauses.append("d.status = ?")
+        params.append(status_filter)
+    with _classroom_conn(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT d.*, c.name AS class_name
+            FROM doubts d
+            LEFT JOIN classes c ON c.id = d.class_id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY d.created_at DESC
+            """,
+            tuple(params),
+        ).fetchall()
+        return [_serialize_doubt_row(r) for r in rows]
+
+
+def list_all_doubts(
+    *,
+    class_id: str | None = None,
+    status_filter: str | None = None,
+    mode_filter: str | None = None,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Teacher global doubt inbox across all classes, newest first."""
+    init_classroom_db(db_path)
+    clauses: list[str] = []
+    params: list[Any] = []
+    if class_id:
+        clauses.append("d.class_id = ?")
+        params.append(class_id)
+    if status_filter in VALID_DOUBT_STATUSES:
+        clauses.append("d.status = ?")
+        params.append(status_filter)
+    if mode_filter in VALID_DOUBT_MODES:
+        clauses.append("d.mode = ?")
+        params.append(mode_filter)
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _classroom_conn(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT d.*, c.name AS class_name
+            FROM doubts d
+            LEFT JOIN classes c ON c.id = d.class_id
+            {where_sql}
+            ORDER BY d.created_at DESC
+            """,
+            tuple(params),
+        ).fetchall()
+        return [_serialize_doubt_row(r) for r in rows]
+
+
+def mark_doubt_synced(doubt_id: str, db_path: Path | None = None) -> bool:
+    """Mark a doubt row as synced=1."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cursor = conn.execute("UPDATE doubts SET synced = 1 WHERE id = ?", (doubt_id,))
+        return cursor.rowcount > 0
+
+
+def _serialize_study_note_row(row: sqlite3.Row) -> dict[str, Any]:
+    key_points = _safe_load_json(row["key_points_json"], [])
+    if not isinstance(key_points, list):
+        key_points = []
+    return {
+        "id": row["id"],
+        "class_id": row["class_id"],
+        "session_id": row["session_id"],
+        "doc_id": row["doc_id"],
+        "doc_title": row["doc_title"],
+        "page_number": row["page_number"],
+        "block_id": row["block_id"],
+        "section_title": row["section_title"],
+        "transcript_text": row["transcript_text"] or "",
+        "summary_md": row["summary_md"] or "",
+        "key_points": [str(kp) for kp in key_points if str(kp).strip()],
+        "created_at": row["created_at"],
+    }
+
+
+def create_study_note(
+    *,
+    class_id: str | None = None,
+    session_id: str | None = None,
+    doc_id: str | None = None,
+    doc_title: str | None = None,
+    page_number: int | None = None,
+    block_id: str | None = None,
+    section_title: str | None = None,
+    transcript_text: str = "",
+    summary_md: str = "",
+    key_points: list[str] | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Persist a generated study note row and return the serialized record."""
+    init_classroom_db(db_path)
+    note_id = uuid.uuid4().hex
+    now = _utc_now_iso()
+    kp_list = [str(k).strip() for k in (key_points or []) if str(k).strip()]
+    with _classroom_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO study_notes (
+                id, class_id, session_id, doc_id, doc_title, page_number,
+                block_id, section_title, transcript_text, summary_md, key_points_json, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                note_id,
+                class_id,
+                session_id,
+                doc_id,
+                doc_title,
+                page_number,
+                block_id,
+                section_title,
+                transcript_text,
+                summary_md,
+                json.dumps(kp_list),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM study_notes WHERE id = ?", (note_id,)).fetchone()
+        return _serialize_study_note_row(row)
+
+
+def list_study_notes(
+    *,
+    doc_id: str | None = None,
+    class_id: str | None = None,
+    session_id: str | None = None,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """List study notes newest first with optional doc/class/session filters."""
+    init_classroom_db(db_path)
+    clauses: list[str] = []
+    params: list[Any] = []
+    if doc_id:
+        clauses.append("doc_id = ?")
+        params.append(doc_id)
+    if class_id:
+        clauses.append("class_id = ?")
+        params.append(class_id)
+    if session_id:
+        clauses.append("session_id = ?")
+        params.append(session_id)
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _classroom_conn(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM study_notes {where_sql} ORDER BY created_at DESC",
+            tuple(params),
+        ).fetchall()
+        return [_serialize_study_note_row(r) for r in rows]
+
+
+def get_study_note(note_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    """Return a single study note by ID, or None if missing."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM study_notes WHERE id = ?", (note_id,)).fetchone()
+        if row is None:
+            return None
+        return _serialize_study_note_row(row)
+
+
+def delete_study_note(note_id: str, db_path: Path | None = None) -> bool:
+    """Delete a study note by ID."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cursor = conn.execute("DELETE FROM study_notes WHERE id = ?", (note_id,))
+        return cursor.rowcount > 0

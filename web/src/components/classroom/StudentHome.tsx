@@ -14,7 +14,10 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
 import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmentsPanel";
+import { StudentDoubtsPanel } from "@/components/classroom/StudentDoubtsPanel";
+import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
 import { isValidRoomCode, normalizeServerBaseUrl, sanitizeRoomCode } from "@/lib/classroomSync";
 import {
   type ClassRecord,
@@ -87,6 +90,9 @@ export function StudentHome({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [activeQuickTab, setActiveQuickTab] = useState<"none" | "guides" | "doubts">("none");
+  const [notesCount, setNotesCount] = useState(savedGuidesCount);
+  const [studentDoubtsCount, setStudentDoubtsCount] = useState(doubtsCount);
+  const [asyncDoubtOpen, setAsyncDoubtOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -487,7 +493,7 @@ export function StudentHome({
                   <div className="flex items-center justify-between gap-2">
                     <FileText className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
                     <span className="lms-pill px-2 py-0.5 text-[11px] font-bold mono-data bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                      {savedGuidesCount}
+                      {notesCount}
                     </span>
                   </div>
                   <div className="text-sm font-bold">
@@ -513,7 +519,7 @@ export function StudentHome({
                   <div className="flex items-center justify-between gap-2">
                     <MessageSquare className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
                     <span className="lms-pill px-2 py-0.5 text-[11px] font-bold mono-data bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                      {doubtsCount}
+                      {studentDoubtsCount}
                     </span>
                   </div>
                   <div className="text-sm font-bold">
@@ -525,16 +531,21 @@ export function StudentHome({
                 </button>
               </div>
 
-              {activeQuickTab !== "none" && (
-                <div className="p-3.5 lms-surface border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--ink-secondary)]">
-                  {activeQuickTab === "guides"
-                    ? isHi
-                      ? "अभी कोई सहेजा गया अध्ययन गाइड नहीं है। लाइब्रेरी में किसी अध्याय से स्टडी पैक सहेजें।"
-                      : "No saved study guides yet. Open any chapter in the library to export or save a revision pack."
-                    : isHi
-                      ? "अभी कोई प्रश्न नहीं भेजा गया है। कक्षा से जुड़ने के बाद आप अपने प्रश्न यहाँ ट्रैक कर सकते हैं।"
-                      : "No doubts submitted yet. Once enrolled in a class, your teacher replies will appear here."}
-                </div>
+              {activeQuickTab === "guides" && (
+                <StudentNotesPanel
+                  lang={lang}
+                  serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+                  onCountChange={setNotesCount}
+                />
+              )}
+
+              {activeQuickTab === "doubts" && (
+                <StudentDoubtsPanel
+                  lang={lang}
+                  serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+                  onOpenAskDoubt={() => setAsyncDoubtOpen(true)}
+                  onCountChange={setStudentDoubtsCount}
+                />
               )}
             </div>
 
@@ -555,6 +566,17 @@ export function StudentHome({
           serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
         />
       </main>
+
+      <AsyncDoubtDialog
+        open={asyncDoubtOpen}
+        lang={lang}
+        studentName={studentName || "Student"}
+        serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+        onClose={() => setAsyncDoubtOpen(false)}
+        onSubmitted={() => {
+          setActiveQuickTab("doubts");
+        }}
+      />
     </div>
   );
 }
