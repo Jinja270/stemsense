@@ -24,7 +24,13 @@ import uuid
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
 
-from api.app.storage.classroom_db import set_class_active_room
+from api.app.storage.classroom_db import (
+    create_doubt as db_create_doubt,
+    record_attendance_join,
+    record_attendance_leave,
+    resolve_live_doubt as db_resolve_live_doubt,
+    set_class_active_room,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +70,8 @@ STATE_FIELDS = (
     "doc_id",
     "page",
     "active_figure_id",
+    "active_block_id",
+    "active_section_title",
     "tour_step",
     "math_equation_id",
     "math_node_path",
@@ -365,6 +373,8 @@ def _default_state(now_iso: str) -> dict[str, Any]:
         "doc_id": None,
         "page": None,
         "active_figure_id": None,
+        "active_block_id": None,
+        "active_section_title": None,
         "tour_step": None,
         "math_equation_id": None,
         "math_node_path": None,
@@ -383,6 +393,12 @@ def _apply_state_patch(state: dict[str, Any], patch: dict[str, Any]) -> bool:
         changed = True
     if "active_figure_id" in patch:
         state["active_figure_id"] = _normalize_optional_str(patch["active_figure_id"])
+        changed = True
+    if "active_block_id" in patch:
+        state["active_block_id"] = _normalize_optional_str(patch["active_block_id"])
+        changed = True
+    if "active_section_title" in patch:
+        state["active_section_title"] = _normalize_optional_str(patch["active_section_title"], max_len=200)
         changed = True
     if "tour_step" in patch:
         state["tour_step"] = _normalize_optional_int(patch["tour_step"], minimum=0)
@@ -432,6 +448,35 @@ def _is_valid_code(code: str) -> bool:
 
 
 @dataclass
+class _PeerRecord:
+    peer_id: str
+    conn_id: str
+    role: str
+    websocket: WebSocket
+    joined_at: str
+    student_id: str | None = None
+    display_name: str | None = None
+    hand_raised: bool = False
+    mic_allowed: bool = False
+    mic_on: bool = False
+    speaking: bool = False
+    attendance_id: str | None = None
+
+    def public_info(self) -> dict[str, Any]:
+        return {
+            "peer_id": self.peer_id,
+            "role": self.role,
+            "student_id": self.student_id,
+            "display_name": self.display_name,
+            "hand_raised": self.hand_raised,
+            "mic_allowed": self.mic_allowed,
+            "mic_on": self.mic_on,
+            "speaking": self.speaking,
+            "joined_at": self.joined_at,
+        }
+
+
+@dataclass
 class _Room:
     code: str
     teacher_token: str
@@ -443,6 +488,7 @@ class _Room:
     last_activity_monotonic: float
     state: dict[str, Any]
     class_id: str | None = None
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     repeat_requests: int = 0
     quiz_answered_count: int = 0
     quiz_correct_count: int = 0
@@ -450,6 +496,18 @@ class _Room:
     quiz_answered_conn_ids: set[str] = field(default_factory=set)
     teacher_sockets: dict[str, WebSocket] = field(default_factory=dict)
     student_sockets: dict[str, WebSocket] = field(default_factory=dict)
+    peers: dict[str, _PeerRecord] = field(default_factory=dict)
+    live_doubts: list[dict[str, Any]] = field(default_factory=list)
+
+    def participants_list(self) -> list[dict[str, Any]]:
+        return [p.public_info() for p in self.peers.values()]
+
+    def participants_update_message(self) -> dict[str, Any]:
+        return {
+            "type": "participants_update",
+            "code": self.code,
+            "participants": self.participants_list(),
+        }
 
     def public_snapshot(self) -> dict[str, Any]:
         return {
@@ -522,6 +580,12 @@ class ClassroomRoomManager:
 
     async def _close_expired_rooms(self, expired: list[_Room]) -> None:
         for room in expired:
+            for peer in list(room.peers.values()):
+                if peer.attendance_id:
+                    try:
+                        record_attendance_leave(peer.attendance_id)
+                    except Exception:  # noqa: BLE001
+                        logger.debug("Failed to record attendance leave on expiry: %s", peer.attendance_id)
             if room.class_id:
                 try:
                     set_class_active_room(room.class_id, None)
@@ -660,11 +724,22 @@ class ClassroomRoomManager:
             return
 
         tally_msg: dict[str, Any] | None = None
+        participants_msg: dict[str, Any] | None = None
         remaining_teachers: list[tuple[str, WebSocket]] = []
         async with self._lock:
             room = self._rooms.get(code)
             if room is None:
                 return
+            dead_conn_ids = set(dead_teachers) | set(dead_students)
+            peers_removed = False
+            for pid in [k for k, p in room.peers.items() if p.conn_id in dead_conn_ids]:
+                peer = room.peers.pop(pid, None)
+                peers_removed = True
+                if peer and peer.attendance_id:
+                    try:
+                        record_attendance_leave(peer.attendance_id)
+                    except Exception:  # noqa: BLE001
+                        pass
             for cid in dead_teachers:
                 room.teacher_sockets.pop(cid, None)
             student_removed = False
@@ -675,10 +750,19 @@ class ClassroomRoomManager:
             if student_removed and room.teacher_sockets:
                 tally_msg = room.tally_update_message()
                 remaining_teachers = list(room.teacher_sockets.items())
+            if peers_removed:
+                participants_msg = room.participants_update_message()
 
         if tally_msg is not None:
             for _, ws in remaining_teachers:
                 await _safe_send_json(ws, tally_msg)
+        if participants_msg is not None:
+            await self._broadcast_and_prune(
+                code,
+                teachers=True,
+                students=True,
+                message=participants_msg,
+            )
 
     async def handle_websocket(
         self,
@@ -686,6 +770,8 @@ class ClassroomRoomManager:
         code: str,
         role: str,
         token: str | None,
+        student_id: str | None = None,
+        display_name: str | None = None,
     ) -> None:
         normalized_role = (role or "").strip().lower()
         if normalized_role not in {"teacher", "student"}:
@@ -699,10 +785,19 @@ class ClassroomRoomManager:
             return
 
         conn_id = uuid.uuid4().hex
+        peer_prefix = "t" if normalized_role == "teacher" else "s"
+        peer_id = f"{peer_prefix}_{secrets.token_hex(4)}"
+        clean_student_id = _normalize_optional_str(student_id, max_len=128)
+        clean_display_name = _normalize_optional_str(display_name, max_len=120)
+        joined_at = _utc_now_iso()
         now_mono = time.monotonic()
         expired: list[_Room]
         initial_sync: dict[str, Any]
         initial_tally: dict[str, Any]
+        welcome_msg: dict[str, Any] = {}
+        participants_msg: dict[str, Any] = {}
+        room_class_id_for_attendance: str | None = None
+        room_session_id_for_attendance: str = ""
         reject_code: int | None = None
         reject_reason = ""
 
@@ -731,8 +826,31 @@ class ClassroomRoomManager:
                     room.teacher_sockets[conn_id] = websocket
                 else:
                     room.student_sockets[conn_id] = websocket
+                peer = _PeerRecord(
+                    peer_id=peer_id,
+                    conn_id=conn_id,
+                    role=normalized_role,
+                    websocket=websocket,
+                    joined_at=joined_at,
+                    student_id=clean_student_id,
+                    display_name=clean_display_name,
+                    mic_allowed=(normalized_role == "teacher"),
+                )
+                room.peers[peer_id] = peer
+                room_class_id_for_attendance = room.class_id
+                room_session_id_for_attendance = room.session_id
                 initial_sync = room.state_sync_message()
+                initial_sync.update(
+                    {
+                        "peer_id": peer_id,
+                        "role": normalized_role,
+                        "session_id": room.session_id,
+                        "participants": room.participants_list(),
+                        "live_doubts": list(room.live_doubts),
+                    }
+                )
                 initial_tally = room.tally_update_message()
+                participants_msg = room.participants_update_message()
 
         if expired:
             await self._close_expired_rooms(expired)
@@ -742,11 +860,34 @@ class ClassroomRoomManager:
             await websocket.close(code=reject_code, reason=reject_reason)
             return
 
+        # Record persistent attendance if a student joins a class-linked room with student_id.
+        attendance_id: str | None = None
+        if (
+            normalized_role == "student"
+            and room_class_id_for_attendance
+            and clean_student_id
+        ):
+            try:
+                attendance_id = record_attendance_join(
+                    class_id=room_class_id_for_attendance,
+                    session_id=room_session_id_for_attendance,
+                    room_code=code,
+                    student_id=clean_student_id,
+                    student_name=clean_display_name or "Student",
+                )
+                if attendance_id:
+                    async with self._lock:
+                        room = self._rooms.get(code)
+                        if room is not None and peer_id in room.peers:
+                            room.peers[peer_id].attendance_id = attendance_id
+            except Exception:  # noqa: BLE001
+                logger.debug("Failed to record attendance join for student %s", clean_student_id)
+
         await websocket.accept()
         room_ended_by_this_socket = False
 
         try:
-            # Hydrate late joiners / reconnecting teachers immediately.
+            # Hydrate late joiners / reconnecting teachers immediately via single state_sync frame.
             if not await _safe_send_json(websocket, initial_sync):
                 return
             if normalized_role == "teacher":
@@ -758,6 +899,13 @@ class ClassroomRoomManager:
                     teachers=True,
                     message=initial_tally,
                 )
+            await self._broadcast_and_prune(
+                code,
+                teachers=True,
+                students=True,
+                exclude_conn_id=conn_id,
+                message=participants_msg,
+            )
 
             while True:
                 raw_text = await websocket.receive_text()
@@ -924,6 +1072,15 @@ class ClassroomRoomManager:
                             ended_room = self._rooms.pop(code, None)
                         room_ended_by_this_socket = True
                         if ended_room is not None:
+                            for p in list(ended_room.peers.values()):
+                                if p.attendance_id:
+                                    try:
+                                        record_attendance_leave(p.attendance_id)
+                                    except Exception:  # noqa: BLE001
+                                        logger.debug(
+                                            "Failed to record attendance leave on end_room: %s",
+                                            p.attendance_id,
+                                        )
                             if ended_room.class_id:
                                 try:
                                     set_class_active_room(ended_room.class_id, None)
@@ -1032,6 +1189,289 @@ class ClassroomRoomManager:
                     )
                     continue
 
+                # WebRTC signaling relay (same room only; server stamps from_peer_id).
+                if msg_type in {"rtc_offer", "rtc_answer", "rtc_ice"}:
+                    target_peer_id = msg.get("target_peer_id")
+                    if not isinstance(target_peer_id, str) or not target_peer_id.strip():
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Missing target_peer_id."},
+                        )
+                        continue
+                    target_ws: WebSocket | None = None
+                    async with self._lock:
+                        room = self._rooms.get(code)
+                        if room is None:
+                            break
+                        target_peer = room.peers.get(target_peer_id.strip())
+                        if target_peer is not None:
+                            target_ws = target_peer.websocket
+                            room.last_activity_monotonic = time.monotonic()
+                    if target_ws is None:
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Target peer not found in room."},
+                        )
+                        continue
+                    relay_payload: dict[str, Any] = {
+                        "type": msg_type,
+                        "code": code,
+                        "from_peer_id": peer_id,
+                        "target_peer_id": target_peer_id.strip(),
+                    }
+                    if "sdp" in msg:
+                        relay_payload["sdp"] = msg["sdp"]
+                    if "candidate" in msg:
+                        relay_payload["candidate"] = msg["candidate"]
+                    await _safe_send_json(target_ws, relay_payload)
+                    continue
+
+                # Audio speaking/mute state updates.
+                if msg_type == "audio_state":
+                    mic_on = msg.get("mic_on") is True
+                    speaking = msg.get("speaking") is True
+                    denied = False
+                    participants_update: dict[str, Any] | None = None
+                    async with self._lock:
+                        room = self._rooms.get(code)
+                        if room is None:
+                            break
+                        peer_rec = room.peers.get(peer_id)
+                        if peer_rec is not None:
+                            if normalized_role == "student" and not peer_rec.mic_allowed and (mic_on or speaking):
+                                denied = True
+                            else:
+                                peer_rec.mic_on = mic_on
+                                peer_rec.speaking = speaking if mic_on else False
+                                room.last_activity_monotonic = time.monotonic()
+                                participants_update = room.participants_update_message()
+                    if denied:
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Mic permission not granted."},
+                        )
+                        continue
+                    if participants_update is not None:
+                        await self._broadcast_and_prune(
+                            code,
+                            teachers=True,
+                            students=True,
+                            message=participants_update,
+                        )
+                    continue
+
+                # Student hand raise / lower.
+                if msg_type in {"raise_hand", "lower_hand"}:
+                    if normalized_role != "student":
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Only students can raise or lower hands."},
+                        )
+                        continue
+                    participants_update = None
+                    async with self._lock:
+                        room = self._rooms.get(code)
+                        if room is None:
+                            break
+                        peer_rec = room.peers.get(peer_id)
+                        if peer_rec is not None:
+                            peer_rec.hand_raised = (msg_type == "raise_hand")
+                            room.last_activity_monotonic = time.monotonic()
+                            participants_update = room.participants_update_message()
+                    if participants_update is not None:
+                        await self._broadcast_and_prune(
+                            code,
+                            teachers=True,
+                            students=True,
+                            message=participants_update,
+                        )
+                    continue
+
+                # Teacher mic moderation.
+                if msg_type in {"grant_mic", "revoke_mic"}:
+                    if normalized_role != "teacher":
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Unauthorized"},
+                        )
+                        continue
+                    target_peer_id = msg.get("target_peer_id")
+                    if not isinstance(target_peer_id, str) or not target_peer_id.strip():
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Missing target_peer_id."},
+                        )
+                        continue
+                    participants_update = None
+                    found = False
+                    async with self._lock:
+                        room = self._rooms.get(code)
+                        if room is None:
+                            break
+                        target_peer = room.peers.get(target_peer_id.strip())
+                        if target_peer is not None:
+                            found = True
+                            if msg_type == "grant_mic":
+                                target_peer.mic_allowed = True
+                                target_peer.hand_raised = False
+                            else:
+                                target_peer.mic_allowed = False
+                                target_peer.mic_on = False
+                                target_peer.speaking = False
+                            room.last_activity_monotonic = time.monotonic()
+                            participants_update = room.participants_update_message()
+                    if not found:
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Target peer not found in room."},
+                        )
+                        continue
+                    if participants_update is not None:
+                        await self._broadcast_and_prune(
+                            code,
+                            teachers=True,
+                            students=True,
+                            message=participants_update,
+                        )
+                    continue
+
+                # Student live doubt escalation.
+                if msg_type == "raise_live_doubt":
+                    if normalized_role != "student":
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Only students can raise live doubts."},
+                        )
+                        continue
+                    raw_q = msg.get("question_text")
+                    clean_q = _normalize_optional_str(raw_q, max_len=2000)
+                    if not clean_q:
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "question_text must not be empty."},
+                        )
+                        continue
+                    ai_attempt = _normalize_optional_str(msg.get("ai_attempt"), max_len=4000)
+                    doc_id_val = _normalize_optional_str(msg.get("doc_id"), max_len=128)
+                    block_id_val = _normalize_optional_str(msg.get("block_id"), max_len=128)
+                    region_label_val = _normalize_optional_str(msg.get("region_label"), max_len=200)
+                    raw_page = msg.get("page_number")
+                    page_num = raw_page if isinstance(raw_page, int) and not isinstance(raw_page, bool) and raw_page >= 1 else None
+
+                    async with self._lock:
+                        room = self._rooms.get(code)
+                        if room is None:
+                            break
+                        room_class_id = room.class_id
+                        room.last_activity_monotonic = time.monotonic()
+
+                    doubt_item: dict[str, Any] | None = None
+                    if room_class_id:
+                        try:
+                            doubt_item = db_create_doubt(
+                                class_id=room_class_id,
+                                student_id=clean_student_id,
+                                student_name=clean_display_name or "Student",
+                                question_text=clean_q,
+                                mode="live",
+                                doc_id=doc_id_val,
+                                page_number=page_num,
+                                block_id=block_id_val,
+                                region_label=region_label_val,
+                                ai_attempt=ai_attempt,
+                            )
+                        except Exception:  # noqa: BLE001
+                            logger.debug("Failed to persist live doubt for class %s", room_class_id)
+                    if doubt_item is None:
+                        doubt_item = {
+                            "id": uuid.uuid4().hex,
+                            "class_id": room_class_id,
+                            "student_id": clean_student_id,
+                            "student_name": clean_display_name or "Student",
+                            "mode": "live",
+                            "doc_id": doc_id_val,
+                            "page_number": page_num,
+                            "block_id": block_id_val,
+                            "region_label": region_label_val,
+                            "ai_attempt": ai_attempt,
+                            "question_text": clean_q,
+                            "status": "open",
+                            "reply_text": None,
+                            "created_at": _utc_now_iso(),
+                            "replied_at": None,
+                        }
+
+                    async with self._lock:
+                        room = self._rooms.get(code)
+                        if room is not None:
+                            room.live_doubts.insert(0, doubt_item)
+
+                    await self._broadcast_and_prune(
+                        code,
+                        teachers=True,
+                        message={"type": "live_doubt_raised", "code": code, "doubt": doubt_item},
+                    )
+                    await _safe_send_json(
+                        websocket,
+                        {"type": "live_doubt_ack", "code": code, "doubt": doubt_item},
+                    )
+                    continue
+
+                # Teacher resolve live doubt.
+                if msg_type == "resolve_live_doubt":
+                    if normalized_role != "teacher":
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Unauthorized"},
+                        )
+                        continue
+                    doubt_id_val = _normalize_optional_str(msg.get("doubt_id"), max_len=128)
+                    if not doubt_id_val:
+                        await _safe_send_json(
+                            websocket,
+                            {"type": "error", "message": "Missing doubt_id."},
+                        )
+                        continue
+                    reply_text_val = _normalize_optional_str(msg.get("reply_text"), max_len=2000)
+
+                    resolved_doubt: dict[str, Any] | None = None
+                    try:
+                        resolved_doubt = db_resolve_live_doubt(doubt_id_val, reply_text=reply_text_val)
+                    except Exception:  # noqa: BLE001
+                        logger.debug("Failed to persist doubt resolve for %s", doubt_id_val)
+
+                    now_iso = _utc_now_iso()
+                    async with self._lock:
+                        room = self._rooms.get(code)
+                        if room is None:
+                            break
+                        room.last_activity_monotonic = time.monotonic()
+                        for idx, existing in enumerate(room.live_doubts):
+                            if existing.get("id") == doubt_id_val:
+                                updated_entry = resolved_doubt or {
+                                    **existing,
+                                    "status": "answered",
+                                    "reply_text": reply_text_val if reply_text_val is not None else existing.get("reply_text"),
+                                    "replied_at": now_iso,
+                                }
+                                room.live_doubts[idx] = updated_entry
+                                resolved_doubt = updated_entry
+                                break
+
+                    await self._broadcast_and_prune(
+                        code,
+                        teachers=True,
+                        students=True,
+                        message={
+                            "type": "live_doubt_resolved",
+                            "code": code,
+                            "doubt_id": doubt_id_val,
+                            "doubt": resolved_doubt,
+                            "reply_text": reply_text_val,
+                        },
+                    )
+                    continue
+
                 await _safe_send_json(
                     websocket,
                     {"type": "error", "message": f"Unknown message type: {msg_type}"},
@@ -1044,9 +1484,15 @@ class ClassroomRoomManager:
         finally:
             if not room_ended_by_this_socket:
                 notify_tally: dict[str, Any] | None = None
+                participants_leave_msg: dict[str, Any] | None = None
+                leave_attendance_id: str | None = None
                 async with self._lock:
                     room = self._rooms.get(code)
                     if room is not None:
+                        removed_peer = room.peers.pop(peer_id, None)
+                        if removed_peer is not None:
+                            leave_attendance_id = removed_peer.attendance_id
+                            participants_leave_msg = room.participants_update_message()
                         if normalized_role == "teacher":
                             room.teacher_sockets.pop(conn_id, None)
                         else:
@@ -1054,11 +1500,23 @@ class ClassroomRoomManager:
                             room.quiz_answered_conn_ids.discard(conn_id)
                             if removed and room.teacher_sockets:
                                 notify_tally = room.tally_update_message()
+                if leave_attendance_id:
+                    try:
+                        record_attendance_leave(leave_attendance_id)
+                    except Exception:  # noqa: BLE001
+                        logger.debug("Failed to record attendance leave: %s", leave_attendance_id)
                 if notify_tally is not None:
                     await self._broadcast_and_prune(
                         code,
                         teachers=True,
                         message=notify_tally,
+                    )
+                if participants_leave_msg is not None:
+                    await self._broadcast_and_prune(
+                        code,
+                        teachers=True,
+                        students=True,
+                        message=participants_leave_msg,
                     )
 
 
@@ -1130,11 +1588,15 @@ async def classroom_websocket_endpoint(
     code: str,
     role: str = Query(default="student"),
     token: str | None = Query(default=None),
+    student_id: str | None = Query(default=None),
+    display_name: str | None = Query(default=None),
 ) -> None:
-    """Bidirectional WebSocket sync endpoint for teacher and anonymous student clients."""
+    """Bidirectional WebSocket sync endpoint for teacher and student clients."""
     await get_room_manager().handle_websocket(
         websocket=websocket,
         code=code,
         role=role,
         token=token,
+        student_id=student_id,
+        display_name=display_name,
     )

@@ -54,6 +54,10 @@ interface TextbookPageViewProps {
   externalMathNodePath?: string | null;
   externalMathSyncTick?: number;
   onMathTreeStateChange?: (equationId: string | null, nodePath: string | null) => void;
+  isTeacherHosting?: boolean;
+  activeSectionBlockId?: string | null;
+  isStudentFollowing?: boolean;
+  onTeachBlock?: (blockId: string, title: string, figureId?: string | null) => void;
 }
 
 function getFallbackLang(
@@ -93,6 +97,10 @@ export function TextbookPageView({
   externalMathNodePath,
   externalMathSyncTick,
   onMathTreeStateChange,
+  isTeacherHosting = false,
+  activeSectionBlockId = null,
+  isStudentFollowing = false,
+  onTeachBlock,
 }: TextbookPageViewProps) {
   const [pageZoom, setPageZoom] = useState(1);
   const [invertPage, setInvertPage] = useState(false);
@@ -613,6 +621,42 @@ export function TextbookPageView({
                       lang={lang}
                       showWarnings={false}
                     />
+                    {isTeacherHosting && onTeachBlock && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onTeachBlock(block.block_id, headline, block.block_id);
+                        }}
+                        aria-label={
+                          activeSectionBlockId === block.block_id
+                            ? lang === "hi"
+                              ? `सिखा रहे हैं: ${headline}`
+                              : `Teaching: ${headline}`
+                            : lang === "hi"
+                              ? `यह अनुभाग पढ़ाएँ: ${headline}`
+                              : `Teach This Section: ${headline}`
+                        }
+                        className={`min-h-7 px-2 lms-control border text-[11px] font-bold mono-data ${
+                          activeSectionBlockId === block.block_id
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                        }`}
+                      >
+                        {activeSectionBlockId === block.block_id
+                          ? lang === "hi"
+                            ? "सिखा रहे हैं"
+                            : "Teaching"
+                          : lang === "hi"
+                            ? "यह अनुभाग पढ़ाएँ"
+                            : "Teach This Section"}
+                      </button>
+                    )}
+                    {!isTeacherHosting && isStudentFollowing && activeSectionBlockId === block.block_id && (
+                      <span className="lms-pill px-2 py-0.5 text-[11px] font-bold bg-[var(--accent)] text-[var(--accent-ink)]">
+                        {lang === "hi" ? "शिक्षक समझा रहे हैं" : "Teacher is explaining this section"}
+                      </span>
+                    )}
                   </div>
 
                   {cropUrl ? (

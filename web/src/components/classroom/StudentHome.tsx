@@ -51,7 +51,11 @@ interface StudentHomeProps {
   onChangeLang: (lang: LanguageCode) => void;
   onSelectVisionProfile: (id: VisionProfileId) => void;
   onToggleScreenReaderMode: () => void;
-  onJoinLiveRoom: (code: string, serverBaseUrl?: string | null) => Promise<boolean>;
+  onJoinLiveRoom: (
+    code: string,
+    serverBaseUrl?: string | null,
+    identity?: { studentId?: string | null; displayName?: string | null }
+  ) => Promise<boolean>;
   onJoinedClass: (info: StudentJoinedClassInfo) => void;
   onOpenSelfStudy: () => void;
   onOpenStudyGuides?: () => void;
@@ -135,7 +139,10 @@ export function StudentHome({
 
       // 4-digit pure numeric input joins a live room directly
       if (/^\d{4}$/.test(trimmedRaw) && isValidRoomCode(numericOnly)) {
-        const ok = await onJoinLiveRoom(numericOnly, serverBaseUrl);
+        const ok = await onJoinLiveRoom(numericOnly, serverBaseUrl, {
+          studentId: clientUuid,
+          displayName: cleanName,
+        });
         if (!ok) {
           const msg = isHi
             ? `लाइव रूम ${numericOnly} नहीं मिला या समाप्त हो चुका है।`
@@ -173,7 +180,10 @@ export function StudentHome({
       announceToScreenReader(joinedText, "polite");
 
       if (joined.active_room_code) {
-        await onJoinLiveRoom(joined.active_room_code, serverBaseUrl);
+        await onJoinLiveRoom(joined.active_room_code, serverBaseUrl, {
+          studentId: clientUuid,
+          displayName: cleanName,
+        });
       }
 
       onJoinedClass({

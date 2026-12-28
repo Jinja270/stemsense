@@ -194,6 +194,69 @@ export interface StudentWorkItem {
   latest_submission: SubmissionRecord | null;
 }
 
+export type AttendanceStatus = "present" | "late" | "excused" | "absent";
+
+export interface AttendanceSession {
+  session_id: string;
+  room_code: string;
+  started_at: string;
+  student_count: number;
+}
+
+export interface AttendanceLog {
+  id: string;
+  class_id: string;
+  session_id: string;
+  room_code: string;
+  student_id: string;
+  student_name: string;
+  joined_at: string;
+  left_at: string | null;
+  duration_sec: number | null;
+  status: AttendanceStatus;
+}
+
+export interface AttendanceResponse {
+  class_id: string;
+  sessions: AttendanceSession[];
+  logs: AttendanceLog[];
+  summary: {
+    total_sessions: number;
+    unique_students: number;
+    avg_duration_sec: number;
+  };
+}
+
+export interface LiveDoubtItem {
+  id: string;
+  class_id: string | null;
+  student_id: string;
+  student_name: string;
+  mode: "live" | "async";
+  doc_id: string | null;
+  page_number: number | null;
+  block_id: string | null;
+  region_label: string | null;
+  ai_attempt: string | null;
+  question_text: string;
+  status: "open" | "answered";
+  reply_text: string | null;
+  created_at: string;
+  replied_at: string | null;
+}
+
+export interface CreateDoubtPayload {
+  student_id: string;
+  student_name: string;
+  question_text: string;
+  mode?: "live" | "async";
+  doc_id?: string | null;
+  page_number?: number | null;
+  block_id?: string | null;
+  region_label?: string | null;
+  ai_attempt?: string | null;
+}
+
 export class LmsApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -655,4 +718,119 @@ export async function listStudentWork(
   }
   const data = (await res.json()) as { items?: StudentWorkItem[] };
   return Array.isArray(data.items) ? data.items : [];
+}
+
+export async function getClassAttendance(
+  classId: string,
+  options?: { sessionId?: string | null; serverBaseUrl?: string | null }
+): Promise<AttendanceResponse> {
+  const qs = options?.sessionId ? `?session_id=${encodeURIComponent(options.sessionId)}` : "";
+  const path = `/api/v1/classes/${encodeURIComponent(classId)}/attendance${qs}`;
+  const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load attendance (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as AttendanceResponse;
+}
+
+export async function updateAttendanceStatus(
+  attendanceId: string,
+  status: AttendanceStatus,
+  serverBaseUrl?: string | null
+): Promise<AttendanceLog> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/attendance/${encodeURIComponent(attendanceId)}`, serverBaseUrl),
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to update attendance (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as AttendanceLog;
+}
+
+export function getAttendanceCsvUrl(classId: string, serverBaseUrl?: string | null): string {
+  return buildApiUrl(
+    `/api/v1/classes/${encodeURIComponent(classId)}/attendance.csv`,
+    serverBaseUrl
+  );
+}
+
+export async function createClassDoubt(
+  classId: string,
+  payload: CreateDoubtPayload,
+  serverBaseUrl?: string | null
+): Promise<LiveDoubtItem> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/doubts`, serverBaseUrl),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to raise doubt (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as LiveDoubtItem;
+}
+
+export async function listClassDoubts(
+  classId: string,
+  options?: { status?: "open" | "answered"; mode?: "live" | "async"; serverBaseUrl?: string | null }
+): Promise<LiveDoubtItem[]> {
+  const params = new URLSearchParams();
+  if (options?.status) params.set("status", options.status);
+  if (options?.mode) params.set("mode", options.mode);
+  const qs = params.toString();
+  const path = `/api/v1/classes/${encodeURIComponent(classId)}/doubts${qs ? `?${qs}` : ""}`;
+  const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load doubts (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { doubts?: LiveDoubtItem[] };
+  return Array.isArray(data.doubts) ? data.doubts : [];
+}
+
+export async function resolveClassDoubt(
+  doubtId: string,
+  replyText?: string | null,
+  serverBaseUrl?: string | null
+): Promise<LiveDoubtItem> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/doubts/${encodeURIComponent(doubtId)}/resolve`, serverBaseUrl),
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reply_text: replyText ?? null }),
+    }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to resolve doubt (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as LiveDoubtItem;
 }

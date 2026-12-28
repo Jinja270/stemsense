@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { AttendancePanel } from "@/components/classroom/AttendancePanel";
 import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
 import { GradebookPanel } from "@/components/classroom/GradebookPanel";
 import {
@@ -71,6 +72,7 @@ export function TeacherDashboard({
 }: TeacherDashboardProps) {
   const isHi = lang === "hi";
   const [activeTab, setActiveTab] = useState<TeacherTab>("classes");
+  const [gradebookSubTab, setGradebookSubTab] = useState<"grades" | "attendance">("grades");
   const [classes, setClasses] = useState<ClassRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -726,7 +728,45 @@ export function TeacherDashboard({
           )}
 
           {activeTab === "gradebook" && (
-            <GradebookPanel lang={lang} classes={classes} />
+            <div className="space-y-4">
+              <div
+                role="tablist"
+                aria-label={isHi ? "ग्रेडबुक अनुभाग" : "Gradebook sections"}
+                className="inline-flex lms-control overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 gap-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={gradebookSubTab === "grades"}
+                  onClick={() => setGradebookSubTab("grades")}
+                  className={`min-h-8 px-3.5 lms-control text-xs font-bold ${
+                    gradebookSubTab === "grades"
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  {isHi ? "ग्रेड" : "Grades"}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={gradebookSubTab === "attendance"}
+                  onClick={() => setGradebookSubTab("attendance")}
+                  className={`min-h-8 px-3.5 lms-control text-xs font-bold ${
+                    gradebookSubTab === "attendance"
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  {isHi ? "उपस्थिति" : "Attendance"}
+                </button>
+              </div>
+              {gradebookSubTab === "grades" ? (
+                <GradebookPanel lang={lang} classes={classes} />
+              ) : (
+                <AttendancePanel lang={lang} classes={classes} />
+              )}
+            </div>
           )}
 
           {activeTab === "doubts" && (

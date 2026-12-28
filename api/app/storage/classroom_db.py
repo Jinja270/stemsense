@@ -952,7 +952,17 @@ def get_class_gradebook(
             return None
 
         enrollment_rows = conn.execute(
-            "SELECT student_id, student_name, joined_at FROM enrollments WHERE class_id = ? ORDER BY student_name ASC",
+            """
+            SELECT
+                e.student_id,
+                e.student_name,
+                e.joined_at,
+                (SELECT COUNT(*) FROM attendance_logs a
+                 WHERE a.class_id = e.class_id AND a.student_id = e.student_id) AS attendance_count
+            FROM enrollments e
+            WHERE e.class_id = ?
+            ORDER BY e.student_name ASC
+            """,
             (class_id,),
         ).fetchall()
         students_by_id: dict[str, dict[str, Any]] = {
@@ -960,6 +970,7 @@ def get_class_gradebook(
                 "student_id": r["student_id"],
                 "student_name": r["student_name"],
                 "joined_at": r["joined_at"],
+                "attendance_count": int(r["attendance_count"]),
             }
             for r in enrollment_rows
         }
@@ -1183,3 +1194,318 @@ def list_student_work(
                 )
 
         return {"student_id": student_id, "items": work_items}
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: Attendance Logs & Live/Async Doubts
+# ---------------------------------------------------------------------------
+
+VALID_ATTENDANCE_STATUSES = {"present", "late", "excused", "absent"}
+VALID_DOUBT_MODES = {"live", "async"}
+VALID_DOUBT_STATUSES = {"open", "answered"}
+
+
+def _serialize_attendance_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "class_id": row["class_id"],
+        "session_id": row["session_id"],
+        "room_code": row["room_code"],
+        "student_id": row["student_id"],
+        "student_name": row["student_name"],
+        "joined_at": row["joined_at"],
+        "left_at": row["left_at"],
+        "duration_sec": int(row["duration_sec"] or 0),
+        "status": row["status"] or "present",
+    }
+
+
+def _serialize_doubt_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "class_id": row["class_id"],
+        "student_id": row["student_id"],
+        "student_name": row["student_name"],
+        "mode": row["mode"],
+        "doc_id": row["doc_id"],
+        "page_number": row["page_number"],
+        "block_id": row["block_id"],
+        "region_label": row["region_label"],
+        "ai_attempt": row["ai_attempt"],
+        "question_text": row["question_text"],
+        "status": row["status"],
+        "reply_text": row["reply_text"],
+        "created_at": row["created_at"],
+        "replied_at": row["replied_at"],
+    }
+
+
+def record_attendance_join(
+    *,
+    class_id: str,
+    session_id: str,
+    room_code: str,
+    student_id: str,
+    student_name: str,
+    db_path: Path | None = None,
+) -> str | None:
+    """Insert a live attendance join row and return attendance_id (None if class missing)."""
+    init_classroom_db(db_path)
+    attendance_id = uuid.uuid4().hex
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        conn.execute(
+            """
+            INSERT INTO attendance_logs (
+                id, class_id, session_id, room_code, student_id, student_name,
+                joined_at, left_at, duration_sec, status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 'present')
+            """,
+            (attendance_id, class_id, session_id, room_code, student_id, student_name, now),
+        )
+    return attendance_id
+
+
+def record_attendance_leave(
+    attendance_id: str | None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Set left_at and compute non-negative duration_sec from joined_at."""
+    if not attendance_id:
+        return None
+    init_classroom_db(db_path)
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    with _classroom_conn(db_path) as conn:
+        existing = conn.execute(
+            "SELECT * FROM attendance_logs WHERE id = ?",
+            (attendance_id,),
+        ).fetchone()
+        if existing is None:
+            return None
+        duration_sec = 0
+        joined_raw = existing["joined_at"]
+        if isinstance(joined_raw, str) and joined_raw:
+            try:
+                joined_dt = datetime.fromisoformat(joined_raw.replace("Z", "+00:00"))
+                if joined_dt.tzinfo is None:
+                    joined_dt = joined_dt.replace(tzinfo=timezone.utc)
+                duration_sec = max(0, int((now_dt - joined_dt).total_seconds()))
+            except ValueError:
+                duration_sec = 0
+        conn.execute(
+            "UPDATE attendance_logs SET left_at = ?, duration_sec = ? WHERE id = ?",
+            (now_iso, duration_sec, attendance_id),
+        )
+        row = conn.execute(
+            "SELECT * FROM attendance_logs WHERE id = ?",
+            (attendance_id,),
+        ).fetchone()
+        return _serialize_attendance_row(row)
+
+
+def update_attendance_status(
+    attendance_id: str,
+    status_value: str,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Update an attendance row's status (present/late/excused/absent)."""
+    if status_value not in VALID_ATTENDANCE_STATUSES:
+        raise ValueError(f"Invalid attendance status: {status_value}")
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        existing = conn.execute(
+            "SELECT id FROM attendance_logs WHERE id = ?",
+            (attendance_id,),
+        ).fetchone()
+        if existing is None:
+            return None
+        conn.execute(
+            "UPDATE attendance_logs SET status = ? WHERE id = ?",
+            (status_value, attendance_id),
+        )
+        row = conn.execute(
+            "SELECT * FROM attendance_logs WHERE id = ?",
+            (attendance_id,),
+        ).fetchone()
+        return _serialize_attendance_row(row)
+
+
+def list_class_attendance(
+    class_id: str,
+    *,
+    session_id: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Return sessions, attendance logs, and summary KPIs for a class."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+
+        all_rows = conn.execute(
+            "SELECT * FROM attendance_logs WHERE class_id = ? ORDER BY joined_at DESC",
+            (class_id,),
+        ).fetchall()
+
+        sessions_map: dict[str, dict[str, Any]] = {}
+        for r in all_rows:
+            sess = r["session_id"] or r["room_code"] or "unknown"
+            bucket = sessions_map.get(sess)
+            if bucket is None:
+                bucket = {
+                    "session_id": sess,
+                    "room_code": r["room_code"],
+                    "started_at": r["joined_at"],
+                    "student_ids": set(),
+                }
+                sessions_map[sess] = bucket
+            else:
+                if r["joined_at"] and (not bucket["started_at"] or r["joined_at"] < bucket["started_at"]):
+                    bucket["started_at"] = r["joined_at"]
+            bucket["student_ids"].add(r["student_id"])
+
+        sessions = [
+            {
+                "session_id": s["session_id"],
+                "room_code": s["room_code"],
+                "started_at": s["started_at"],
+                "student_count": len(s["student_ids"]),
+            }
+            for s in sorted(
+                sessions_map.values(),
+                key=lambda item: item["started_at"] or "",
+                reverse=True,
+            )
+        ]
+
+        filtered_rows = (
+            [r for r in all_rows if r["session_id"] == session_id]
+            if session_id
+            else all_rows
+        )
+        logs = [_serialize_attendance_row(r) for r in filtered_rows]
+        unique_students = len({log["student_id"] for log in logs})
+        avg_duration_sec = (
+            round(sum(log["duration_sec"] for log in logs) / len(logs))
+            if logs
+            else 0
+        )
+
+        return {
+            "class_id": class_id,
+            "sessions": sessions,
+            "logs": logs,
+            "summary": {
+                "total_sessions": len(sessions),
+                "unique_students": unique_students,
+                "avg_duration_sec": int(avg_duration_sec),
+            },
+        }
+
+
+def create_doubt(
+    *,
+    class_id: str,
+    student_id: str | None,
+    student_name: str | None,
+    question_text: str,
+    mode: str = "live",
+    doc_id: str | None = None,
+    page_number: int | None = None,
+    block_id: str | None = None,
+    region_label: str | None = None,
+    ai_attempt: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Create a persistent doubt row for a class. Returns None if class missing."""
+    if mode not in VALID_DOUBT_MODES:
+        raise ValueError(f"Invalid doubt mode: {mode}")
+    init_classroom_db(db_path)
+    doubt_id = uuid.uuid4().hex
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        conn.execute(
+            """
+            INSERT INTO doubts (
+                id, class_id, student_id, student_name, mode, doc_id, page_number,
+                block_id, region_label, ai_attempt, question_text, question_audio_path,
+                status, reply_text, reply_audio_path, synced, created_at, replied_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'open', NULL, NULL, 1, ?, NULL)
+            """,
+            (
+                doubt_id,
+                class_id,
+                student_id,
+                student_name,
+                mode,
+                doc_id,
+                page_number,
+                block_id,
+                region_label,
+                ai_attempt,
+                question_text,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM doubts WHERE id = ?", (doubt_id,)).fetchone()
+        return _serialize_doubt_row(row)
+
+
+def list_class_doubts(
+    class_id: str,
+    *,
+    status_filter: str | None = None,
+    mode_filter: str | None = None,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]] | None:
+    """List doubts for a class newest first. Returns None if class missing."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if cls_row is None:
+            return None
+        clauses = ["class_id = ?"]
+        params: list[Any] = [class_id]
+        if status_filter in VALID_DOUBT_STATUSES:
+            clauses.append("status = ?")
+            params.append(status_filter)
+        if mode_filter in VALID_DOUBT_MODES:
+            clauses.append("mode = ?")
+            params.append(mode_filter)
+        rows = conn.execute(
+            f"SELECT * FROM doubts WHERE {' AND '.join(clauses)} ORDER BY created_at DESC",
+            tuple(params),
+        ).fetchall()
+        return [_serialize_doubt_row(r) for r in rows]
+
+
+def resolve_live_doubt(
+    doubt_id: str,
+    *,
+    reply_text: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Mark a doubt as answered with optional reply_text and replied_at timestamp."""
+    init_classroom_db(db_path)
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        existing = conn.execute("SELECT * FROM doubts WHERE id = ?", (doubt_id,)).fetchone()
+        if existing is None:
+            return None
+        next_reply = existing["reply_text"] if reply_text is None else reply_text
+        conn.execute(
+            "UPDATE doubts SET status = 'answered', reply_text = ?, replied_at = ? WHERE id = ?",
+            (next_reply, now, doubt_id),
+        )
+        row = conn.execute("SELECT * FROM doubts WHERE id = ?", (doubt_id,)).fetchone()
+        return _serialize_doubt_row(row)

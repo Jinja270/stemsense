@@ -5,6 +5,8 @@ import type { ClassroomConnectionStatus } from "@/components/ClassroomModal";
 import type { QuizQuestionItem } from "@/components/StudyDialogs";
 import {
   type ClassroomSocketHandle,
+  type ClientWsMessage,
+  type ParticipantInfo,
   type PushedQuiz,
   type RoomRole,
   type RoomState,
@@ -21,7 +23,7 @@ import {
   sanitizeRoomCode,
   statesEqual,
 } from "@/lib/classroomSync";
-import type { CustomQuizRecord } from "@/lib/lmsClient";
+import type { CustomQuizRecord, LiveDoubtItem } from "@/lib/lmsClient";
 import type { LanguageCode, StudyLanguageCode } from "@/types/stemsense";
 
 const EMPTY_TALLY: RoomTally = {
@@ -70,6 +72,15 @@ export function useClassroomSync({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [queuedQuizCount, setQueuedQuizCount] = useState(0);
   const [queuedQuizIndex, setQueuedQuizIndex] = useState(0);
+  const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
+  const [liveDoubts, setLiveDoubts] = useState<LiveDoubtItem[]>([]);
+  const [myPeerId, setMyPeerId] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const [activeSectionTitle, setActiveSectionTitle] = useState<string | null>(null);
+  const [activeClassId, setActiveClassId] = useState<string | null>(null);
+
+  const signalListenerRef = useRef<((msg: ServerWsMessage) => void) | null>(null);
 
   const socketRef = useRef<ClassroomSocketHandle | null>(null);
   const roleRef = useRef<RoomRole | null>(null);
@@ -155,6 +166,13 @@ export function useClassroomSync({
     quizBatchRef.current = { context: "", questions: [], nextIdx: 0 };
     setQueuedQuizCount(0);
     setQueuedQuizIndex(0);
+    setParticipants([]);
+    setLiveDoubts([]);
+    setMyPeerId(null);
+    setSessionId(null);
+    setActiveBlockId(null);
+    setActiveSectionTitle(null);
+    setActiveClassId(null);
   }, [disconnectSocket]);
 
   // Clean up socket on unmount
@@ -171,11 +189,21 @@ export function useClassroomSync({
       switch (msg.type) {
         case "state_sync": {
           setTally((prev) => ({ ...prev, student_count: msg.student_count }));
+          if (msg.peer_id) setMyPeerId(msg.peer_id);
+          if (msg.session_id) setSessionId(msg.session_id);
+          if (Array.isArray(msg.participants)) setParticipants(msg.participants);
+          if (Array.isArray(msg.live_doubts)) setLiveDoubts(msg.live_doubts);
           if (roleRef.current !== "student") {
             return;
           }
           if (msg.state.pushed_quiz) {
             setActivePushedQuiz(msg.state.pushed_quiz);
+          }
+          if (msg.state.active_block_id !== undefined) {
+            setActiveBlockId(msg.state.active_block_id ?? null);
+          }
+          if (msg.state.active_section_title !== undefined) {
+            setActiveSectionTitle(msg.state.active_section_title ?? null);
           }
           if (studentFollowingRef.current) {
             const desc = describeRoomStateChange(
@@ -239,6 +267,57 @@ export function useClassroomSync({
           setErrorMessage(msg.message);
           break;
         }
+        case "welcome": {
+          setMyPeerId(msg.peer_id);
+          setSessionId(msg.session_id);
+          setParticipants(Array.isArray(msg.participants) ? msg.participants : []);
+          setLiveDoubts(Array.isArray(msg.live_doubts) ? msg.live_doubts : []);
+          break;
+        }
+        case "participants_update": {
+          setParticipants(Array.isArray(msg.participants) ? msg.participants : []);
+          break;
+        }
+        case "live_doubt_raised": {
+          setLiveDoubts((prev) =>
+            prev.some((d) => d.id === msg.doubt.id) ? prev : [msg.doubt, ...prev]
+          );
+          if (roleRef.current === "teacher") {
+            const note = isHi
+              ? `${msg.doubt.student_name} ने एक प्रश्न पूछा।`
+              : `${msg.doubt.student_name} raised a live doubt.`;
+            setStudentLiveAnnouncement(note);
+            onNoticeRef.current?.(note);
+          }
+          break;
+        }
+        case "live_doubt_ack": {
+          setLiveDoubts((prev) =>
+            prev.some((d) => d.id === msg.doubt.id) ? prev : [msg.doubt, ...prev]
+          );
+          break;
+        }
+        case "live_doubt_resolved": {
+          setLiveDoubts((prev) =>
+            prev.map((d) =>
+              d.id === msg.doubt_id
+                ? msg.doubt ?? { ...d, status: "answered", reply_text: msg.reply_text ?? d.reply_text }
+                : d
+            )
+          );
+          if (roleRef.current === "student") {
+            setStudentLiveAnnouncement(
+              isHi ? "शिक्षक ने आपके प्रश्न का उत्तर दिया।" : "Teacher answered a live doubt."
+            );
+          }
+          break;
+        }
+        case "rtc_offer":
+        case "rtc_answer":
+        case "rtc_ice": {
+          signalListenerRef.current?.(msg);
+          break;
+        }
         default:
           break;
       }
@@ -247,7 +326,13 @@ export function useClassroomSync({
   );
 
   const openSocket = useCallback(
-    (code: string, nextRole: RoomRole, token?: string | null, serverBaseUrl?: string | null) => {
+    (
+      code: string,
+      nextRole: RoomRole,
+      token?: string | null,
+      serverBaseUrl?: string | null,
+      identity?: { studentId?: string | null; displayName?: string | null }
+    ) => {
       disconnectSocket();
       socketRef.current = connectClassroomSocket(code, nextRole, token ?? null, {
         onStatusChange: (status) => {
@@ -277,7 +362,7 @@ export function useClassroomSync({
             setModalOpen(true);
           }
         },
-      }, serverBaseUrl);
+      }, serverBaseUrl, identity);
     },
     [disconnectSocket, handleServerMessage, resetRoomState]
   );
@@ -290,6 +375,7 @@ export function useClassroomSync({
       setRole("teacher");
       roleRef.current = "teacher";
       setRoomCode(created.code);
+      setActiveClassId(options?.classId ?? null);
       setLanEnabled(created.lan_enabled);
       setJoinUrl(buildLocalJoinUrl(created.code, created.join_url));
       setTally({
@@ -322,7 +408,11 @@ export function useClassroomSync({
   }, [openSocket]);
 
   const joinRoomAsStudent = useCallback(
-    async (rawCode: string, serverBaseUrl?: string | null) => {
+    async (
+      rawCode: string,
+      serverBaseUrl?: string | null,
+      identity?: { studentId?: string | null; displayName?: string | null }
+    ) => {
       const code = sanitizeRoomCode(rawCode);
       const isHi = langRef.current === "hi";
       if (!isValidRoomCode(code)) {
@@ -354,10 +444,12 @@ export function useClassroomSync({
           quiz_correct_count: status.quiz_correct_count,
         });
         setActivePushedQuiz(status.state.pushed_quiz ?? null);
+        setActiveBlockId(status.state.active_block_id ?? null);
+        setActiveSectionTitle(status.state.active_section_title ?? null);
         lastAppliedStateRef.current = status.state;
         onApplyTeacherStateRef.current(status.state);
         setModalOpen(false);
-        openSocket(status.code, "student", null, serverBaseUrl);
+        openSocket(status.code, "student", null, serverBaseUrl, identity);
         const joinedMsg = isHi
           ? `कमरा ${status.code} से जुड़ गए। शिक्षक का अनुसरण चालू है।`
           : `Joined room ${status.code}. Following teacher.`;
@@ -661,6 +753,70 @@ export function useClassroomSync({
     });
   }, []);
 
+  const sendSignalMessage = useCallback((msg: ClientWsMessage): boolean => {
+    if (!socketRef.current) return false;
+    return socketRef.current.send(msg);
+  }, []);
+
+  const subscribeSignal = useCallback((fn: ((msg: ServerWsMessage) => void) | null) => {
+    signalListenerRef.current = fn;
+  }, []);
+
+  const toggleRaiseHand = useCallback((raised?: boolean) => {
+    if (roleRef.current !== "student" || !socketRef.current) return;
+    const me = participants.find((p) => p.peer_id === myPeerId);
+    const next = raised !== undefined ? raised : !me?.hand_raised;
+    socketRef.current.send({ type: next ? "raise_hand" : "lower_hand" });
+  }, [participants, myPeerId]);
+
+  const grantStudentMic = useCallback((targetPeerId: string) => {
+    if (roleRef.current !== "teacher" || !socketRef.current) return;
+    socketRef.current.send({ type: "grant_mic", target_peer_id: targetPeerId });
+  }, []);
+
+  const revokeStudentMic = useCallback((targetPeerId: string) => {
+    if (roleRef.current !== "teacher" || !socketRef.current) return;
+    socketRef.current.send({ type: "revoke_mic", target_peer_id: targetPeerId });
+  }, []);
+
+  const raiseLiveDoubt = useCallback((payload: {
+    question_text: string;
+    ai_attempt?: string | null;
+    doc_id?: string | null;
+    page_number?: number | null;
+    block_id?: string | null;
+    region_label?: string | null;
+  }) => {
+    if (!socketRef.current) return false;
+    return socketRef.current.send({
+      type: "raise_live_doubt",
+      ...payload,
+    });
+  }, []);
+
+  const resolveLiveDoubt = useCallback((doubtId: string, replyText?: string | null) => {
+    if (roleRef.current !== "teacher" || !socketRef.current) return false;
+    return socketRef.current.send({
+      type: "resolve_live_doubt",
+      doubt_id: doubtId,
+      reply_text: replyText ?? null,
+    });
+  }, []);
+
+  const broadcastActiveSection = useCallback((blockId: string | null, sectionTitle: string | null, figureId?: string | null) => {
+    setActiveBlockId(blockId);
+    setActiveSectionTitle(sectionTitle);
+    if (roleRef.current !== "teacher" || !socketRef.current) return false;
+    const patch: SyncStatePayload = {
+      ...teacherSnapshotRef.current,
+      active_block_id: blockId,
+      active_section_title: sectionTitle,
+      ...(figureId !== undefined ? { active_figure_id: figureId } : {}),
+    };
+    lastSentStateRef.current = patch;
+    return socketRef.current.send({ type: "sync_state", payload: patch });
+  }, []);
+
   const openActivePushedQuiz = useCallback(() => {
     if (activePushedQuiz) {
       onOpenPushedQuizRef.current(activePushedQuiz);
@@ -676,6 +832,13 @@ export function useClassroomSync({
     closeModal: () => setModalOpen(false),
     role,
     roomCode,
+    activeClassId,
+    myPeerId,
+    sessionId,
+    participants,
+    liveDoubts,
+    activeBlockId,
+    activeSectionTitle,
     joinUrl,
     lanEnabled,
     connectionStatus,
@@ -700,6 +863,14 @@ export function useClassroomSync({
     requestRepeat,
     submitQuizAnswer,
     openActivePushedQuiz,
+    sendSignalMessage,
+    subscribeSignal,
+    toggleRaiseHand,
+    grantStudentMic,
+    revokeStudentMic,
+    raiseLiveDoubt,
+    resolveLiveDoubt,
+    broadcastActiveSection,
     clearError: () => setErrorMessage(null),
   };
 }
