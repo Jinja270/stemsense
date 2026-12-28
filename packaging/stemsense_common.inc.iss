@@ -37,6 +37,7 @@ Source: "..\api\*"; DestDir: "{app}\api"; Flags: ignoreversion recursesubdirs; E
 Source: "..\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs; Excludes: "node_modules,node_modules\*,.next,.next\*,test-results,test-results\*,playwright-report,playwright-report\*,.env,.env.*,*.log,tsconfig.tsbuildinfo"
 Source: "..\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesubdirs; Excludes: "__pycache__,__pycache__\*,*.pyc,*.pyo,bench_fixtures,bench_fixtures\*,.env,.env.*,*.log"
 Source: "..\data\openstax_chapters\*"; DestDir: "{app}\data\openstax_chapters"; Flags: ignoreversion recursesubdirs; Excludes: "*.log,.env,.env.*"
+Source: "..\data\cloud_public_config.json"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\extensions\*"; DestDir: "{app}\extensions"; Flags: ignoreversion recursesubdirs; Excludes: "__pycache__,__pycache__\*,*.pyc,*.pyo,node_modules,node_modules\*,.env,.env.*,*.log"
 Source: "..\docs\NVDA_JAWS_GUIDE.md"; DestDir: "{app}\docs"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\assets\stemsense.ico"; DestDir: "{app}\assets"; Flags: ignoreversion

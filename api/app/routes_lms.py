@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
+import json
 import os
 from pathlib import Path
 import secrets
@@ -191,17 +193,101 @@ class BulkRosterRequest(BaseModel):
     entries: list[RosterStudentEntry] = Field(..., min_length=1, max_length=500)
 
 
+def _is_safe_public_supabase_key(key: str | None) -> bool:
+    if not key:
+        return False
+    cleaned = key.strip()
+    if not cleaned or "service_role" in cleaned.lower():
+        return False
+    if cleaned.count(".") == 2:
+        try:
+            payload_b64 = cleaned.split(".")[1]
+            payload_b64 += "=" * (-len(payload_b64) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(payload_b64).decode("utf-8"))
+            if not isinstance(payload, dict):
+                return False
+            if str(payload.get("role", "")).lower() == "service_role":
+                return False
+            return True
+        except Exception:
+            return False
+    return cleaned.startswith("sb_publishable_")
+
+
+def _is_valid_supabase_url(url: str | None) -> bool:
+    if not url:
+        return False
+    parsed = urlparse(url.strip())
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _read_env_file_values(env_path: Path, keys: set[str]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    if not env_path.is_file():
+        return found
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            if k in keys:
+                found[k] = v.strip().strip('"').strip("'")
+    except OSError:
+        return {}
+    return found
+
+
+def _resolve_public_supabase_config() -> tuple[str | None, str | None]:
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    wanted = {"NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"}
+
+    url = os.getenv("NEXT_PUBLIC_SUPABASE_URL", "").strip()
+    key = os.getenv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "").strip()
+
+    if not url or not key:
+        for env_path in (repo_root / ".env", repo_root / "web" / ".env.local"):
+            vals = _read_env_file_values(env_path, wanted)
+            if not url and vals.get("NEXT_PUBLIC_SUPABASE_URL"):
+                url = vals["NEXT_PUBLIC_SUPABASE_URL"]
+            if not key and vals.get("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"):
+                key = vals["NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"]
+            if url and key:
+                break
+
+    if not url or not key:
+        cfg_path = repo_root / "data" / "cloud_public_config.json"
+        if cfg_path.is_file():
+            try:
+                data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    if not url and isinstance(data.get("supabase_url"), str):
+                        url = data["supabase_url"].strip()
+                    if not key and isinstance(data.get("supabase_publishable_key"), str):
+                        key = data["supabase_publishable_key"].strip()
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    safe_url = url.rstrip("/") if _is_valid_supabase_url(url) else None
+    safe_key = key if _is_safe_public_supabase_key(key) else None
+    return safe_url, safe_key
+
+
 @router.get("/edition")
 def get_edition_endpoint() -> dict[str, Any]:
-    """Return active STEMSense edition, LAN hosting state, and database readiness."""
+    """Return active STEMSense edition, LAN hosting state, public cloud config, and database readiness."""
     init_classroom_db()
     lan_enabled = is_lan_hosting_enabled()
     lan_ip = detect_local_lan_ip() if lan_enabled else None
+    supabase_url, supabase_publishable_key = _resolve_public_supabase_config()
     return {
         "edition": _resolve_edition(),
         "lan_enabled": lan_enabled,
         "lan_ip": lan_ip,
         "db_ready": True,
+        "supabase_url": supabase_url,
+        "supabase_publishable_key": supabase_publishable_key,
     }
 
 

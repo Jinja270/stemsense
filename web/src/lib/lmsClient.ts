@@ -2,6 +2,12 @@
 
 import { normalizeServerBaseUrl } from "@/lib/classroomSync";
 import { enqueueCloudSync, uploadDoubtAudioToCloud } from "@/lib/cloudSync";
+export {
+  joinCloudClassByCode,
+  listJoinedCloudClasses,
+  publishClassLiveState,
+  type JoinedCloudClass,
+} from "@/lib/cloudSync";
 import {
   mergeById,
   mergeRoster,
@@ -24,6 +30,8 @@ export interface EditionResponse {
   lan_enabled: boolean;
   lan_ip: string | null;
   db_ready: boolean;
+  supabase_url?: string | null;
+  supabase_publishable_key?: string | null;
 }
 
 export interface ProfileRecord {
@@ -48,6 +56,7 @@ export interface ClassRecord {
   subject: string;
   teacher_name: string;
   active_room_code: string | null;
+  live_server_url?: string | null;
   created_at: string;
   updated_at: string;
   enrolled_count: number;
@@ -413,6 +422,16 @@ export function getOrCreateClientUuid(): string {
   }
 }
 
+async function settleLocal<T>(promise: Promise<T>): Promise<
+  { ok: true; value: T } | { ok: false; error: unknown }
+> {
+  try {
+    return { ok: true, value: await promise };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
 export async function fetchEdition(serverBaseUrl?: string | null): Promise<EditionResponse> {
   const res = await fetch(buildApiUrl("/api/v1/edition", serverBaseUrl), {
     method: "GET",
@@ -432,6 +451,11 @@ export async function fetchEdition(serverBaseUrl?: string | null): Promise<Editi
     lan_enabled: Boolean(data.lan_enabled),
     lan_ip: typeof data.lan_ip === "string" ? data.lan_ip : null,
     db_ready: Boolean(data.db_ready),
+    supabase_url: typeof data.supabase_url === "string" ? data.supabase_url : null,
+    supabase_publishable_key:
+      typeof data.supabase_publishable_key === "string"
+        ? data.supabase_publishable_key
+        : null,
   };
 }
 
@@ -468,20 +492,30 @@ export async function updateProfile(
 }
 
 export async function listClasses(serverBaseUrl?: string | null): Promise<ClassRecord[]> {
-  const res = await fetch(buildApiUrl("/api/v1/classes", serverBaseUrl), {
-    method: "GET",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load classes (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(buildApiUrl("/api/v1/classes", serverBaseUrl), {
+          method: "GET",
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load classes (HTTP ${res.status})`)
+          );
+        }
+        const data = (await res.json()) as { classes?: ClassRecord[] };
+        return Array.isArray(data.classes) ? data.classes : [];
+      })()
+    ),
+    pullCloudClasses(),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const data = (await res.json()) as { classes?: ClassRecord[] };
-  const local = Array.isArray(data.classes) ? data.classes : [];
-  const remote = await pullCloudClasses();
-  return remote ? mergeById(local, remote) : local;
+  return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
 export async function createClass(
@@ -568,21 +602,33 @@ export async function getClassRoster(
   classId: string,
   serverBaseUrl?: string | null
 ): Promise<ClassRosterResponse> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/roster`, serverBaseUrl),
-    { method: "GET", cache: "no-store" }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load roster (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(
+          buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/roster`, serverBaseUrl),
+          { method: "GET", cache: "no-store" }
+        );
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load roster (HTTP ${res.status})`)
+          );
+        }
+        return (await res.json()) as ClassRosterResponse;
+      })()
+    ),
+    pullCloudRoster(classId),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return { class_id: classId, students: remote };
+    throw localRes.error;
   }
-  const local = (await res.json()) as ClassRosterResponse;
-  const remote = await pullCloudRoster(classId);
-  if (!remote) return local;
-  const merged = mergeRoster(local.students || [], remote);
-  return { ...local, students: merged };
+  if (!remote) return localRes.value;
+  return {
+    ...localRes.value,
+    students: mergeRoster(localRes.value.students || [], remote),
+  };
 }
 
 export async function addRosterStudent(
@@ -704,20 +750,30 @@ export async function listClassQuizzes(
   classId: string,
   serverBaseUrl?: string | null
 ): Promise<CustomQuizRecord[]> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/quizzes`, serverBaseUrl),
-    { method: "GET", cache: "no-store" }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load quizzes (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(
+          buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/quizzes`, serverBaseUrl),
+          { method: "GET", cache: "no-store" }
+        );
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load quizzes (HTTP ${res.status})`)
+          );
+        }
+        const data = (await res.json()) as { quizzes?: CustomQuizRecord[] };
+        return Array.isArray(data.quizzes) ? data.quizzes : [];
+      })()
+    ),
+    pullCloudQuizzes(classId),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const data = (await res.json()) as { quizzes?: CustomQuizRecord[] };
-  const local = Array.isArray(data.quizzes) ? data.quizzes : [];
-  const remote = await pullCloudQuizzes(classId);
-  return remote ? mergeById(local, remote) : local;
+  return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
 export async function createCustomQuiz(
@@ -772,7 +828,18 @@ export async function updateCustomQuiz(
       await parseErrorDetail(res, `Failed to update quiz (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as CustomQuizRecord;
+  const updated = (await res.json()) as CustomQuizRecord;
+  enqueueCloudSync("upsert_quiz", {
+    id: updated.id,
+    class_id: updated.class_id,
+    title: updated.title,
+    time_limit_sec: updated.time_limit_sec ?? null,
+    questions_json: updated.questions || [],
+    is_published: Boolean(updated.is_published),
+    created_at: updated.created_at,
+    updated_at: updated.updated_at,
+  });
+  return updated;
 }
 
 export async function deleteCustomQuiz(
@@ -789,27 +856,41 @@ export async function deleteCustomQuiz(
       await parseErrorDetail(res, `Failed to delete quiz (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as { deleted: boolean; id: string };
+  const deleted = (await res.json()) as { deleted: boolean; id: string };
+  if (deleted.deleted) {
+    enqueueCloudSync("delete_quiz", { id: quizId });
+  }
+  return deleted;
 }
 
 export async function listClassAssignments(
   classId: string,
   serverBaseUrl?: string | null
 ): Promise<AssignmentRecord[]> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/assignments`, serverBaseUrl),
-    { method: "GET", cache: "no-store" }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load assignments (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(
+          buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/assignments`, serverBaseUrl),
+          { method: "GET", cache: "no-store" }
+        );
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load assignments (HTTP ${res.status})`)
+          );
+        }
+        const data = (await res.json()) as { assignments?: AssignmentRecord[] };
+        return Array.isArray(data.assignments) ? data.assignments : [];
+      })()
+    ),
+    pullCloudAssignments(classId),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const data = (await res.json()) as { assignments?: AssignmentRecord[] };
-  const local = Array.isArray(data.assignments) ? data.assignments : [];
-  const remote = await pullCloudAssignments(classId);
-  return remote ? mergeById(local, remote) : local;
+  return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
 export async function createAssignment(
@@ -859,7 +940,11 @@ export async function deleteAssignment(
       await parseErrorDetail(res, `Failed to delete assignment (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as { deleted: boolean; id: string };
+  const deleted = (await res.json()) as { deleted: boolean; id: string };
+  if (deleted.deleted) {
+    enqueueCloudSync("delete_assignment", { id: assignmentId });
+  }
+  return deleted;
 }
 
 export async function submitQuizAnswers(
@@ -940,20 +1025,36 @@ export async function listAssignmentSubmissions(
   assignmentId: string,
   serverBaseUrl?: string | null
 ): Promise<AssignmentSubmissionRecord[]> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/assignments/${encodeURIComponent(assignmentId)}/submissions`, serverBaseUrl),
-    { method: "GET", cache: "no-store" }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load assignment submissions (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(
+          buildApiUrl(
+            `/api/v1/assignments/${encodeURIComponent(assignmentId)}/submissions`,
+            serverBaseUrl
+          ),
+          { method: "GET", cache: "no-store" }
+        );
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(
+              res,
+              `Failed to load assignment submissions (HTTP ${res.status})`
+            )
+          );
+        }
+        const data = (await res.json()) as { submissions?: AssignmentSubmissionRecord[] };
+        return Array.isArray(data.submissions) ? data.submissions : [];
+      })()
+    ),
+    pullCloudAssignmentSubmissions(assignmentId),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const data = (await res.json()) as { submissions?: AssignmentSubmissionRecord[] };
-  const local = Array.isArray(data.submissions) ? data.submissions : [];
-  const remote = await pullCloudAssignmentSubmissions(assignmentId);
-  return remote ? mergeById(local, remote) : local;
+  return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
 export async function gradeAssignmentSubmission(
@@ -980,16 +1081,11 @@ export async function gradeAssignmentSubmission(
     );
   }
   const graded = (await res.json()) as AssignmentSubmissionRecord;
-  enqueueCloudSync("upsert_assignment_submission", {
+  enqueueCloudSync("update_assignment_grade", {
     id: graded.id,
-    assignment_id: graded.assignment_id,
-    class_id: graded.class_id,
-    student_name: graded.student_name,
-    text_content: graded.text_content,
-    status: graded.status,
+    status: graded.status || "graded",
     score: graded.score ?? null,
     feedback: graded.feedback || "",
-    submitted_at: graded.submitted_at,
     graded_at: graded.graded_at ?? new Date().toISOString(),
   });
   return graded;
@@ -1014,7 +1110,19 @@ export async function submitClassWork(
       await parseErrorDetail(res, `Failed to submit work (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as SubmissionRecord;
+  const saved = (await res.json()) as SubmissionRecord;
+  enqueueCloudSync("upsert_submission", {
+    id: saved.id,
+    class_id: saved.class_id ?? classId,
+    quiz_id: saved.quiz_id ?? payload.quiz_id ?? null,
+    assignment_id: saved.assignment_id ?? payload.assignment_id ?? null,
+    student_name: saved.student_name || payload.student_name || "Student",
+    answers_json: saved.answers ?? payload.answers ?? [],
+    score: saved.score ?? null,
+    max_score: saved.max_score ?? null,
+    submitted_at: saved.submitted_at || new Date().toISOString(),
+  });
+  return saved;
 }
 
 export async function listClassSubmissions(
@@ -1059,25 +1167,44 @@ export async function gradeSubmission(
       await parseErrorDetail(res, `Failed to save grade (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as SubmissionRecord;
+  const graded = (await res.json()) as SubmissionRecord;
+  enqueueCloudSync("update_submission_grade", {
+    id: graded.id,
+    score: graded.score ?? payload.score,
+    max_score: graded.max_score ?? payload.max_score,
+    teacher_feedback: graded.teacher_feedback ?? payload.teacher_feedback ?? "",
+    graded_at: graded.graded_at ?? new Date().toISOString(),
+  });
+  return graded;
 }
 
 export async function getClassGradebook(
   classId: string,
   serverBaseUrl?: string | null
 ): Promise<ClassGradebookResponse> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/gradebook`, serverBaseUrl),
-    { method: "GET", cache: "no-store" }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load gradebook (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(
+          buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/gradebook`, serverBaseUrl),
+          { method: "GET", cache: "no-store" }
+        );
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load gradebook (HTTP ${res.status})`)
+          );
+        }
+        return (await res.json()) as ClassGradebookResponse;
+      })()
+    ),
+    pullCloudGradebook(classId),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const local = (await res.json()) as ClassGradebookResponse;
-  const remote = await pullCloudGradebook(classId);
+  const local = localRes.value;
   if (!remote) return local;
   return {
     ...local,
@@ -1100,20 +1227,30 @@ export async function listStudentWork(
 ): Promise<StudentWorkItem[]> {
   const qs = options?.classId ? `?class_id=${encodeURIComponent(options.classId)}` : "";
   const path = `/api/v1/students/${encodeURIComponent(studentId)}/work${qs}`;
-  const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
-    method: "GET",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load student work (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
+          method: "GET",
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load student work (HTTP ${res.status})`)
+          );
+        }
+        const data = (await res.json()) as { items?: StudentWorkItem[] };
+        return Array.isArray(data.items) ? data.items : [];
+      })()
+    ),
+    pullCloudStudentWork(),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const data = (await res.json()) as { items?: StudentWorkItem[] };
-  const local = Array.isArray(data.items) ? data.items : [];
-  const remote = await pullCloudStudentWork();
-  return remote ? mergeById(local, remote) : local;
+  return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
 export async function getClassAttendance(
@@ -1122,18 +1259,29 @@ export async function getClassAttendance(
 ): Promise<AttendanceResponse> {
   const qs = options?.sessionId ? `?session_id=${encodeURIComponent(options.sessionId)}` : "";
   const path = `/api/v1/classes/${encodeURIComponent(classId)}/attendance${qs}`;
-  const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
-    method: "GET",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load attendance (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
+          method: "GET",
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load attendance (HTTP ${res.status})`)
+          );
+        }
+        return (await res.json()) as AttendanceResponse;
+      })()
+    ),
+    pullCloudAttendance(classId),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const local = (await res.json()) as AttendanceResponse;
-  const remote = await pullCloudAttendance(classId);
+  const local = localRes.value;
   if (!remote) return local;
   return {
     ...local,
@@ -1162,7 +1310,12 @@ export async function updateAttendanceStatus(
       await parseErrorDetail(res, `Failed to update attendance (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as AttendanceLog;
+  const updated = (await res.json()) as AttendanceLog;
+  enqueueCloudSync("upsert_attendance", {
+    id: updated.id,
+    status: updated.status,
+  });
+  return updated;
 }
 
 export function getAttendanceCsvUrl(classId: string, serverBaseUrl?: string | null): string {
@@ -1191,7 +1344,23 @@ export async function createClassDoubt(
       await parseErrorDetail(res, `Failed to raise doubt (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as LiveDoubtItem;
+  const created = (await res.json()) as LiveDoubtItem;
+  enqueueCloudSync("upsert_doubt", {
+    id: created.id,
+    class_id: created.class_id ?? classId,
+    student_name: created.student_name || payload.student_name,
+    mode: created.mode || payload.mode || "async",
+    doc_id: created.doc_id ?? null,
+    page_number: created.page_number ?? null,
+    block_id: created.block_id ?? null,
+    region_label: created.region_label ?? null,
+    ai_attempt: created.ai_attempt ?? null,
+    question_text: created.question_text || payload.question_text,
+    status: created.status || "open",
+    reply_text: created.reply_text ?? null,
+    created_at: created.created_at,
+  });
+  return created;
 }
 
 export async function listClassDoubts(
@@ -1236,7 +1405,14 @@ export async function resolveClassDoubt(
       await parseErrorDetail(res, `Failed to resolve doubt (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as LiveDoubtItem;
+  const resolved = (await res.json()) as LiveDoubtItem;
+  enqueueCloudSync("update_doubt_reply", {
+    id: resolved.id,
+    status: "answered",
+    reply_text: resolved.reply_text ?? replyText ?? null,
+    replied_at: resolved.replied_at ?? new Date().toISOString(),
+  });
+  return resolved;
 }
 
 // --- Phase 4: Study Notes & Audio Doubts ---
@@ -1323,24 +1499,34 @@ export async function listStudyNotes(
   if (options?.classId) params.set("class_id", options.classId);
   if (options?.sessionId) params.set("session_id", options.sessionId);
   const qs = params.toString();
-  const res = await fetch(buildApiUrl(`/api/v1/study-notes${qs ? `?${qs}` : ""}`, options?.serverBaseUrl), {
-    method: "GET",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load study notes (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(
+          buildApiUrl(`/api/v1/study-notes${qs ? `?${qs}` : ""}`, options?.serverBaseUrl),
+          { method: "GET", cache: "no-store" }
+        );
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load study notes (HTTP ${res.status})`)
+          );
+        }
+        const data = (await res.json()) as { notes?: StudyNoteRecord[] };
+        return Array.isArray(data.notes) ? data.notes : [];
+      })()
+    ),
+    pullCloudStudyNotes({
+      docId: options?.docId,
+      classId: options?.classId,
+      sessionId: options?.sessionId,
+    }),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const data = (await res.json()) as { notes?: StudyNoteRecord[] };
-  const local = Array.isArray(data.notes) ? data.notes : [];
-  const remote = await pullCloudStudyNotes({
-    docId: options?.docId,
-    classId: options?.classId,
-    sessionId: options?.sessionId,
-  });
-  return remote ? mergeById(local, remote) : local;
+  return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
 export async function deleteStudyNote(
@@ -1356,7 +1542,11 @@ export async function deleteStudyNote(
       await parseErrorDetail(res, `Failed to delete study note (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as { deleted: boolean; id: string };
+  const deleted = (await res.json()) as { deleted: boolean; id: string };
+  if (deleted.deleted) {
+    enqueueCloudSync("delete_study_note", { id: noteId });
+  }
+  return deleted;
 }
 
 export async function submitAudioDoubt(
@@ -1462,15 +1652,11 @@ export async function replyToDoubt(
       const ext = (payload.audioFilename || "reply.webm").split(".").pop() || "webm";
       replyPath = await uploadDoubtAudioToCloud(payload.audio, `${updated.id}-reply`, ext);
     }
-    enqueueCloudSync("upsert_doubt", {
+    enqueueCloudSync("update_doubt_reply", {
       id: updated.id,
-      class_id: updated.class_id ?? null,
-      student_name: updated.student_name || "Student",
-      mode: updated.mode || "async",
-      question_text: updated.question_text || "",
       status: "answered",
       reply_text: updated.reply_text ?? payload.reply_text ?? null,
-      reply_audio_url: replyPath,
+      ...(replyPath ? { reply_audio_url: replyPath } : {}),
       replied_at: updated.replied_at ?? new Date().toISOString(),
     });
   })();
@@ -1486,24 +1672,34 @@ export async function listStudentDoubts(
   if (options?.status) params.set("status", options.status);
   const qs = params.toString();
   const path = `/api/v1/students/${encodeURIComponent(studentId)}/doubts${qs ? `?${qs}` : ""}`;
-  const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
-    method: "GET",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load student doubts (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
+          method: "GET",
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load student doubts (HTTP ${res.status})`)
+          );
+        }
+        const data = (await res.json()) as { doubts?: DoubtRecord[] };
+        return Array.isArray(data.doubts) ? data.doubts : [];
+      })()
+    ),
+    pullCloudDoubts({
+      classId: options?.classId,
+      status: options?.status,
+      studentOnly: true,
+    }),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const data = (await res.json()) as { doubts?: DoubtRecord[] };
-  const local = Array.isArray(data.doubts) ? data.doubts : [];
-  const remote = await pullCloudDoubts({
-    classId: options?.classId,
-    status: options?.status,
-    studentOnly: true,
-  });
-  return remote ? mergeById(local, remote) : local;
+  return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
 export async function listAllTeacherDoubts(
@@ -1514,25 +1710,35 @@ export async function listAllTeacherDoubts(
   if (options?.status) params.set("status", options.status);
   if (options?.mode) params.set("mode", options.mode);
   const qs = params.toString();
-  const res = await fetch(buildApiUrl(`/api/v1/doubts${qs ? `?${qs}` : ""}`, options?.serverBaseUrl), {
-    method: "GET",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to load doubts inbox (HTTP ${res.status})`)
-    );
+  const [localRes, remote] = await Promise.all([
+    settleLocal(
+      (async () => {
+        const res = await fetch(
+          buildApiUrl(`/api/v1/doubts${qs ? `?${qs}` : ""}`, options?.serverBaseUrl),
+          { method: "GET", cache: "no-store" }
+        );
+        if (!res.ok) {
+          throw new LmsApiError(
+            res.status,
+            await parseErrorDetail(res, `Failed to load doubts inbox (HTTP ${res.status})`)
+          );
+        }
+        const data = (await res.json()) as { doubts?: DoubtRecord[] };
+        return Array.isArray(data.doubts) ? data.doubts : [];
+      })()
+    ),
+    pullCloudDoubts({
+      classId: options?.classId,
+      status: options?.status,
+      mode: options?.mode,
+      studentOnly: false,
+    }),
+  ]);
+  if (!localRes.ok) {
+    if (remote !== null) return remote;
+    throw localRes.error;
   }
-  const data = (await res.json()) as { doubts?: DoubtRecord[] };
-  const local = Array.isArray(data.doubts) ? data.doubts : [];
-  const remote = await pullCloudDoubts({
-    classId: options?.classId,
-    status: options?.status,
-    mode: options?.mode,
-    studentOnly: false,
-  });
-  return remote ? mergeById(local, remote) : local;
+  return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
 // --- Offline Doubt Queue (localStorage) ---

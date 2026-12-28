@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { type AppEdition, type EditionResponse, fetchEdition } from "@/lib/lmsClient";
+import { configureSupabaseRuntime } from "@/lib/supabaseClient";
 
 function parseEdition(raw?: string | null): AppEdition | null {
   if (!raw) return null;
@@ -23,6 +24,12 @@ function getUrlEdition(): AppEdition | null {
     return parseEdition(params.get("edition"));
   } catch {
     return null;
+  }
+}
+
+function hydrateSupabaseFromEdition(meta: EditionResponse): void {
+  if (meta.supabase_url && meta.supabase_publishable_key) {
+    configureSupabaseRuntime(meta.supabase_url, meta.supabase_publishable_key);
   }
 }
 
@@ -59,9 +66,10 @@ export function useEdition(): UseEditionResult {
         dbReady: false,
         isUrlOverride: true,
       });
-      // Still fetch metadata (lanEnabled/lanIp/dbReady) in background without overriding ?edition=
+      // Still fetch metadata (lanEnabled/lanIp/dbReady + runtime Supabase config) without overriding ?edition=
       void fetchEdition()
         .then((meta: EditionResponse) => {
+          hydrateSupabaseFromEdition(meta);
           if (!active) return;
           setState((prev) => ({
             ...prev,
@@ -89,6 +97,7 @@ export function useEdition(): UseEditionResult {
       });
       void fetchEdition()
         .then((meta: EditionResponse) => {
+          hydrateSupabaseFromEdition(meta);
           if (!active) return;
           setState((prev) => ({
             ...prev,
@@ -107,6 +116,7 @@ export function useEdition(): UseEditionResult {
 
     void fetchEdition()
       .then((meta: EditionResponse) => {
+        hydrateSupabaseFromEdition(meta);
         if (!active) return;
         setState({
           edition: meta.edition || "both",
