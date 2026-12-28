@@ -244,12 +244,213 @@ export async function getCurrentCloudProfile(): Promise<CloudUserProfile | null>
       role: data.role === "teacher" ? "teacher" : "student",
     };
   }
+  const fallbackName = deriveNameFromEmail(user.email || "");
   return {
     id: user.id,
     email: user.email || "",
-    full_name: user.email?.split("@")[0] || "User",
+    full_name: fallbackName,
     role: "student",
   };
+}
+
+export async function autoJoinPendingClassInvites(
+  realFullName?: string | null
+): Promise<string[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+  const { data: sessionData } = await client.auth.getSession();
+  const user = sessionData.session?.user;
+  const email = (user?.email || "").trim().toLowerCase();
+  if (!user || !email) return [];
+
+  const cleanName = (realFullName || "").trim();
+  const { data: rows, error } = await client
+    .from("enrollments")
+    .select("id, class_id, student_name, email")
+    .eq("status", "invited")
+    .ilike("email", email);
+
+  if (error || !Array.isArray(rows) || rows.length === 0) return [];
+
+  const classIds = Array.from(new Set(rows.map((r) => r.class_id)));
+  const { data: clsRows } = await client
+    .from("classes")
+    .select("id, name")
+    .in("id", classIds);
+  const nameById = new Map((clsRows || []).map((c) => [c.id, c.name]));
+
+  const joinedNames: string[] = [];
+  for (const row of rows) {
+    const patch: Record<string, unknown> = { student_id: user.id, status: "joined" };
+    if (cleanName && isPlaceholderRosterName(row.student_name, row.email || email)) {
+      patch.student_name = cleanName;
+    }
+    const { error: updErr } = await client
+      .from("enrollments")
+      .update(patch)
+      .eq("id", row.id)
+      .eq("status", "invited");
+    if (!updErr) {
+      joinedNames.push(nameById.get(row.class_id) || "Class");
+    }
+  }
+  return joinedNames;
+}
+
+export async function syncAllTeacherLocalDataToCloud(): Promise<{
+  classesSynced: number;
+  enrollmentsSynced: number;
+  error: string | null;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { classesSynced: 0, enrollmentsSynced: 0, error: null };
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return { classesSynced: 0, enrollmentsSynced: 0, error: null };
+  }
+  const { data: sessionData } = await client.auth.getSession();
+  const userId = sessionData.session?.user?.id;
+  if (!userId) return { classesSynced: 0, enrollmentsSynced: 0, error: null };
+
+  let classesSynced = 0;
+  let enrollmentsSynced = 0;
+  try {
+    const clsResp = await fetch("/api/v1/classes", { cache: "no-store" });
+    if (!clsResp.ok) return { classesSynced: 0, enrollmentsSynced: 0, error: null };
+    const clsData = (await clsResp.json()) as {
+      classes?: Array<{
+        id: string;
+        code: string;
+        name: string;
+        subject?: string | null;
+        teacher_name?: string | null;
+        active_room_code?: string | null;
+        created_at?: string;
+        updated_at?: string;
+      }>;
+    };
+    const classes = Array.isArray(clsData.classes) ? clsData.classes : [];
+    for (const c of classes) {
+      const { error: cErr } = await client.from("classes").upsert({
+        id: c.id,
+        code: c.code,
+        teacher_id: userId,
+        name: c.name,
+        subject: c.subject ?? null,
+        teacher_name: c.teacher_name ?? null,
+        active_room_code: c.active_room_code ?? null,
+        created_at: c.created_at || new Date().toISOString(),
+        updated_at: c.updated_at || new Date().toISOString(),
+      });
+      if (cErr) return { classesSynced, enrollmentsSynced, error: cErr.message };
+      classesSynced += 1;
+
+      // Sync enrollments for this class right after parent class exists
+      const rResp = await fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/roster`, {
+        cache: "no-store",
+      });
+      if (rResp.ok) {
+        const rData = (await rResp.json()) as {
+          students?: Array<{
+            student_id: string;
+            student_name: string;
+            email?: string;
+            status?: string;
+            joined_at?: string;
+          }>;
+        };
+        for (const s of rData.students || []) {
+          const email = (s.email || "").trim().toLowerCase();
+          // Skip rows already claimed in Supabase by a student
+          if (email) {
+            const { data: existing } = await client
+              .from("enrollments")
+              .select("id, status")
+              .eq("class_id", c.id)
+              .ilike("email", email)
+              .maybeSingle();
+            if (existing) continue;
+          }
+          const { error: eErr } = await client.from("enrollments").upsert({
+            id: `${c.id}-${s.student_id}`,
+            class_id: c.id,
+            student_local_id: s.student_id,
+            student_name: s.student_name,
+            email,
+            status: s.status === "joined" ? "joined" : "invited",
+            joined_at: s.joined_at || new Date().toISOString(),
+          });
+          if (!eErr) enrollmentsSynced += 1;
+        }
+      }
+
+      // Sync quizzes & assignments
+      const qResp = await fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/quizzes`, {
+        cache: "no-store",
+      });
+      if (qResp.ok) {
+        const qData = (await qResp.json()) as {
+          quizzes?: Array<{
+            id: string;
+            class_id: string;
+            title: string;
+            time_limit_sec?: number | null;
+            questions?: unknown[];
+            is_published?: boolean;
+            created_at?: string;
+            updated_at?: string;
+          }>;
+        };
+        for (const q of qData.quizzes || []) {
+          await client.from("custom_quizzes").upsert({
+            id: q.id,
+            class_id: q.class_id,
+            title: q.title,
+            time_limit_sec: q.time_limit_sec ?? null,
+            questions_json: q.questions || [],
+            is_published: Boolean(q.is_published),
+            created_at: q.created_at || new Date().toISOString(),
+            updated_at: q.updated_at || new Date().toISOString(),
+          });
+        }
+      }
+      const aResp = await fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/assignments`, {
+        cache: "no-store",
+      });
+      if (aResp.ok) {
+        const aData = (await aResp.json()) as {
+          assignments?: Array<{
+            id: string;
+            class_id: string;
+            title: string;
+            description?: string;
+            doc_id?: string | null;
+            quiz_id?: string | null;
+            due_at?: string | null;
+            created_at?: string;
+          }>;
+        };
+        for (const a of aData.assignments || []) {
+          await client.from("assignments").upsert({
+            id: a.id,
+            class_id: a.class_id,
+            title: a.title,
+            description: a.description || "",
+            doc_id: a.doc_id ?? null,
+            quiz_id: a.quiz_id ?? null,
+            due_at: a.due_at ?? null,
+            created_at: a.created_at || new Date().toISOString(),
+          });
+        }
+      }
+    }
+    return { classesSynced, enrollmentsSynced, error: null };
+  } catch (err) {
+    return {
+      classesSynced,
+      enrollmentsSynced,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 function deriveNameFromEmail(email: string): string {
@@ -271,43 +472,6 @@ function isPlaceholderRosterName(storedName: string | null | undefined, email: s
   const local = cleanEmail.split("@")[0] || "";
   const derived = deriveNameFromEmail(cleanEmail).toLowerCase();
   return cleanStored === cleanEmail || cleanStored === local || cleanStored === derived;
-}
-
-async function claimInvitedEnrollments(
-  userId: string,
-  email: string,
-  realFullName?: string | null
-): Promise<void> {
-  const client = getSupabaseClient();
-  const cleanEmail = (email || "").trim().toLowerCase();
-  if (!client || !cleanEmail) return;
-  const cleanName = (realFullName || "").trim();
-
-  const { data: rows } = await client
-    .from("enrollments")
-    .select("id, student_name, email")
-    .eq("status", "invited")
-    .ilike("email", cleanEmail);
-
-  if (Array.isArray(rows) && rows.length > 0) {
-    for (const row of rows) {
-      const patch: Record<string, unknown> = { student_id: userId, status: "joined" };
-      if (cleanName && isPlaceholderRosterName(row.student_name, row.email || cleanEmail)) {
-        patch.student_name = cleanName;
-      }
-      await client.from("enrollments").update(patch).eq("id", row.id);
-    }
-    return;
-  }
-
-  // Fallback batch update if RLS hides invited rows from pre-update SELECT
-  const fallbackPatch: Record<string, unknown> = { student_id: userId, status: "joined" };
-  if (cleanName) fallbackPatch.student_name = cleanName;
-  await client
-    .from("enrollments")
-    .update(fallbackPatch)
-    .eq("status", "invited")
-    .ilike("email", cleanEmail);
 }
 
 export interface PendingClassInvite {

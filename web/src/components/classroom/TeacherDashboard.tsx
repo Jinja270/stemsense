@@ -19,7 +19,10 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { AttendancePanel } from "@/components/classroom/AttendancePanel";
 import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
-import type { CloudUserProfile } from "@/lib/cloudSync";
+import {
+  type CloudUserProfile,
+  syncAllTeacherLocalDataToCloud,
+} from "@/lib/cloudSync";
 import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
 import { GradebookPanel } from "@/components/classroom/GradebookPanel";
 import {
@@ -441,7 +444,13 @@ export function TeacherDashboard({
       const nextId = profile?.id ?? null;
       if (lastCloudUserRef.current !== nextId) {
         lastCloudUserRef.current = nextId;
-        void loadClasses();
+        if (profile) {
+          void syncAllTeacherLocalDataToCloud().finally(() => {
+            void loadClasses();
+          });
+        } else {
+          void loadClasses();
+        }
       }
     },
     [loadClasses]
