@@ -18,6 +18,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { AttendancePanel } from "@/components/classroom/AttendancePanel";
+import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
 import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
 import { GradebookPanel } from "@/components/classroom/GradebookPanel";
 import {
@@ -439,6 +440,7 @@ export function TeacherDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <CloudAuthButton defaultRole="teacher" lang={lang} />
             <button
               type="button"
               onClick={onToggleScreenReaderMode}

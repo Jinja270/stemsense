@@ -17,6 +17,7 @@ import {
 import { type FormEvent, useEffect, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
+import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
 import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmentsPanel";
 import { StudentDoubtsPanel } from "@/components/classroom/StudentDoubtsPanel";
 import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
@@ -334,6 +335,7 @@ export function StudentHome({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <CloudAuthButton defaultRole="student" lang={lang} />
             <button
               type="button"
               onClick={onToggleScreenReaderMode}

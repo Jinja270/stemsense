@@ -10,6 +10,7 @@
     "test:a11y": "playwright test tests/a11y"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.121.0",
     "katex": "^0.16.21",
     "lucide-react": "^0.475.0",
     "next": "^15.2.4",

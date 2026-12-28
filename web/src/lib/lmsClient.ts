@@ -1,6 +1,7 @@
 "use client";
 
 import { normalizeServerBaseUrl } from "@/lib/classroomSync";
+import { enqueueCloudSync } from "@/lib/cloudSync";
 
 export type AppEdition = "both" | "teacher" | "student";
 
@@ -482,7 +483,18 @@ export async function createClass(
       await parseErrorDetail(res, `Failed to create class (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as ClassRecord;
+  const created = (await res.json()) as ClassRecord;
+  enqueueCloudSync("upsert_class", {
+    id: created.id,
+    code: created.code,
+    name: created.name,
+    subject: created.subject ?? null,
+    teacher_name: created.teacher_name ?? null,
+    active_room_code: created.active_room_code ?? null,
+    created_at: created.created_at,
+    updated_at: created.updated_at,
+  });
+  return created;
 }
 
 export async function getClassByCode(
@@ -572,7 +584,17 @@ export async function addRosterStudent(
       await parseErrorDetail(res, `Failed to add student to roster (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as RosterStudent;
+  const added = (await res.json()) as RosterStudent;
+  enqueueCloudSync("upsert_enrollment", {
+    id: `${classId}-${added.student_id}`,
+    class_id: classId,
+    student_local_id: added.student_id,
+    student_name: added.student_name,
+    email: added.email || "",
+    status: added.status || "invited",
+    joined_at: added.joined_at || new Date().toISOString(),
+  });
+  return added;
 }
 
 export async function bulkAddRosterStudents(
@@ -594,7 +616,19 @@ export async function bulkAddRosterStudents(
       await parseErrorDetail(res, `Failed to bulk import roster (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as BulkRosterResponse;
+  const resData = (await res.json()) as BulkRosterResponse;
+  for (const s of resData.added || []) {
+    enqueueCloudSync("upsert_enrollment", {
+      id: `${classId}-${s.student_id}`,
+      class_id: classId,
+      student_local_id: s.student_id,
+      student_name: s.student_name,
+      email: s.email || "",
+      status: s.status || "invited",
+      joined_at: s.joined_at || new Date().toISOString(),
+    });
+  }
+  return resData;
 }
 
 export async function removeRosterStudent(
@@ -615,7 +649,14 @@ export async function removeRosterStudent(
       await parseErrorDetail(res, `Failed to remove student from roster (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as { deleted: boolean; class_id: string; student_id: string };
+  const removed = (await res.json()) as { deleted: boolean; class_id: string; student_id: string };
+  if (removed.deleted) {
+    enqueueCloudSync("delete_enrollment", {
+      class_id: classId,
+      student_local_id: studentId,
+    });
+  }
+  return removed;
 }
 
 export async function deleteClass(
@@ -632,7 +673,11 @@ export async function deleteClass(
       await parseErrorDetail(res, `Failed to delete class (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as { deleted: boolean; id: string };
+  const deleted = (await res.json()) as { deleted: boolean; id: string };
+  if (deleted.deleted) {
+    enqueueCloudSync("delete_class", { id: classId });
+  }
+  return deleted;
 }
 
 export async function listClassQuizzes(
@@ -672,7 +717,18 @@ export async function createCustomQuiz(
       await parseErrorDetail(res, `Failed to create quiz (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as CustomQuizRecord;
+  const quiz = (await res.json()) as CustomQuizRecord;
+  enqueueCloudSync("upsert_quiz", {
+    id: quiz.id,
+    class_id: quiz.class_id,
+    title: quiz.title,
+    time_limit_sec: quiz.time_limit_sec ?? null,
+    questions_json: quiz.questions || [],
+    is_published: Boolean(quiz.is_published),
+    created_at: quiz.created_at,
+    updated_at: quiz.updated_at,
+  });
+  return quiz;
 }
 
 export async function updateCustomQuiz(
@@ -751,7 +807,18 @@ export async function createAssignment(
       await parseErrorDetail(res, `Failed to create assignment (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as AssignmentRecord;
+  const assignment = (await res.json()) as AssignmentRecord;
+  enqueueCloudSync("upsert_assignment", {
+    id: assignment.id,
+    class_id: assignment.class_id,
+    title: assignment.title,
+    description: assignment.description || "",
+    doc_id: assignment.doc_id ?? null,
+    quiz_id: assignment.quiz_id ?? null,
+    due_at: assignment.due_at ?? null,
+    created_at: assignment.created_at,
+  });
+  return assignment;
 }
 
 export async function deleteAssignment(
@@ -795,7 +862,19 @@ export async function submitQuizAnswers(
       await parseErrorDetail(res, `Failed to submit quiz (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as QuizSubmitResponse;
+  const saved = (await res.json()) as QuizSubmitResponse;
+  enqueueCloudSync("upsert_submission", {
+    id: saved.id,
+    class_id: saved.class_id,
+    quiz_id: saved.quiz_id ?? quizId,
+    assignment_id: saved.assignment_id ?? payload.assignment_id ?? null,
+    student_name: saved.student_name || payload.student_name || "Student",
+    answers_json: payload.answers,
+    score: saved.score ?? null,
+    max_score: saved.total_points ?? saved.max_score ?? null,
+    submitted_at: saved.submitted_at || new Date().toISOString(),
+  });
+  return saved;
 }
 
 export async function submitAssignmentText(
@@ -817,7 +896,20 @@ export async function submitAssignmentText(
       await parseErrorDetail(res, `Failed to submit assignment (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as AssignmentSubmissionRecord;
+  const saved = (await res.json()) as AssignmentSubmissionRecord;
+  enqueueCloudSync("upsert_assignment_submission", {
+    id: saved.id,
+    assignment_id: saved.assignment_id,
+    class_id: saved.class_id,
+    student_name: saved.student_name || payload.student_name || "Student",
+    text_content: saved.text_content,
+    status: saved.status || "submitted",
+    score: saved.score ?? null,
+    feedback: saved.feedback || "",
+    submitted_at: saved.submitted_at,
+    graded_at: saved.graded_at ?? null,
+  });
+  return saved;
 }
 
 export async function listAssignmentSubmissions(
@@ -861,7 +953,20 @@ export async function gradeAssignmentSubmission(
       await parseErrorDetail(res, `Failed to grade assignment submission (HTTP ${res.status})`)
     );
   }
-  return (await res.json()) as AssignmentSubmissionRecord;
+  const graded = (await res.json()) as AssignmentSubmissionRecord;
+  enqueueCloudSync("upsert_assignment_submission", {
+    id: graded.id,
+    assignment_id: graded.assignment_id,
+    class_id: graded.class_id,
+    student_name: graded.student_name,
+    text_content: graded.text_content,
+    status: graded.status,
+    score: graded.score ?? null,
+    feedback: graded.feedback || "",
+    submitted_at: graded.submitted_at,
+    graded_at: graded.graded_at ?? new Date().toISOString(),
+  });
+  return graded;
 }
 
 export async function submitClassWork(
