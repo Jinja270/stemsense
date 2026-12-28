@@ -239,7 +239,7 @@ export function TeacherDashboard({
     {
       id: "assignments",
       labelEn: "Assignments & Quizzes",
-      labelHi: "कार्य व प्रश्नोत्तरी",
+      labelHi: "असाइनमेंट व प्रश्नोत्तरी",
       icon: ClipboardList,
       badge: totalAssignments + totalQuizzes,
     },
@@ -354,10 +354,10 @@ export function TeacherDashboard({
         </div>
       </header>
 
-      <div className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-6 items-start">
+      <div className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col lg:grid lg:grid-cols-[240px_1fr] gap-6 lg:items-start lg:content-start">
         <nav
           aria-label={isHi ? "शिक्षक नेविगेशन" : "Teacher navigation"}
-          className="flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0"
+          className="flex flex-wrap lg:flex-col gap-1.5 min-w-0"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -403,7 +403,7 @@ export function TeacherDashboard({
         <main
           id="reader-main"
           tabIndex={-1}
-          className="space-y-5 min-w-0 p-2 sm:p-3 -m-2 sm:-m-3 lms-surface focus:outline-none focus-visible:outline-[3px] focus-visible:outline-offset-4"
+          className="space-y-5 min-w-0 p-1 sm:p-2 lms-surface focus:outline-none focus-visible:outline-[3px] focus-visible:outline-offset-4"
         >
           {errorMsg && (
             <div

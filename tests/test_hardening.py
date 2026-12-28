@@ -577,3 +577,26 @@ def test_fresh_clone_offline_parity_boots_and_degrades_cleanly(
         assert "detail" in tts_resp.json()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_cors_allows_student_port_3001_preflight_and_lan_regex() -> None:
+    import re
+    from api.app.rooms import LAN_CORS_ORIGIN_REGEX
+
+    client = TestClient(app)
+    resp = client.options(
+        "/api/v1/classes",
+        headers={
+            "Origin": "http://127.0.0.1:3001",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers.get("access-control-allow-origin") == "http://127.0.0.1:3001"
+
+    pattern = re.compile(LAN_CORS_ORIGIN_REGEX)
+    assert pattern.match("http://192.168.1.42:3001")
+    assert pattern.match("http://192.168.1.42:3000")
+    assert pattern.match("http://127.0.0.1:3001")
+    assert not pattern.match("http://192.168.1.42:9999")
+    assert not pattern.match("http://evil.example.com:3001")

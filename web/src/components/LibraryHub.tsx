@@ -721,8 +721,8 @@ export function LibraryHub({
             )}
           </div>
         )}
-        <div className="max-w-5xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
-          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 min-w-0">
+        <div className="max-w-5xl mx-auto flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-2.5 min-w-0">
             <h1 className="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2 sm:whitespace-nowrap max-w-full">
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">
                 <BookOpen className="w-4 h-4" aria-hidden="true" />
@@ -744,7 +744,7 @@ export function LibraryHub({
             </output>
           </div>
 
-          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-2">
             {/* Interface Language */}
             <div className="flex items-center gap-1.5">
               <span

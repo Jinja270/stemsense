@@ -28,6 +28,7 @@ export type ClassroomConnectionStatus = "idle" | "connecting" | "open" | "reconn
 interface ClassroomModalProps {
   open: boolean;
   lang: LanguageCode;
+  edition?: "teacher" | "student" | "both";
   role: RoomRole | null;
   roomCode: string | null;
   joinUrl: string | null;
@@ -101,6 +102,7 @@ function trapTabKey(e: React.KeyboardEvent, container: HTMLElement | null): void
 export function ClassroomModal({
   open,
   lang,
+  edition = "both",
   role,
   roomCode,
   joinUrl,
@@ -348,8 +350,15 @@ export function ClassroomModal({
 
           {/* STATE 1: Not yet in a room */}
           {!role && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div
+              className={
+                edition === "student"
+                  ? "grid grid-cols-1 max-w-sm mx-auto gap-4"
+                  : "grid grid-cols-1 sm:grid-cols-2 gap-4"
+              }
+            >
               {/* Host as Teacher */}
+              {edition !== "student" && (
               <section
                 aria-label={isHi ? "शिक्षक के रूप में कक्षा शुरू करें" : "Host as Teacher"}
                 className="rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-plate)] p-4 flex flex-col justify-between gap-3 min-w-0"
@@ -378,6 +387,7 @@ export function ClassroomModal({
                   <span>{isHi ? "कमरा बनाएँ" : "Start Classroom Room"}</span>
                 </button>
               </section>
+              )}
 
               {/* Join as Student */}
               <section
