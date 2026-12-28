@@ -351,3 +351,137 @@ async def generate_quiz_async(
 
     logger.warning("All quiz tutor models failed (%s).", last_exc)
     return QuizResult(questions=[], model="fallback", lang=norm_lang, fallback=True)
+
+
+def _deterministic_study_notes(
+    *,
+    section_title: str,
+    textbook_context: str,
+    transcript_text: str,
+    lang: str,
+) -> dict[str, Any]:
+    """Build clean offline Markdown study notes when no LLM API key is available."""
+    title = section_title.strip() or ("अध्ययन नोट्स" if lang == "hi" else "Study Notes")
+    combined = " ".join(part.strip() for part in (transcript_text, textbook_context) if part and part.strip())
+    sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?।])\s+|\n+", combined)
+        if s.strip() and len(s.strip()) > 3
+    ]
+    key_points = sentences[:5]
+    if not key_points:
+        fallback_line = (
+            "इस अनुभाग के लिए स्थानीय ऑफ़लाइन सारांश सहेजा गया है।"
+            if lang == "hi"
+            else "Saved offline study note for this section."
+        )
+        key_points = [fallback_line]
+    summary_body = " ".join(key_points[:2])
+    bullets = "\n".join(f"- {pt}" for pt in key_points)
+    summary_md = f"## {title}\n\n{summary_body}\n\n### {'मुख्य बिंदु' if lang == 'hi' else 'Key Points'}\n{bullets}"
+    return {
+        "summary_md": summary_md,
+        "key_points": key_points,
+        "model": "offline-fallback",
+        "fallback": True,
+    }
+
+
+async def generate_study_notes_async(
+    *,
+    section_title: str = "",
+    textbook_context: str = "",
+    transcript_text: str = "",
+    lang: str = "en",
+    groq_client: Any | None = None,
+    api_key: str | None = None,
+    primary_model: str | None = None,
+    fallback_model: str | None = None,
+    timeout_s: float = _DEFAULT_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Generate grounded Markdown study notes and key points with safe offline fallback."""
+    norm_lang = _normalize_lang(lang)
+    cfg = get_settings()
+    model_primary = primary_model or cfg.GROQ_TUTOR_MODEL
+    model_fallback = fallback_model or cfg.GROQ_TUTOR_FALLBACK_MODEL
+    resolved_key = (api_key if api_key is not None else cfg.GROQ_API_KEY).strip()
+
+    if groq_client is None and not resolved_key:
+        return _deterministic_study_notes(
+            section_title=section_title,
+            textbook_context=textbook_context,
+            transcript_text=transcript_text,
+            lang=norm_lang,
+        )
+
+    lang_rule = LANGUAGE_PROMPTS.get(norm_lang, LANGUAGE_PROMPTS["en"])
+    system_prompt = (
+        "You are STEMSense Study Guide Builder creating crisp, screen-reader-friendly notes.\n"
+        "Use ONLY the provided textbook context and teacher transcript. Do not hallucinate.\n"
+        f"{lang_rule}\n"
+        'Return ONLY valid JSON: {"summary_md": "## Heading\\n\\nConcise summary...", "key_points": ["...", "..."]}'
+    )
+    user_content = (
+        f"Section: {section_title.strip() or 'Untitled Section'}\n\n"
+        f"Teacher Transcript:\n{transcript_text.strip()[:3000]}\n\n"
+        f"Textbook Context:\n{textbook_context.strip()[:3000]}"
+    )
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_content},
+    ]
+
+    from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
+
+    models = [model_primary] + ([model_fallback] if model_fallback and model_fallback != model_primary else [])
+    for model_name in models:
+        if groq_client is not None:
+            clients_to_try: list[tuple[str | None, Any]] = [(None, groq_client)]
+        else:
+            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or [resolved_key]
+            clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=timeout_s)) for k in pool_keys]
+
+        for cur_key, client in clients_to_try:
+            try:
+                kwargs: dict[str, Any] = {
+                    "model": model_name,
+                    "messages": messages,
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.3,
+                    "max_tokens": 1200,
+                }
+                if "gpt-oss" in model_name:
+                    kwargs["reasoning_effort"] = "low"
+                resp = await asyncio.wait_for(
+                    client.chat.completions.create(**kwargs),
+                    timeout=timeout_s,
+                )
+                parsed = _extract_json(resp.choices[0].message.content or "")
+                summary_md = str(parsed.get("summary_md") or "").strip()
+                raw_points = parsed.get("key_points")
+                key_points = (
+                    [str(p).strip() for p in raw_points if str(p).strip()]
+                    if isinstance(raw_points, list)
+                    else []
+                )
+                if not summary_md:
+                    raise ValueError("Empty summary_md")
+                return {
+                    "summary_md": summary_md,
+                    "key_points": key_points,
+                    "model": model_name,
+                    "fallback": False,
+                }
+            except Exception as exc:  # noqa: BLE001
+                if cur_key and is_pool_rotation_error(exc):
+                    mark_key_error(cur_key, model_name, exc)
+                    continue
+                logger.warning("Study notes model %s failed (%s); falling back.", model_name, exc)
+                break
+
+    return _deterministic_study_notes(
+        section_title=section_title,
+        textbook_context=textbook_context,
+        transcript_text=transcript_text,
+        lang=norm_lang,
+    )

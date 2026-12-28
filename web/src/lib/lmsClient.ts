@@ -230,6 +230,7 @@ export interface AttendanceResponse {
 export interface LiveDoubtItem {
   id: string;
   class_id: string | null;
+  class_name?: string | null;
   student_id: string;
   student_name: string;
   mode: "live" | "async";
@@ -239,10 +240,62 @@ export interface LiveDoubtItem {
   region_label: string | null;
   ai_attempt: string | null;
   question_text: string;
+  question_audio_url?: string | null;
   status: "open" | "answered";
   reply_text: string | null;
+  reply_audio_url?: string | null;
+  synced?: boolean | number;
   created_at: string;
   replied_at: string | null;
+}
+
+export type DoubtRecord = LiveDoubtItem;
+
+export interface StudyNoteRecord {
+  id: string;
+  class_id: string | null;
+  session_id: string | null;
+  doc_id: string | null;
+  doc_title: string | null;
+  page_number: number | null;
+  block_id: string | null;
+  section_title: string | null;
+  transcript_text: string;
+  summary_md: string;
+  key_points: string[];
+  created_at: string;
+}
+
+export interface GenerateStudyNotePayload {
+  class_id?: string | null;
+  session_id?: string | null;
+  doc_id?: string | null;
+  doc_title?: string | null;
+  page_number?: number | null;
+  block_id?: string | null;
+  section_title?: string | null;
+  textbook_context?: string;
+  transcript_text?: string;
+  lang?: "en" | "hi";
+  audio?: Blob | null;
+  audioFilename?: string;
+}
+
+export interface OfflinePendingDoubt {
+  local_id: string;
+  class_id: string;
+  student_id: string;
+  student_name: string;
+  question_text: string;
+  mode: "live" | "async";
+  doc_id?: string | null;
+  page_number?: number | null;
+  block_id?: string | null;
+  region_label?: string | null;
+  ai_attempt?: string | null;
+  audio_base64?: string | null;
+  audio_mime?: string | null;
+  created_at: string;
 }
 
 export interface CreateDoubtPayload {
@@ -833,4 +886,317 @@ export async function resolveClassDoubt(
     );
   }
   return (await res.json()) as LiveDoubtItem;
+}
+
+// --- Phase 4: Study Notes & Audio Doubts ---
+
+export function resolveDoubtAudioUrl(url?: string | null, serverBaseUrl?: string | null): string | null {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  return buildApiUrl(url, serverBaseUrl);
+}
+
+export function getStudyNoteExportUrl(noteId: string, serverBaseUrl?: string | null): string {
+  return buildApiUrl(`/api/v1/study-notes/${encodeURIComponent(noteId)}/export.md`, serverBaseUrl);
+}
+
+export async function generateStudyNote(
+  payload: GenerateStudyNotePayload,
+  serverBaseUrl?: string | null
+): Promise<StudyNoteRecord> {
+  const endpoint = buildApiUrl("/api/v1/study-notes/generate", serverBaseUrl);
+  let res: Response;
+  if (payload.audio) {
+    const fd = new FormData();
+    if (payload.class_id) fd.append("class_id", payload.class_id);
+    if (payload.session_id) fd.append("session_id", payload.session_id);
+    if (payload.doc_id) fd.append("doc_id", payload.doc_id);
+    if (payload.doc_title) fd.append("doc_title", payload.doc_title);
+    if (payload.page_number !== null && payload.page_number !== undefined) {
+      fd.append("page_number", String(payload.page_number));
+    }
+    if (payload.block_id) fd.append("block_id", payload.block_id);
+    if (payload.section_title) fd.append("section_title", payload.section_title);
+    if (payload.textbook_context) fd.append("textbook_context", payload.textbook_context);
+    if (payload.transcript_text) fd.append("transcript_text", payload.transcript_text);
+    fd.append("lang", payload.lang || "en");
+    fd.append("audio", payload.audio, payload.audioFilename || "lecture-chunk.webm");
+    res = await fetch(endpoint, { method: "POST", body: fd });
+  } else {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        class_id: payload.class_id ?? null,
+        session_id: payload.session_id ?? null,
+        doc_id: payload.doc_id ?? null,
+        doc_title: payload.doc_title ?? null,
+        page_number: payload.page_number ?? null,
+        block_id: payload.block_id ?? null,
+        section_title: payload.section_title ?? null,
+        textbook_context: payload.textbook_context ?? "",
+        transcript_text: payload.transcript_text ?? "",
+        lang: payload.lang || "en",
+      }),
+    });
+  }
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to generate study note (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as StudyNoteRecord;
+}
+
+export async function listStudyNotes(
+  options?: { docId?: string | null; classId?: string | null; sessionId?: string | null; serverBaseUrl?: string | null }
+): Promise<StudyNoteRecord[]> {
+  const params = new URLSearchParams();
+  if (options?.docId) params.set("doc_id", options.docId);
+  if (options?.classId) params.set("class_id", options.classId);
+  if (options?.sessionId) params.set("session_id", options.sessionId);
+  const qs = params.toString();
+  const res = await fetch(buildApiUrl(`/api/v1/study-notes${qs ? `?${qs}` : ""}`, options?.serverBaseUrl), {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load study notes (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { notes?: StudyNoteRecord[] };
+  return Array.isArray(data.notes) ? data.notes : [];
+}
+
+export async function deleteStudyNote(
+  noteId: string,
+  serverBaseUrl?: string | null
+): Promise<{ deleted: boolean; id: string }> {
+  const res = await fetch(buildApiUrl(`/api/v1/study-notes/${encodeURIComponent(noteId)}`, serverBaseUrl), {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to delete study note (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as { deleted: boolean; id: string };
+}
+
+export async function submitAudioDoubt(
+  payload: {
+    class_id: string;
+    student_id: string;
+    student_name: string;
+    question_text?: string;
+    mode?: "live" | "async";
+    doc_id?: string | null;
+    page_number?: number | null;
+    block_id?: string | null;
+    region_label?: string | null;
+    ai_attempt?: string | null;
+    lang?: "en" | "hi";
+    audio?: Blob | null;
+    audioFilename?: string;
+  },
+  serverBaseUrl?: string | null
+): Promise<DoubtRecord> {
+  const fd = new FormData();
+  fd.append("class_id", payload.class_id);
+  fd.append("student_id", payload.student_id);
+  fd.append("student_name", payload.student_name);
+  fd.append("mode", payload.mode || "async");
+  fd.append("lang", payload.lang || "en");
+  if (payload.question_text) fd.append("question_text", payload.question_text);
+  if (payload.doc_id) fd.append("doc_id", payload.doc_id);
+  if (payload.page_number !== null && payload.page_number !== undefined) {
+    fd.append("page_number", String(payload.page_number));
+  }
+  if (payload.block_id) fd.append("block_id", payload.block_id);
+  if (payload.region_label) fd.append("region_label", payload.region_label);
+  if (payload.ai_attempt) fd.append("ai_attempt", payload.ai_attempt);
+  if (payload.audio) fd.append("audio", payload.audio, payload.audioFilename || "doubt.webm");
+
+  const res = await fetch(buildApiUrl("/api/v1/doubts/audio", serverBaseUrl), {
+    method: "POST",
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to submit doubt (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as DoubtRecord;
+}
+
+export async function replyToDoubt(
+  doubtId: string,
+  payload: {
+    reply_text?: string;
+    lang?: "en" | "hi";
+    audio?: Blob | null;
+    audioFilename?: string;
+  },
+  serverBaseUrl?: string | null
+): Promise<DoubtRecord> {
+  const fd = new FormData();
+  fd.append("lang", payload.lang || "en");
+  if (payload.reply_text) fd.append("reply_text", payload.reply_text);
+  if (payload.audio) fd.append("audio", payload.audio, payload.audioFilename || "reply.webm");
+
+  const res = await fetch(
+    buildApiUrl(`/api/v1/doubts/${encodeURIComponent(doubtId)}/reply`, serverBaseUrl),
+    { method: "POST", body: fd }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to send reply (HTTP ${res.status})`)
+    );
+  }
+  return (await res.json()) as DoubtRecord;
+}
+
+export async function listStudentDoubts(
+  studentId: string,
+  options?: { classId?: string | null; status?: "open" | "answered"; serverBaseUrl?: string | null }
+): Promise<DoubtRecord[]> {
+  const params = new URLSearchParams();
+  if (options?.classId) params.set("class_id", options.classId);
+  if (options?.status) params.set("status", options.status);
+  const qs = params.toString();
+  const path = `/api/v1/students/${encodeURIComponent(studentId)}/doubts${qs ? `?${qs}` : ""}`;
+  const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load student doubts (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { doubts?: DoubtRecord[] };
+  return Array.isArray(data.doubts) ? data.doubts : [];
+}
+
+export async function listAllTeacherDoubts(
+  options?: { classId?: string | null; status?: "open" | "answered"; mode?: "live" | "async"; serverBaseUrl?: string | null }
+): Promise<DoubtRecord[]> {
+  const params = new URLSearchParams();
+  if (options?.classId) params.set("class_id", options.classId);
+  if (options?.status) params.set("status", options.status);
+  if (options?.mode) params.set("mode", options.mode);
+  const qs = params.toString();
+  const res = await fetch(buildApiUrl(`/api/v1/doubts${qs ? `?${qs}` : ""}`, options?.serverBaseUrl), {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load doubts inbox (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { doubts?: DoubtRecord[] };
+  return Array.isArray(data.doubts) ? data.doubts : [];
+}
+
+// --- Offline Doubt Queue (localStorage) ---
+
+const OFFLINE_DOUBTS_KEY = "stemsense_offline_doubts_v1";
+
+export function getPendingOfflineDoubts(): OfflinePendingDoubt[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_DOUBTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OfflinePendingDoubt[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function queueOfflineDoubt(item: Omit<OfflinePendingDoubt, "local_id" | "created_at">): OfflinePendingDoubt {
+  const entry: OfflinePendingDoubt = {
+    ...item,
+    local_id: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    created_at: new Date().toISOString(),
+  };
+  if (typeof window !== "undefined") {
+    try {
+      const existing = getPendingOfflineDoubts();
+      window.localStorage.setItem(OFFLINE_DOUBTS_KEY, JSON.stringify([entry, ...existing]));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return entry;
+}
+
+export function removePendingOfflineDoubt(localId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const filtered = getPendingOfflineDoubts().filter((d) => d.local_id !== localId);
+    window.localStorage.setItem(OFFLINE_DOUBTS_KEY, JSON.stringify(filtered));
+  } catch {
+    // ignore
+  }
+}
+
+export function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      resolve(result.includes(",") ? result.split(",")[1] || "" : result);
+    };
+    reader.onerror = () => reject(new Error("Could not read audio blob"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function base64ToBlob(base64: string, mime = "audio/webm"): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+export async function syncPendingOfflineDoubts(serverBaseUrl?: string | null): Promise<{ syncedCount: number; failedCount: number }> {
+  const queue = getPendingOfflineDoubts();
+  let syncedCount = 0;
+  let failedCount = 0;
+  for (const item of queue) {
+    try {
+      const audioBlob = item.audio_base64 ? base64ToBlob(item.audio_base64, item.audio_mime || "audio/webm") : null;
+      await submitAudioDoubt(
+        {
+          class_id: item.class_id,
+          student_id: item.student_id,
+          student_name: item.student_name,
+          question_text: item.question_text,
+          mode: item.mode,
+          doc_id: item.doc_id,
+          page_number: item.page_number,
+          block_id: item.block_id,
+          region_label: item.region_label,
+          ai_attempt: item.ai_attempt,
+          audio: audioBlob,
+        },
+        serverBaseUrl
+      );
+      removePendingOfflineDoubt(item.local_id);
+      syncedCount += 1;
+    } catch {
+      failedCount += 1;
+    }
+  }
+  return { syncedCount, failedCount };
 }

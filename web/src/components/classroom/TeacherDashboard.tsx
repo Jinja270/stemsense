@@ -21,6 +21,7 @@ import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { AttendancePanel } from "@/components/classroom/AttendancePanel";
 import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
 import { GradebookPanel } from "@/components/classroom/GradebookPanel";
+import { TeacherDoubtInbox } from "@/components/classroom/TeacherDoubtInbox";
 import {
   type ClassRecord,
   type CustomQuizRecord,
@@ -770,21 +771,11 @@ export function TeacherDashboard({
           )}
 
           {activeTab === "doubts" && (
-            <section className="lms-card bg-[var(--bg-surface)] p-6 space-y-2">
-              <h2 className="text-xl font-bold tracking-tight">
-                {isHi ? "प्रश्न इनबॉक्स" : "Doubt Inbox"}
-              </h2>
-              <p className="text-sm text-[var(--ink-secondary)]">
-                {isHi
-                  ? `खुले प्रश्न: ${totalOpenDoubts}`
-                  : `Open student doubts: ${totalOpenDoubts}`}
-              </p>
-              <p className="text-xs text-[var(--ink-secondary)]">
-                {isHi
-                  ? "छात्रों द्वारा भेजे गए प्रश्न और फॉलो-अप यहाँ दिखाई देंगे।"
-                  : "Questions raised by enrolled students during classes and self study will appear here."}
-              </p>
-            </section>
+            <TeacherDoubtInbox
+              lang={lang}
+              classes={classes}
+              onCountsChanged={() => void loadClasses()}
+            />
           )}
         </main>
       </div>
