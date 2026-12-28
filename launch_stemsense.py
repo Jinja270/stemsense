@@ -24,6 +24,39 @@ LOG_PATH = ROOT_DIR / "data" / "launcher.log"
 API_URL = "http://127.0.0.1:8000/health"
 FRONTEND_URL = "http://127.0.0.1:3000"
 
+DEFAULT_PORTS: dict[str, tuple[int, int]] = {
+    "both": (8000, 3000),
+    "teacher": (8000, 3000),
+    "student": (8001, 3001),
+}
+
+
+def _parse_port(value: int | str | None, name: str) -> int | None:
+    if value is None or value == "":
+        return None
+    port = int(value)
+    if not (1 <= port <= 65535):
+        raise ValueError(f"{name} must be between 1 and 65535, got {port}")
+    return port
+
+
+def resolve_ports(
+    edition: str,
+    api_port: int | None = None,
+    web_port: int | None = None,
+) -> tuple[int, int]:
+    """Resolve (api_port, web_port) using CLI args, env vars, then edition defaults."""
+    default_api, default_web = DEFAULT_PORTS.get(edition.strip().lower(), (8000, 3000))
+    resolved_api = _parse_port(api_port, "api_port")
+    if resolved_api is None:
+        env_api = os.getenv("STEMSENSE_API_PORT", "").strip()
+        resolved_api = _parse_port(env_api, "STEMSENSE_API_PORT") if env_api else default_api
+    resolved_web = _parse_port(web_port, "web_port")
+    if resolved_web is None:
+        env_web = os.getenv("STEMSENSE_WEB_PORT", "").strip()
+        resolved_web = _parse_port(env_web, "STEMSENSE_WEB_PORT") if env_web else default_web
+    return resolved_api, resolved_web
+
 
 def _is_lan_enabled(cli_flag: bool) -> bool:
     env_flag = os.getenv("STEMSENSE_LAN_HOST", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -352,9 +385,25 @@ def main(argv: list[str] | None = None) -> int:
         else "both",
         help="Runtime edition mode: teacher, student, or both (default: both).",
     )
+    parser.add_argument(
+        "--api-port",
+        type=int,
+        default=None,
+        help="Backend FastAPI port (overrides STEMSENSE_API_PORT; defaults: 8000 for teacher/both, 8001 for student).",
+    )
+    parser.add_argument(
+        "--web-port",
+        type=int,
+        default=None,
+        help="Frontend Next.js port (overrides STEMSENSE_WEB_PORT; defaults: 3000 for teacher/both, 3001 for student).",
+    )
     args = parser.parse_args(argv)
 
     edition: str = args.edition
+    api_port, web_port = resolve_ports(edition, api_port=args.api_port, web_port=args.web_port)
+    backend_url = f"http://127.0.0.1:{api_port}"
+    api_url = f"{backend_url}/health"
+    frontend_url = f"http://127.0.0.1:{web_port}"
     lan_enabled = _is_lan_enabled(args.lan)
     bind_host = "0.0.0.0" if lan_enabled else "127.0.0.1"
     lan_ip = _detect_local_lan_ip() if lan_enabled else "127.0.0.1"
@@ -394,14 +443,15 @@ def main(argv: list[str] | None = None) -> int:
     web_popen_kwargs = dict(popen_kwargs)
     web_env = dict(node_env) if node_env is not None else dict(os.environ)
     web_env["NEXT_PUBLIC_STEMSENSE_EDITION"] = edition
+    web_env["BACKEND_URL"] = backend_url
     if lan_enabled:
         web_env["STEMSENSE_LAN_HOST"] = "1"
     web_popen_kwargs["env"] = web_env
 
     if lan_enabled:
         print(
-            "WARNING: LAN hosting enabled (binding 0.0.0.0:8000 and 0.0.0.0:3000).\n"
-            f"Classroom devices on this network can open http://{lan_ip}:3000 "
+            f"WARNING: LAN hosting enabled (binding 0.0.0.0:{api_port} and 0.0.0.0:{web_port}).\n"
+            f"Classroom devices on this network can open http://{lan_ip}:{web_port} "
             "(sync requires a 4-digit room code).\n"
             "Only use --lan on a trusted local Wi-Fi or hotspot.",
             flush=True,
@@ -411,8 +461,8 @@ def main(argv: list[str] | None = None) -> int:
     web_proc: subprocess.Popen[bytes] | None = None
 
     try:
-        api_ready, health_body = _poll_url(API_URL, 1.5)
-        web_ready, _ = _poll_url(FRONTEND_URL, 1.5)
+        api_ready, health_body = _poll_url(api_url, 1.5)
+        web_ready, _ = _poll_url(frontend_url, 1.5)
 
         if not web_ready and not (WEB_DIR / ".next").is_dir():
             print("Building STEMSense web frontend (first launch)...", flush=True)
@@ -424,30 +474,31 @@ def main(argv: list[str] | None = None) -> int:
                 build_kwargs["stderr"] = log_file
             build_env = dict(node_env) if node_env is not None else dict(os.environ)
             build_env["NEXT_PUBLIC_STEMSENSE_EDITION"] = edition
+            build_env["BACKEND_URL"] = backend_url
             build_kwargs["env"] = build_env
             subprocess.run([npm_cmd, "run", "build"], **build_kwargs)  # type: ignore[arg-type]
 
         if not api_ready:
             api_proc = subprocess.Popen(
-                [py, "-m", "uvicorn", "api.app.main:app", "--host", bind_host, "--port", "8000"],
+                [py, "-m", "uvicorn", "api.app.main:app", "--host", bind_host, "--port", str(api_port)],
                 cwd=str(ROOT_DIR),
                 **popen_kwargs,  # type: ignore[arg-type]
             )
         if not web_ready:
             web_proc = subprocess.Popen(
-                [npm_cmd, "run", "start", "--", "-H", bind_host, "-p", "3000"],
+                [npm_cmd, "run", "start", "--", "-H", bind_host, "-p", str(web_port)],
                 cwd=str(WEB_DIR),
                 **web_popen_kwargs,  # type: ignore[arg-type]
             )
 
         try:
-            api_ok, health_body = (True, health_body) if api_ready else _poll_url(API_URL, 45.0)
-            web_ok, _ = (True, "") if web_ready else _poll_url(FRONTEND_URL, 45.0)
+            api_ok, health_body = (True, health_body) if api_ready else _poll_url(api_url, 45.0)
+            web_ok, _ = (True, "") if web_ready else _poll_url(frontend_url, 45.0)
             if not (api_ok and web_ok):
                 msg = (
                     "STEMSense failed to start in time.\n\n"
-                    f"API ({API_URL}): {'OK' if api_ok else 'FAILED'}\n"
-                    f"Web ({FRONTEND_URL}): {'OK' if web_ok else 'FAILED'}\n\n"
+                    f"API ({api_url}): {'OK' if api_ok else 'FAILED'}\n"
+                    f"Web ({frontend_url}): {'OK' if web_ok else 'FAILED'}\n\n"
                     f"See {LOG_PATH} for details."
                 )
                 print(msg, flush=True)
@@ -458,16 +509,18 @@ def main(argv: list[str] | None = None) -> int:
             engine_label = "Groq Cloud + Edge Fallback"
             try:
                 info = json.loads(health_body)
-                if info.get("tts_effective_provider") == "kokoro":
+                if info.get("tts_effective_provider") == "supertonic":
+                    engine_label = "Supertonic 3 Offline"
+                elif info.get("tts_effective_provider") == "kokoro":
                     engine_label = "Kokoro Offline"
                 elif info.get("tts_effective_provider") == "edge":
                     engine_label = "Edge Neural TTS"
             except Exception:
                 pass
 
-            print(f"STEMSense ready at {FRONTEND_URL} | Active TTS: {engine_label}", flush=True)
+            print(f"STEMSense ready at {frontend_url} | Active TTS: {engine_label}", flush=True)
             _chime()
-            app_proc, profile_dir = _open_app_window(FRONTEND_URL)
+            app_proc, profile_dir = _open_app_window(frontend_url)
             if app_proc is not None:
                 _wait_for_app_window(app_proc, profile_dir)
             else:

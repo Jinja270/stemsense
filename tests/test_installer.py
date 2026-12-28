@@ -165,3 +165,118 @@ def test_powershell_installer_checkonly_dryrun_emits_valid_json() -> None:
     assert "reason" in data and isinstance(data["reason"], str)
     assert data["cpu_logical_cores"] >= 1
     assert data["free_disk_gb"] >= 0
+
+
+def test_launcher_resolve_ports_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    launcher = _load_module("launch_stemsense_ports_test", ROOT_DIR / "launch_stemsense.py")
+    monkeypatch.delenv("STEMSENSE_API_PORT", raising=False)
+    monkeypatch.delenv("STEMSENSE_WEB_PORT", raising=False)
+
+    assert launcher.resolve_ports("both") == (8000, 3000)
+    assert launcher.resolve_ports("teacher") == (8000, 3000)
+    assert launcher.resolve_ports("student") == (8001, 3001)
+
+    # Explicit api_port / web_port overrides
+    assert launcher.resolve_ports("teacher", api_port=9100, web_port=9200) == (9100, 9200)
+    assert launcher.resolve_ports("student", api_port=8111) == (8111, 3001)
+    assert launcher.resolve_ports("student", web_port=3111) == (8001, 3111)
+
+    # Environment variable overrides
+    monkeypatch.setenv("STEMSENSE_API_PORT", "8200")
+    monkeypatch.setenv("STEMSENSE_WEB_PORT", "3200")
+    assert launcher.resolve_ports("both") == (8200, 3200)
+    assert launcher.resolve_ports("teacher") == (8200, 3200)
+    assert launcher.resolve_ports("student") == (8200, 3200)
+
+    # Explicit overrides take precedence over env vars
+    assert launcher.resolve_ports("student", api_port=9001, web_port=9002) == (9001, 9002)
+
+
+def test_dual_iss_scripts_have_distinct_ids_dirs_outputs_and_launchers() -> None:
+    import re
+
+    scripts = {
+        "teacher": (ROOT_DIR / "packaging" / "stemsense_teacher.iss", "Launch_STEMSense_Teacher.bat"),
+        "student": (ROOT_DIR / "packaging" / "stemsense_student.iss", "Launch_STEMSense_Student.bat"),
+        "both": (ROOT_DIR / "packaging" / "stemsense.iss", "Launch_STEMSense.bat"),
+    }
+
+    app_ids: dict[str, str] = {}
+    default_dirs: dict[str, str] = {}
+    output_names: dict[str, str] = {}
+
+    for edition, (path, expected_bat) in scripts.items():
+        assert path.is_file(), f"Missing installer script: {path}"
+        text = path.read_text(encoding="utf-8")
+
+        defines = dict(re.findall(r'^#define\s+(\w+)\s+"([^"]*)"', text, flags=re.MULTILINE))
+        app_id_match = re.search(r"^AppId=(\{\{[0-9A-Fa-f\-]+\})", text, flags=re.MULTILINE)
+        dir_match = re.search(r"^DefaultDirName=(.+)$", text, flags=re.MULTILINE)
+        out_match = re.search(r"^OutputBaseFilename=(.+)$", text, flags=re.MULTILINE)
+
+        assert app_id_match, f"Missing or invalid AppId GUID in {path.name}"
+        assert dir_match, f"Missing DefaultDirName in {path.name}"
+        assert out_match, f"Missing OutputBaseFilename in {path.name}"
+
+        resolved_dir = dir_match.group(1).strip().replace("{#MyAppName}", defines.get("MyAppName", ""))
+        app_ids[edition] = app_id_match.group(1).strip().upper()
+        default_dirs[edition] = resolved_dir
+        output_names[edition] = out_match.group(1).strip()
+
+        assert defines.get("MyAppExeName") == expected_bat, (
+            f"{path.name} MyAppExeName={defines.get('MyAppExeName')!r}, expected {expected_bat!r}"
+        )
+        assert expected_bat in text, f"{path.name} does not reference {expected_bat}"
+
+    assert len(set(app_ids.values())) == 3, f"AppId GUIDs must be distinct: {app_ids}"
+    assert len(set(default_dirs.values())) == 3, f"DefaultDirName values must be distinct: {default_dirs}"
+    assert len(set(output_names.values())) == 3, f"OutputBaseFilename values must be distinct: {output_names}"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell installer check")
+@pytest.mark.parametrize("edition", ["teacher", "student"])
+def test_powershell_installer_edition_checkonly_dryrun_emits_valid_json(edition: str) -> None:
+    script = ROOT_DIR / "scripts" / "install_windows.ps1"
+    proc = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-Edition",
+            edition,
+            "-CheckOnly",
+            "-DryRun",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"edition={edition} stderr: {proc.stderr}\nstdout: {proc.stdout}"
+    data = json.loads(proc.stdout)
+    expected_keys = {
+        "os",
+        "platform",
+        "arch",
+        "is_64bit",
+        "cpu_logical_cores",
+        "cpu_physical_cores",
+        "avx2_supported",
+        "total_ram_gb",
+        "avail_ram_gb",
+        "free_disk_gb",
+        "target_dir",
+        "kokoro_supported",
+        "kokoro_tier",
+        "reason",
+        "checks",
+        "benchmark",
+    }
+    assert expected_keys.issubset(data.keys()), f"edition={edition} missing keys: {expected_keys - data.keys()}"
+    assert isinstance(data["kokoro_supported"], bool)
+    assert data["kokoro_tier"] in {"optimal", "compatible", "fallback_recommended"}
+    assert "reason" in data and isinstance(data["reason"], str)
+    assert data["cpu_logical_cores"] >= 1
+    assert data["free_disk_gb"] >= 0

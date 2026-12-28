@@ -35,17 +35,25 @@ jobs:
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after installation." }
           Write-Host "Using Inno Setup compiler: $iscc"
 
-      - name: Compile STEMSense-Setup.exe
+      - name: Compile Windows installers (Combined, Teacher, Student)
         shell: pwsh
         run: |
-          iscc packaging\stemsense.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-          $exe = "dist\STEMSense-Setup.exe"
-          if (-not (Test-Path $exe)) { throw "Expected installer not found at $exe" }
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  STEMSense-Setup.exe" | Set-Content -Path "dist\STEMSense-Setup.exe.sha256" -Encoding ascii -NoNewline
-          $sizeMb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
-          Write-Host "Built $exe ($sizeMb MB) SHA256=$hash"
+          $targets = @(
+            @{ Script = "packaging\stemsense.iss";         Exe = "STEMSense-Setup.exe" },
+            @{ Script = "packaging\stemsense_teacher.iss"; Exe = "STEMSense-Teacher-Setup.exe" },
+            @{ Script = "packaging\stemsense_student.iss"; Exe = "STEMSense-Student-Setup.exe" }
+          )
+          foreach ($t in $targets) {
+            Write-Host "Compiling $($t.Script)..."
+            iscc $t.Script
+            if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $($t.Script) with exit code $LASTEXITCODE" }
+            $exePath = Join-Path "dist" $t.Exe
+            if (-not (Test-Path $exePath)) { throw "Expected installer not found at $exePath" }
+            $hash = (Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($t.Exe)" | Set-Content -Path "$exePath.sha256" -Encoding ascii -NoNewline
+            $sizeMb = [math]::Round((Get-Item $exePath).Length / 1MB, 2)
+            Write-Host "Built $exePath ($sizeMb MB) SHA256=$hash"
+          }
 
       - name: Upload installer workflow artifact
         uses: actions/upload-artifact@v4
@@ -54,6 +62,10 @@ jobs:
           path: |
             dist/STEMSense-Setup.exe
             dist/STEMSense-Setup.exe.sha256
+            dist/STEMSense-Teacher-Setup.exe
+            dist/STEMSense-Teacher-Setup.exe.sha256
+            dist/STEMSense-Student-Setup.exe
+            dist/STEMSense-Student-Setup.exe.sha256
 
       - name: Attach installer to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -62,4 +74,8 @@ jobs:
           files: |
             dist/STEMSense-Setup.exe
             dist/STEMSense-Setup.exe.sha256
+            dist/STEMSense-Teacher-Setup.exe
+            dist/STEMSense-Teacher-Setup.exe.sha256
+            dist/STEMSense-Student-Setup.exe
+            dist/STEMSense-Student-Setup.exe.sha256
           generate_release_notes: true
