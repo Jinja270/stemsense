@@ -12,6 +12,7 @@ import {
   FileText,
   Headphones,
   MessageSquare,
+  Radio,
   Server,
   Users,
   X,
@@ -22,9 +23,12 @@ import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
 import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
 import {
   type CloudUserProfile,
+  type JoinedCloudClass,
   autoJoinPendingClassInvites,
+  joinCloudClassByCode,
   listJoinedCloudClasses,
 } from "@/lib/cloudSync";
+import { getSupabaseClient } from "@/lib/supabaseClient";
 import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmentsPanel";
 import { StudentDoubtsPanel } from "@/components/classroom/StudentDoubtsPanel";
 import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
@@ -89,6 +93,14 @@ interface EnrolledClassSummary {
   teacher_name?: string;
 }
 
+interface LiveRoomNotice {
+  classId: string;
+  className: string;
+  classCode: string;
+  roomCode: string;
+  serverUrl: string | null;
+}
+
 export function StudentHome({
   lang,
   activeVisionProfile,
@@ -119,20 +131,67 @@ export function StudentHome({
   const [studentDoubtsCount, setStudentDoubtsCount] = useState(doubtsCount);
   const [asyncDoubtOpen, setAsyncDoubtOpen] = useState(false);
   const [enrolledClass, setEnrolledClass] = useState<EnrolledClassSummary | null>(null);
-  const [joinedClasses, setJoinedClasses] = useState<
-    Array<{
-      id: string;
-      name: string;
-      code: string;
-      subject?: string | null;
-      teacher_name?: string | null;
-    }>
-  >([]);
+  const [joinedClasses, setJoinedClasses] = useState<JoinedCloudClass[]>([]);
+  const [localLiveRoom, setLocalLiveRoom] = useState<LiveRoomNotice | null>(null);
+  const [joiningRoomCode, setJoiningRoomCode] = useState<string | null>(null);
   const [checkingClasses, setCheckingClasses] = useState(false);
   const [cloudProfile, setCloudProfile] = useState<CloudUserProfile | null>(null);
   const [copiedAccountEmail, setCopiedAccountEmail] = useState(false);
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
   const lastCloudUserRef = useRef<string | null>(null);
+  const knownLiveRoomsRef = useRef<Map<string, string>>(new Map());
+  const lastLocalLiveKeyRef = useRef<string | null>(null);
+  const enrolledClassRef = useRef<EnrolledClassSummary | null>(null);
+
+  useEffect(() => {
+    enrolledClassRef.current = enrolledClass;
+  }, [enrolledClass]);
+
+  const announceClassLive = useCallback(
+    (clsName: string) => {
+      announceToScreenReader(
+        isHi
+          ? `${clsName} अभी लाइव है! लाइव कक्षा से जुड़ें दबाएँ।`
+          : `${clsName} is live now! Press Join Live Class.`,
+        "polite"
+      );
+    },
+    [isHi]
+  );
+
+  const handleJoinLiveClass = useCallback(
+    async (roomCode: string, liveServerUrl?: string | null) => {
+      const cleanRoom = sanitizeRoomCode(roomCode);
+      if (!cleanRoom || joiningRoomCode === cleanRoom) return;
+      setErrorMsg(null);
+      setJoiningRoomCode(cleanRoom);
+      try {
+        const cleanName =
+          studentName.trim() || cloudProfile?.full_name || (isHi ? "छात्र" : "Student");
+        const clientUuid = getOrCreateClientUuid();
+        const targetServer =
+          normalizeServerBaseUrl(liveServerUrl || "") ||
+          normalizeServerBaseUrl(serverAddress) ||
+          (typeof window !== "undefined" && window.location.port === "3001"
+            ? `${window.location.protocol}//${window.location.hostname}:8000`
+            : null);
+        const ok = await onJoinLiveRoom(cleanRoom, targetServer, {
+          studentId: clientUuid,
+          displayName: cleanName,
+        });
+        if (!ok) {
+          const msg = isHi
+            ? `लाइव रूम ${cleanRoom} नहीं मिला या समाप्त हो चुका है।`
+            : `Live room ${cleanRoom} was not found or has ended.`;
+          setErrorMsg(msg);
+          announceToScreenReader(msg, "assertive");
+        }
+      } finally {
+        setJoiningRoomCode(null);
+      }
+    },
+    [cloudProfile?.full_name, isHi, joiningRoomCode, onJoinLiveRoom, serverAddress, studentName]
+  );
 
   const syncStudentClasses = useCallback(
     async (profileName?: string | null) => {
@@ -143,6 +202,18 @@ export function StudentHome({
         const newlyJoined = await autoJoinPendingClassInvites(profileName);
         const classes = await listJoinedCloudClasses();
         setJoinedClasses(classes);
+        const nextLiveMap = new Map<string, string>();
+        for (const cls of classes) {
+          const code = cls.active_room_code?.trim() || "";
+          if (code) {
+            nextLiveMap.set(cls.id, code);
+            const prevCode = knownLiveRoomsRef.current.get(cls.id);
+            if (prevCode !== code) {
+              announceClassLive(cls.name);
+            }
+          }
+        }
+        knownLiveRoomsRef.current = nextLiveMap;
         if (classes.length > 0) {
           const first = { id: classes[0].id, name: classes[0].name, code: classes[0].code };
           setEnrolledClass(first);
@@ -164,7 +235,7 @@ export function StudentHome({
         setCheckingClasses(false);
       }
     },
-    [isHi]
+    [announceClassLive, isHi]
   );
 
   const handleCloudAuthChange = useCallback(
@@ -193,6 +264,207 @@ export function StudentHome({
     }, 10_000);
     return () => window.clearInterval(timer);
   }, [cloudProfile, syncStudentClasses]);
+
+  // Supabase Realtime listener for instant live class banners, enrollments,
+  // new quizzes/assignments, and doubt replies.
+  useEffect(() => {
+    if (!cloudProfile) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    const channel = client
+      .channel(`student-home-rt-${cloudProfile.id}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "classes" },
+        (payload) => {
+          const row = payload.new as {
+            id?: string;
+            code?: string;
+            name?: string;
+            active_room_code?: string | null;
+            live_server_url?: string | null;
+          } | null;
+          if (!row?.id && !row?.code) return;
+          const nextRoom =
+            typeof row.active_room_code === "string" && row.active_room_code.trim()
+              ? row.active_room_code.trim()
+              : null;
+          const nextServerUrl =
+            typeof row.live_server_url === "string" && row.live_server_url.trim()
+              ? row.live_server_url.trim()
+              : null;
+
+          setJoinedClasses((prev) => {
+            let matched = false;
+            const updated = prev.map((cls) => {
+              const isMatch =
+                (row.id && cls.id === row.id) || (row.code && cls.code === row.code);
+              if (!isMatch) return cls;
+              matched = true;
+              const prevRoom = knownLiveRoomsRef.current.get(cls.id) ?? null;
+              if (nextRoom) {
+                knownLiveRoomsRef.current.set(cls.id, nextRoom);
+                if (prevRoom !== nextRoom) {
+                  announceClassLive(row.name || cls.name);
+                }
+              } else {
+                knownLiveRoomsRef.current.delete(cls.id);
+              }
+              return {
+                ...cls,
+                name: row.name || cls.name,
+                active_room_code: nextRoom,
+                live_server_url: nextServerUrl,
+              };
+            });
+            return matched ? updated : prev;
+          });
+
+          const curEnrolled = enrolledClassRef.current;
+          if (
+            curEnrolled &&
+            ((row.id && curEnrolled.id === row.id) ||
+              (row.code && curEnrolled.code === row.code))
+          ) {
+            if (!nextRoom) {
+              setLocalLiveRoom((prev) =>
+                prev &&
+                ((row.id && prev.classId === row.id) ||
+                  (row.code && prev.classCode === row.code))
+                  ? null
+                  : prev
+              );
+            }
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "enrollments" },
+        () => {
+          void syncStudentClasses(cloudProfile.full_name);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "custom_quizzes" },
+        () => {
+          setCloudRefreshTick((n) => n + 1);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "assignments" },
+        () => {
+          setCloudRefreshTick((n) => n + 1);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "doubts" },
+        () => {
+          setCloudRefreshTick((n) => n + 1);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [announceClassLive, cloudProfile, syncStudentClasses]);
+
+  // Localhost / offline-LAN 3s live class detection fallback (works unsigned).
+  useEffect(() => {
+    const classCode = enrolledClass?.code ? sanitizeClassCode(enrolledClass.code) : "";
+    if (!classCode || classCode.length < 4) {
+      setLocalLiveRoom(null);
+      lastLocalLiveKeyRef.current = null;
+      return;
+    }
+
+    const baseUrl =
+      normalizeServerBaseUrl(serverAddress) ||
+      (typeof window !== "undefined" && window.location.port === "3001"
+        ? `${window.location.protocol}//${window.location.hostname}:8000`
+        : null);
+    const url = `${baseUrl ?? ""}/api/v1/classes/by-code/${encodeURIComponent(classCode)}`;
+
+    let active = true;
+    let inFlight: AbortController | null = null;
+
+    const pollOnce = async () => {
+      if (!active) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (inFlight) inFlight.abort();
+      const controller = new AbortController();
+      inFlight = controller;
+      try {
+        const res = await fetch(url, {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!active || !res.ok) return;
+        const data = (await res.json()) as Partial<ClassRecord> & {
+          live_server_url?: string | null;
+        };
+        if (!active) return;
+        const roomCode =
+          typeof data.active_room_code === "string" && data.active_room_code.trim()
+            ? data.active_room_code.trim()
+            : null;
+        if (roomCode) {
+          const resolvedName = data.name || enrolledClass?.name || classCode;
+          const resolvedId = data.id || enrolledClass?.id || classCode;
+          const resolvedCode = data.code || classCode;
+          const resolvedServer =
+            (typeof data.live_server_url === "string" && data.live_server_url.trim()
+              ? data.live_server_url.trim()
+              : null) || baseUrl;
+          const liveKey = `${resolvedId}:${roomCode}`;
+          setLocalLiveRoom({
+            classId: resolvedId,
+            className: resolvedName,
+            classCode: resolvedCode,
+            roomCode,
+            serverUrl: resolvedServer,
+          });
+          if (lastLocalLiveKeyRef.current !== liveKey) {
+            lastLocalLiveKeyRef.current = liveKey;
+            const knownCloudRoom = knownLiveRoomsRef.current.get(resolvedId);
+            if (knownCloudRoom !== roomCode) {
+              announceClassLive(resolvedName);
+            }
+          }
+        } else {
+          lastLocalLiveKeyRef.current = null;
+          setLocalLiveRoom(null);
+        }
+      } catch {
+        // Offline / teacher local server unreachable — ignore quietly.
+      } finally {
+        if (inFlight === controller) inFlight = null;
+      }
+    };
+
+    void pollOnce();
+    const timer = window.setInterval(() => {
+      void pollOnce();
+    }, 3_000);
+
+    const handleVisibility = () => {
+      if (!document.hidden) void pollOnce();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (inFlight) inFlight.abort();
+    };
+  }, [announceClassLive, enrolledClass?.code, enrolledClass?.id, enrolledClass?.name, serverAddress]);
 
   const handleCopyAccountEmail = async () => {
     if (!cloudProfile?.email) return;
@@ -355,49 +627,136 @@ export function StudentHome({
         return;
       }
 
-      const joined = await joinClassByCode(
-        classCode,
-        {
-          student_id: clientUuid,
-          student_name: cleanName,
-          email: cloudProfile?.email || undefined,
-        },
-        serverBaseUrl
-      );
-
-      const joinedSummary: EnrolledClassSummary = {
-        id: joined.class.id,
-        name: joined.class.name,
-        code: joined.class.code,
-        subject: joined.class.subject,
-        teacher_name: joined.class.teacher_name,
-      };
-      setEnrolledClass(joinedSummary);
+      let joined: Awaited<ReturnType<typeof joinClassByCode>> | null = null;
+      let localErr: unknown = null;
       try {
-        window.localStorage.setItem(ENROLLED_CLASS_STORAGE_KEY, JSON.stringify(joinedSummary));
-      } catch {
-        // ignore storage quota errors
+        joined = await joinClassByCode(
+          classCode,
+          {
+            student_id: clientUuid,
+            student_name: cleanName,
+            email: cloudProfile?.email || undefined,
+          },
+          serverBaseUrl
+        );
+      } catch (err) {
+        localErr = err;
       }
 
-      const joinedText = isHi
-        ? `${joined.class.name} से सफलतापूर्वक जुड़ गए।`
-        : `Joined ${joined.class.name}.`;
-      setStatusMsg(joinedText);
-      announceToScreenReader(joinedText, "polite");
+      if (joined) {
+        const joinedSummary: EnrolledClassSummary = {
+          id: joined.class.id,
+          name: joined.class.name,
+          code: joined.class.code,
+          subject: joined.class.subject,
+          teacher_name: joined.class.teacher_name,
+        };
+        setEnrolledClass(joinedSummary);
+        try {
+          window.localStorage.setItem(ENROLLED_CLASS_STORAGE_KEY, JSON.stringify(joinedSummary));
+        } catch {
+          // ignore storage quota errors
+        }
 
-      if (joined.active_room_code) {
-        await onJoinLiveRoom(joined.active_room_code, serverBaseUrl, {
-          studentId: clientUuid,
-          displayName: cleanName,
+        const joinedText = isHi
+          ? `${joined.class.name} से सफलतापूर्वक जुड़ गए।`
+          : `Joined ${joined.class.name}.`;
+        setStatusMsg(joinedText);
+        announceToScreenReader(joinedText, "polite");
+
+        if (joined.active_room_code) {
+          await onJoinLiveRoom(joined.active_room_code, serverBaseUrl, {
+            studentId: clientUuid,
+            displayName: cleanName,
+          });
+        }
+
+        onJoinedClass({
+          classRecord: joined.class,
+          activeRoomCode: joined.active_room_code,
+          studentName: cleanName,
+          serverBaseUrl,
         });
+        return;
       }
 
-      onJoinedClass({
-        classRecord: joined.class,
-        activeRoomCode: joined.active_room_code,
-        studentName: cleanName,
-        serverBaseUrl,
-      });
+      // Cross-system fallback: if direct server join fails and student is signed into Supabase,
+      // join through cloud RPC so students on another network can enter immediately.
+      if (cloudProfile) {
+        const cloudJoined = await joinCloudClassByCode(classCode, cleanName);
+        if (cloudJoined) {
+          const joinedSummary: EnrolledClassSummary = {
+            id: cloudJoined.id,
+            name: cloudJoined.name,
+            code: cloudJoined.code,
+            subject: cloudJoined.subject ?? undefined,
+            teacher_name: cloudJoined.teacher_name ?? undefined,
+          };
+          setEnrolledClass(joinedSummary);
+          try {
+            window.localStorage.setItem(ENROLLED_CLASS_STORAGE_KEY, JSON.stringify(joinedSummary));
+          } catch {
+            // ignore storage quota errors
+          }
+
+          setJoinedClasses((prev) => {
+            const exists = prev.some((c) => c.id === cloudJoined.id);
+            const nextItem: JoinedCloudClass = {
+              id: cloudJoined.id,
+              name: cloudJoined.name,
+              code: cloudJoined.code,
+              subject: cloudJoined.subject,
+              teacher_name: cloudJoined.teacher_name,
+              active_room_code: cloudJoined.active_room_code,
+              live_server_url: cloudJoined.live_server_url,
+            };
+            return exists
+              ? prev.map((c) => (c.id === cloudJoined.id ? nextItem : c))
+              : [nextItem, ...prev];
+          });
+
+          const joinedText = isHi
+            ? `${cloudJoined.name} से सफलतापूर्वक जुड़ गए।`
+            : `Joined ${cloudJoined.name}.`;
+          setStatusMsg(joinedText);
+          announceToScreenReader(joinedText, "polite");
+          setCloudRefreshTick((n) => n + 1);
+
+          const liveRoom = cloudJoined.active_room_code?.trim() || null;
+          const liveTarget = cloudJoined.live_server_url?.trim() || serverBaseUrl;
+          if (liveRoom) {
+            knownLiveRoomsRef.current.set(cloudJoined.id, liveRoom);
+            await onJoinLiveRoom(liveRoom, liveTarget, {
+              studentId: clientUuid,
+              displayName: cleanName,
+            });
+          }
+
+          const nowIso = new Date().toISOString();
+          onJoinedClass({
+            classRecord: {
+              id: cloudJoined.id,
+              code: cloudJoined.code,
+              name: cloudJoined.name,
+              subject: cloudJoined.subject || "STEM",
+              teacher_name: cloudJoined.teacher_name || "Teacher",
+              active_room_code: liveRoom,
+              created_at: nowIso,
+              updated_at: nowIso,
+              enrolled_count: 1,
+              assignments_count: 0,
+              quizzes_count: 0,
+              open_doubts_count: 0,
+            },
+            activeRoomCode: liveRoom,
+            studentName: cleanName,
+            serverBaseUrl: liveTarget,
+          });
+          return;
+        }
+      }
+
+      throw localErr;
     } catch (err) {
       const msg =
         err instanceof LmsApiError
@@ -598,6 +957,65 @@ export function StudentHome({
           )}
         </div>
 
+        {localLiveRoom &&
+          !(
+            cloudProfile &&
+            joinedClasses.some(
+              (cls) =>
+                (cls.id === localLiveRoom.classId || cls.code === localLiveRoom.classCode) &&
+                Boolean(cls.active_room_code || localLiveRoom.roomCode)
+            )
+          ) && (
+            <section
+              aria-live="polite"
+              aria-label={isHi ? "लाइव कक्षा उपलब्ध" : "Live class available"}
+              className="w-full p-4 lms-card border-[1.5px] border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <span className="inline-flex items-center gap-1.5 lms-pill px-2.5 py-1 text-xs font-extrabold mono-data border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--danger-ink)] shrink-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-2 w-2 rounded-full bg-current motion-safe:animate-pulse"
+                  />
+                  <span>
+                    {isHi
+                      ? `LIVE · रूम ${localLiveRoom.roomCode}`
+                      : `LIVE · Room ${localLiveRoom.roomCode}`}
+                  </span>
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold leading-snug break-words">
+                    {localLiveRoom.className}
+                  </p>
+                  <p className="text-xs font-semibold opacity-90">
+                    {isHi
+                      ? "शिक्षक की लाइव कक्षा शुरू हो गई है।"
+                      : "Your teacher's live class is in session."}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={joiningRoomCode === localLiveRoom.roomCode}
+                onClick={() =>
+                  void handleJoinLiveClass(localLiveRoom.roomCode, localLiveRoom.serverUrl)
+                }
+                className="min-h-10 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+              >
+                <Radio className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {joiningRoomCode === localLiveRoom.roomCode
+                    ? isHi
+                      ? "जुड़ रहे हैं..."
+                      : "Joining..."
+                    : isHi
+                      ? "लाइव कक्षा से जुड़ें"
+                      : "Join Live Class"}
+                </span>
+              </button>
+            </section>
+          )}
+
         {cloudProfile && joinedClasses.length > 0 && (
           <section
             aria-labelledby="student-classes-heading"
@@ -627,24 +1045,79 @@ export function StudentHome({
                     : "Refresh"}
               </button>
             </div>
-            <ul className="flex flex-wrap gap-2.5">
-              {joinedClasses.map((cls) => (
-                <li
-                  key={cls.id}
-                  className="inline-flex flex-wrap items-center gap-2 lms-control px-3.5 py-2 text-xs font-bold bg-[var(--accent-soft)] text-[var(--ink-primary)] border border-[var(--accent)]"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
-                  <span>{cls.name}</span>
-                  {(cls.subject || cls.teacher_name) && (
-                    <span className="font-normal text-[var(--ink-secondary)]">
-                      · {[cls.subject, cls.teacher_name].filter(Boolean).join(" · ")}
-                    </span>
-                  )}
-                  {cls.code && (
-                    <span className="mono-data text-[11px] opacity-80">({cls.code})</span>
-                  )}
-                </li>
-              ))}
+            <ul className="grid grid-cols-1 gap-2.5">
+              {joinedClasses.map((cls) => {
+                const localMatch =
+                  localLiveRoom &&
+                  (localLiveRoom.classId === cls.id || localLiveRoom.classCode === cls.code)
+                    ? localLiveRoom
+                    : null;
+                const liveRoomCode = cls.active_room_code || localMatch?.roomCode || null;
+                const liveTargetUrl =
+                  cls.live_server_url || localMatch?.serverUrl || normalizeServerBaseUrl(serverAddress);
+                return (
+                  <li
+                    key={cls.id}
+                    className={`flex flex-wrap items-center justify-between gap-3 lms-control px-3.5 py-2.5 text-xs font-bold border ${
+                      liveRoomCode
+                        ? "bg-[var(--danger-bg)] text-[var(--danger-ink)] border-[var(--danger-border)]"
+                        : "bg-[var(--accent-soft)] text-[var(--ink-primary)] border-[var(--accent)]"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <CheckCircle2
+                        className={`w-4 h-4 shrink-0 ${
+                          liveRoomCode ? "text-[var(--danger-ink)]" : "text-[var(--accent)]"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="text-sm font-bold break-words">{cls.name}</span>
+                      {(cls.subject || cls.teacher_name) && (
+                        <span
+                          className={`font-medium ${
+                            liveRoomCode ? "text-[var(--danger-ink)] opacity-90" : "text-[var(--ink-secondary)]"
+                          }`}
+                        >
+                          · {[cls.subject, cls.teacher_name].filter(Boolean).join(" · ")}
+                        </span>
+                      )}
+                      {cls.code && (
+                        <span className="mono-data text-[11px] opacity-85">({cls.code})</span>
+                      )}
+                    </div>
+                    {liveRoomCode && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <span className="inline-flex items-center gap-1.5 lms-pill px-2.5 py-1 text-[11px] font-extrabold mono-data border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--danger-ink)]">
+                          <span
+                            aria-hidden="true"
+                            className="inline-block h-2 w-2 rounded-full bg-current motion-safe:animate-pulse"
+                          />
+                          <span>
+                            {isHi ? `LIVE · रूम ${liveRoomCode}` : `LIVE · Room ${liveRoomCode}`}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={joiningRoomCode === liveRoomCode}
+                          onClick={() => void handleJoinLiveClass(liveRoomCode, liveTargetUrl)}
+                          className="min-h-9 px-3.5 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                        >
+                          <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {joiningRoomCode === liveRoomCode
+                              ? isHi
+                                ? "जुड़ रहे हैं..."
+                                : "Joining..."
+                              : isHi
+                                ? "लाइव कक्षा से जुड़ें"
+                                : "Join Live Class"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}
@@ -896,6 +1369,7 @@ export function StudentHome({
                 <StudentDoubtsPanel
                   lang={lang}
                   serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+                  refreshTick={cloudRefreshTick}
                   onOpenAskDoubt={() => setAsyncDoubtOpen(true)}
                   onCountChange={setStudentDoubtsCount}
                 />
@@ -914,11 +1388,11 @@ export function StudentHome({
         </div>
 
         <StudentAssignmentsPanel
-          key={`work-${cloudRefreshTick}`}
           lang={lang}
           studentName={studentName || cloudProfile?.full_name || "Student"}
           serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
           isEnrolled={Boolean(enrolledClass)}
+          refreshTick={cloudRefreshTick}
         />
       </main>
 

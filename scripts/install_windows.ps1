@@ -322,6 +322,85 @@ function Update-EnvKey {
     }
 }
 
+function Test-SafePublicSupabaseKey {
+    param([string]$Key)
+    if ([string]::IsNullOrWhiteSpace($Key)) { return $false }
+    $clean = $Key.Trim()
+    if ($clean.ToLowerInvariant().Contains("service_role")) { return $false }
+    $parts = $clean.Split(".")
+    if ($parts.Count -eq 3) {
+        try {
+            $b64 = $parts[1].Replace("-", "+").Replace("_", "/")
+            $pad = (4 - ($b64.Length % 4)) % 4
+            if ($pad -gt 0) { $b64 = $b64 + ("=" * $pad) }
+            $json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
+            $payload = $json | ConvertFrom-Json
+            if ($null -ne $payload.role -and $payload.role.ToString().ToLowerInvariant() -eq "service_role") {
+                return $false
+            }
+            return $true
+        } catch {
+            return $false
+        }
+    }
+    return $clean.StartsWith("sb_publishable_")
+}
+
+function Read-DotEnvMap {
+    param([string]$Path)
+    $map = @{}
+    if (-not (Test-Path $Path)) { return $map }
+    foreach ($rawLine in (Get-Content -Path $Path -Encoding UTF8)) {
+        $line = $rawLine.Trim()
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith("#") -or -not $line.Contains("=")) {
+            continue
+        }
+        $idx = $line.IndexOf("=")
+        $k = $line.Substring(0, $idx).Trim()
+        $v = $line.Substring($idx + 1).Trim().Trim('"').Trim("'")
+        if (-not [string]::IsNullOrWhiteSpace($k)) {
+            $map[$k] = $v
+        }
+    }
+    return $map
+}
+
+function Resolve-PublicSupabaseConfig {
+    $url = if ($env:NEXT_PUBLIC_SUPABASE_URL) { $env:NEXT_PUBLIC_SUPABASE_URL.Trim() } else { "" }
+    $key = if ($env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) { $env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.Trim() } else { "" }
+
+    $webEnvLocal = Join-Path $WebDir ".env.local"
+    foreach ($p in @($EnvFile, $webEnvLocal)) {
+        if (-not [string]::IsNullOrWhiteSpace($url) -and -not [string]::IsNullOrWhiteSpace($key)) { break }
+        $vals = Read-DotEnvMap -Path $p
+        if ([string]::IsNullOrWhiteSpace($url) -and $vals.ContainsKey("NEXT_PUBLIC_SUPABASE_URL")) {
+            $url = $vals["NEXT_PUBLIC_SUPABASE_URL"]
+        }
+        if ([string]::IsNullOrWhiteSpace($key) -and $vals.ContainsKey("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY")) {
+            $key = $vals["NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"]
+        }
+    }
+
+    $cloudCfgPath = Join-Path $InstallDir "data\cloud_public_config.json"
+    if (([string]::IsNullOrWhiteSpace($url) -or [string]::IsNullOrWhiteSpace($key)) -and (Test-Path $cloudCfgPath)) {
+        try {
+            $cfg = Get-Content -Path $cloudCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ([string]::IsNullOrWhiteSpace($url) -and $cfg.supabase_url) {
+                $url = $cfg.supabase_url.ToString().Trim()
+            }
+            if ([string]::IsNullOrWhiteSpace($key) -and $cfg.supabase_publishable_key) {
+                $key = $cfg.supabase_publishable_key.ToString().Trim()
+            }
+        } catch {
+            # Ignore unreadable optional public cloud config.
+        }
+    }
+
+    if (-not ($url -match "^https?://")) { $url = "" }
+    if (-not (Test-SafePublicSupabaseKey -Key $key)) { $key = "" }
+    return @{ Url = $url.TrimEnd("/"); Key = $key }
+}
+
 function Download-FileWithFallback {
     param(
         [string]$Url,
@@ -526,14 +605,22 @@ if ($DryRun) {
     Push-Location $WebDir
     $prevEditionEnv = $env:NEXT_PUBLIC_STEMSENSE_EDITION
     $prevBackendUrlEnv = $env:BACKEND_URL
+    $prevSupabaseUrlEnv = $env:NEXT_PUBLIC_SUPABASE_URL
+    $prevSupabaseKeyEnv = $env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
     try {
         & $npmCmd ci
         if ($LASTEXITCODE -ne 0) {
             throw "Frontend npm ci failed."
         }
+        $supaCfg = Resolve-PublicSupabaseConfig
         Write-Status "INFO" "Building frontend (npm run build, edition=$Edition, BACKEND_URL=$BackendUrl)..."
         $env:NEXT_PUBLIC_STEMSENSE_EDITION = $Edition
         $env:BACKEND_URL = $BackendUrl
+        if (-not [string]::IsNullOrWhiteSpace($supaCfg.Url) -and -not [string]::IsNullOrWhiteSpace($supaCfg.Key)) {
+            $env:NEXT_PUBLIC_SUPABASE_URL = $supaCfg.Url
+            $env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = $supaCfg.Key
+            Write-Status "INFO" "Forwarding public Supabase URL and publishable key into frontend build."
+        }
         & $npmCmd run build
         if ($LASTEXITCODE -ne 0) {
             throw "Frontend npm run build failed."
@@ -541,6 +628,8 @@ if ($DryRun) {
     } finally {
         if ($null -eq $prevEditionEnv) { Remove-Item Env:NEXT_PUBLIC_STEMSENSE_EDITION -ErrorAction SilentlyContinue } else { $env:NEXT_PUBLIC_STEMSENSE_EDITION = $prevEditionEnv }
         if ($null -eq $prevBackendUrlEnv) { Remove-Item Env:BACKEND_URL -ErrorAction SilentlyContinue } else { $env:BACKEND_URL = $prevBackendUrlEnv }
+        if ($null -eq $prevSupabaseUrlEnv) { Remove-Item Env:NEXT_PUBLIC_SUPABASE_URL -ErrorAction SilentlyContinue } else { $env:NEXT_PUBLIC_SUPABASE_URL = $prevSupabaseUrlEnv }
+        if ($null -eq $prevSupabaseKeyEnv) { Remove-Item Env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY -ErrorAction SilentlyContinue } else { $env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = $prevSupabaseKeyEnv }
         Pop-Location
     }
     Write-Status "OK" "Backend and frontend setup complete."

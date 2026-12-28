@@ -1,7 +1,7 @@
 "use client";
 
 import { MessageSquare, Plus, RefreshCw, Volume2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import {
   type DoubtRecord,
@@ -18,6 +18,7 @@ import type { LanguageCode } from "@/types/stemsense";
 interface StudentDoubtsPanelProps {
   lang: LanguageCode;
   serverBaseUrl?: string | null;
+  refreshTick?: number;
   onSpeakText?: (text: string) => void;
   onOpenAskDoubt?: () => void;
   onCountChange?: (count: number) => void;
@@ -26,6 +27,7 @@ interface StudentDoubtsPanelProps {
 export function StudentDoubtsPanel({
   lang,
   serverBaseUrl = null,
+  refreshTick = 0,
   onSpeakText,
   onOpenAskDoubt,
   onCountChange,
@@ -38,8 +40,8 @@ export function StudentDoubtsPanel({
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadDoubts = useCallback(async () => {
-    setLoading(true);
+  const loadDoubts = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setErrorMsg(null);
     const localPending = getPendingOfflineDoubts();
     setPendingOffline(localPending);
@@ -55,22 +57,31 @@ export function StudentDoubtsPanel({
         }
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof LmsApiError
-          ? err.message
-          : isHi
-            ? "प्रश्न लोड नहीं हो सके।"
-            : "Could not load doubts from server."
-      );
-      onCountChange?.(localPending.length);
+      if (!silent) {
+        setErrorMsg(
+          err instanceof LmsApiError
+            ? err.message
+            : isHi
+              ? "प्रश्न लोड नहीं हो सके।"
+              : "Could not load doubts from server."
+        );
+        onCountChange?.(localPending.length);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [serverBaseUrl, isHi, onCountChange, autoSpeakReplies, onSpeakText]);
 
   useEffect(() => {
     void loadDoubts();
   }, [loadDoubts]);
+
+  const prevRefreshTickRef = useRef(refreshTick);
+  useEffect(() => {
+    if (prevRefreshTickRef.current === refreshTick) return;
+    prevRefreshTickRef.current = refreshTick;
+    void loadDoubts(true);
+  }, [refreshTick, loadDoubts]);
 
   const handleSyncNow = async () => {
     setSyncing(true);

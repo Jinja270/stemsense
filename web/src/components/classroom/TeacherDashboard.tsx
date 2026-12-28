@@ -23,6 +23,7 @@ import {
   type CloudUserProfile,
   syncAllTeacherLocalDataToCloud,
 } from "@/lib/cloudSync";
+import { getSupabaseClient } from "@/lib/supabaseClient";
 import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
 import { GradebookPanel } from "@/components/classroom/GradebookPanel";
 import {
@@ -117,22 +118,24 @@ export function TeacherDashboard({
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingStudentId, setRemovingStudentId] = useState<string | null>(null);
 
-  const loadClasses = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
+  const loadClasses = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    if (!silent) setErrorMsg(null);
     try {
       const items = await listClasses();
       setClasses(items);
     } catch (err) {
-      const msg =
-        err instanceof LmsApiError
-          ? err.message
-          : isHi
-            ? "कक्षाएँ लोड नहीं हो सकीं।"
-            : "Could not load classes. Check that the backend server is running.";
-      setErrorMsg(msg);
+      if (!silent) {
+        const msg =
+          err instanceof LmsApiError
+            ? err.message
+            : isHi
+              ? "कक्षाएँ लोड नहीं हो सकीं।"
+              : "Could not load classes. Check that the backend server is running.";
+        setErrorMsg(msg);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [isHi]);
 
@@ -438,9 +441,16 @@ export function TeacherDashboard({
     },
   ];
 
+  const [cloudProfile, setCloudProfile] = useState<CloudUserProfile | null>(null);
+  const rosterClassRef = useRef<ClassRecord | null>(null);
+  useEffect(() => {
+    rosterClassRef.current = rosterClass;
+  }, [rosterClass]);
+
   const lastCloudUserRef = useRef<string | null>(null);
   const handleCloudAuthChange = useCallback(
     (profile: CloudUserProfile | null) => {
+      setCloudProfile(profile);
       const nextId = profile?.id ?? null;
       if (lastCloudUserRef.current !== nextId) {
         lastCloudUserRef.current = nextId;
@@ -455,6 +465,70 @@ export function TeacherDashboard({
     },
     [loadClasses]
   );
+
+  // Supabase Realtime updates so remote student joins, submissions, and async doubts
+  // refresh teacher counts and open roster automatically without reloading.
+  useEffect(() => {
+    if (!cloudProfile) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    let refreshTimer: number | null = null;
+    let shouldRefreshRoster = false;
+
+    const scheduleRefresh = (withRoster = false) => {
+      if (withRoster) shouldRefreshRoster = true;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        void loadClasses(true);
+        const openRoster = rosterClassRef.current;
+        if (shouldRefreshRoster && openRoster) {
+          shouldRefreshRoster = false;
+          void getClassRoster(openRoster.id)
+            .then((res) => {
+              if (rosterClassRef.current?.id === openRoster.id) {
+                setRosterStudents(res.students);
+              }
+            })
+            .catch(() => {
+              // ignore transient background roster refresh errors
+            });
+        } else {
+          shouldRefreshRoster = false;
+        }
+      }, 250);
+    };
+
+    const channel = client
+      .channel(`teacher-dash-rt-${cloudProfile.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "enrollments" },
+        () => scheduleRefresh(true)
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "doubts" },
+        () => scheduleRefresh(false)
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "submissions" },
+        () => scheduleRefresh(false)
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "assignment_submissions" },
+        () => scheduleRefresh(false)
+      )
+      .subscribe();
+
+    return () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      void client.removeChannel(channel);
+    };
+  }, [cloudProfile, loadClasses]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] overflow-x-clip">
@@ -767,8 +841,20 @@ export function TeacherDashboard({
                               </p>
                             </div>
                             {isLive && (
-                              <span className="lms-pill px-2.5 py-0.5 text-[11px] font-bold mono-data bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
-                                {isHi ? "लाइव" : "Live"}
+                              <span className="inline-flex items-center gap-1.5 lms-pill px-2.5 py-0.5 text-[11px] font-extrabold mono-data border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] shrink-0 max-w-full">
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block h-2 w-2 rounded-full bg-current motion-safe:animate-pulse shrink-0"
+                                />
+                                <span className="truncate">
+                                  {cls.active_room_code
+                                    ? isHi
+                                      ? `LIVE · रूम ${cls.active_room_code}`
+                                      : `LIVE · Room ${cls.active_room_code}`
+                                    : isHi
+                                      ? "लाइव"
+                                      : "Live"}
+                                </span>
                               </span>
                             )}
                           </div>

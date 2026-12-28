@@ -6,6 +6,7 @@ import type { QuizQuestionItem } from "@/components/StudyDialogs";
 import {
   type ClassroomSocketHandle,
   type ClientWsMessage,
+  type CreateRoomResponse,
   type ParticipantInfo,
   type PushedQuiz,
   type RoomRole,
@@ -20,9 +21,16 @@ import {
   describeRoomStateChange,
   getRoomStatus,
   isValidRoomCode,
+  normalizeServerBaseUrl,
   sanitizeRoomCode,
   statesEqual,
 } from "@/lib/classroomSync";
+import { publishClassLiveState } from "@/lib/cloudSync";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabaseClient";
+import {
+  type SupabaseRoomTransportHandle,
+  connectSupabaseRoomTransport,
+} from "@/lib/supabaseRoomTransport";
 import type { CustomQuizRecord, LiveDoubtItem } from "@/lib/lmsClient";
 import type { LanguageCode, StudyLanguageCode } from "@/types/stemsense";
 
@@ -96,6 +104,68 @@ function stripBase64Deep(value: unknown, depth = 0): unknown {
   return out;
 }
 
+const DIRECT_JOIN_TIMEOUT_MS = 2500;
+
+async function isSupabaseSignedIn(): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const { data } = await client.auth.getSession();
+    return Boolean(data.session?.user?.id);
+  } catch {
+    return false;
+  }
+}
+
+function resolveLiveServerUrl(
+  created: CreateRoomResponse,
+  serverBaseUrl?: string | null
+): string | null {
+  const override = normalizeServerBaseUrl(serverBaseUrl);
+  if (override) return override;
+  if (created.lan_enabled && created.lan_ip) {
+    return `http://${created.lan_ip}:8000`;
+  }
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname;
+    if (host && host !== "localhost" && host !== "127.0.0.1") {
+      return `${window.location.protocol}//${host}:8000`;
+    }
+  }
+  return null;
+}
+
+function getRoomStatusWithTimeout(
+  code: string,
+  serverBaseUrl?: string | null,
+  timeoutMs = DIRECT_JOIN_TIMEOUT_MS
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    getRoomStatus(code, serverBaseUrl),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Direct server connection timed out")), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+function mergeParticipantsById(
+  wsList: ParticipantInfo[],
+  sbList: ParticipantInfo[]
+): ParticipantInfo[] {
+  const map = new Map<string, ParticipantInfo>();
+  for (const p of wsList) map.set(p.peer_id, p);
+  for (const p of sbList) {
+    // Avoid showing duplicate teacher entries when teacher runs dual bridge
+    if (p.role === "teacher" && wsList.some((w) => w.role === "teacher")) continue;
+    map.set(p.peer_id, p);
+  }
+  return Array.from(map.values());
+}
+
 interface UseClassroomSyncOptions {
   lang: LanguageCode;
   studyLang: StudyLanguageCode;
@@ -152,7 +222,15 @@ export function useClassroomSync({
   const signalListenerRef = useRef<((msg: ServerWsMessage) => void) | null>(null);
 
   const socketRef = useRef<ClassroomSocketHandle | null>(null);
+  const supabaseBridgeRef = useRef<SupabaseRoomTransportHandle | null>(null);
+  const transportModeRef = useRef<"ws" | "supabase" | null>(null);
+  const wsParticipantsRef = useRef<ParticipantInfo[]>([]);
+  const sbParticipantsRef = useRef<ParticipantInfo[]>([]);
+  const supabasePeerIdsRef = useRef<Set<string>>(new Set());
   const roleRef = useRef<RoomRole | null>(null);
+  const roomCodeRef = useRef<string | null>(null);
+  const activeClassIdRef = useRef<string | null>(null);
+  const activePushedQuizRef = useRef<PushedQuiz | null>(null);
   const langRef = useRef<LanguageCode>(lang);
   const studentFollowingRef = useRef(true);
   const teacherSnapshotRef = useRef<SyncStatePayload>(teacherSnapshot);
@@ -184,6 +262,15 @@ export function useClassroomSync({
   useEffect(() => {
     roleRef.current = role;
   }, [role]);
+  useEffect(() => {
+    roomCodeRef.current = roomCode;
+  }, [roomCode]);
+  useEffect(() => {
+    activeClassIdRef.current = activeClassId;
+  }, [activeClassId]);
+  useEffect(() => {
+    activePushedQuizRef.current = activePushedQuiz;
+  }, [activePushedQuiz]);
   useEffect(() => {
     studentFollowingRef.current = studentFollowing;
   }, [studentFollowing]);
@@ -224,6 +311,32 @@ export function useClassroomSync({
       socketRef.current.close();
       socketRef.current = null;
     }
+    if (supabaseBridgeRef.current) {
+      supabaseBridgeRef.current.close();
+      supabaseBridgeRef.current = null;
+    }
+    transportModeRef.current = null;
+    wsParticipantsRef.current = [];
+    sbParticipantsRef.current = [];
+    supabasePeerIdsRef.current.clear();
+  }, []);
+
+  const broadcastToRoom = useCallback((msg: ClientWsMessage | Record<string, unknown>): boolean => {
+    let sent = false;
+    if (socketRef.current) {
+      sent = socketRef.current.send(msg as ClientWsMessage) || sent;
+    }
+    if (supabaseBridgeRef.current) {
+      sent = supabaseBridgeRef.current.sendMessage(msg) || sent;
+    }
+    return sent;
+  }, []);
+
+  const syncMergedParticipants = useCallback(() => {
+    const merged = mergeParticipantsById(wsParticipantsRef.current, sbParticipantsRef.current);
+    setParticipants(merged);
+    const studentCount = merged.filter((p) => p.role === "student").length;
+    setTally((prev) => ({ ...prev, student_count: studentCount }));
   }, []);
 
   const resetRoomState = useCallback(() => {
@@ -231,6 +344,9 @@ export function useClassroomSync({
     setRole(null);
     roleRef.current = null;
     setRoomCode(null);
+    roomCodeRef.current = null;
+    activeClassIdRef.current = null;
+    activePushedQuizRef.current = null;
     setJoinUrl(null);
     setLanEnabled(false);
     setConnectionStatus("idle");
@@ -313,10 +429,18 @@ export function useClassroomSync({
       }
       switch (msg.type) {
         case "state_sync": {
-          setTally((prev) => ({ ...prev, student_count: msg.student_count }));
           if (msg.peer_id) setMyPeerId(msg.peer_id);
           if (msg.session_id) setSessionId(msg.session_id);
-          if (Array.isArray(msg.participants)) setParticipants(msg.participants);
+          if (Array.isArray(msg.participants)) {
+            if (transportModeRef.current === "supabase") {
+              sbParticipantsRef.current = msg.participants;
+            } else {
+              wsParticipantsRef.current = msg.participants;
+            }
+            syncMergedParticipants();
+          } else {
+            setTally((prev) => ({ ...prev, student_count: msg.student_count }));
+          }
           if (Array.isArray(msg.live_doubts)) setLiveDoubts(msg.live_doubts);
           const embeddedSnapshot = (msg as unknown as { page_snapshot?: SyncedPageContent }).page_snapshot;
           if (embeddedSnapshot && roleRef.current === "student") {
@@ -376,20 +500,41 @@ export function useClassroomSync({
           break;
         }
         case "tally_update": {
-          setTally({
-            student_count: msg.student_count,
-            repeat_requests: msg.repeat_requests,
-            quiz_answered_count: msg.quiz_answered_count,
-            quiz_correct_count: msg.quiz_correct_count,
+          setTally((prev) => {
+            const mergedStudents = mergeParticipantsById(
+              wsParticipantsRef.current,
+              sbParticipantsRef.current
+            ).filter((p) => p.role === "student").length;
+            return {
+              student_count:
+                supabaseBridgeRef.current && roleRef.current === "teacher"
+                  ? Math.max(mergedStudents, msg.student_count)
+                  : msg.student_count,
+              repeat_requests:
+                supabaseBridgeRef.current && roleRef.current === "teacher"
+                  ? Math.max(prev.repeat_requests, msg.repeat_requests)
+                  : msg.repeat_requests,
+              quiz_answered_count:
+                supabaseBridgeRef.current && roleRef.current === "teacher"
+                  ? Math.max(prev.quiz_answered_count, msg.quiz_answered_count)
+                  : msg.quiz_answered_count,
+              quiz_correct_count:
+                supabaseBridgeRef.current && roleRef.current === "teacher"
+                  ? Math.max(prev.quiz_correct_count, msg.quiz_correct_count)
+                  : msg.quiz_correct_count,
+            };
           });
           break;
         }
         case "room_ended": {
+          if (roomEndedNotifiedRef.current) break;
+          roomEndedNotifiedRef.current = true;
           resetRoomState();
           const notice = isHi
             ? "शिक्षक ने कक्षा समाप्त कर दी।"
             : "The teacher ended the classroom room.";
           onNoticeRef.current?.(notice);
+          onRoomEndedRef.current?.();
           break;
         }
         case "error": {
@@ -399,12 +544,25 @@ export function useClassroomSync({
         case "welcome": {
           setMyPeerId(msg.peer_id);
           setSessionId(msg.session_id);
-          setParticipants(Array.isArray(msg.participants) ? msg.participants : []);
+          const list = Array.isArray(msg.participants) ? msg.participants : [];
+          if (transportModeRef.current === "supabase") {
+            sbParticipantsRef.current = list;
+          } else {
+            wsParticipantsRef.current = list;
+          }
+          syncMergedParticipants();
           setLiveDoubts(Array.isArray(msg.live_doubts) ? msg.live_doubts : []);
           break;
         }
         case "participants_update": {
-          setParticipants(Array.isArray(msg.participants) ? msg.participants : []);
+          const list = Array.isArray(msg.participants) ? msg.participants : [];
+          if (transportModeRef.current === "supabase") {
+            sbParticipantsRef.current = list;
+            supabasePeerIdsRef.current = new Set(list.map((p) => p.peer_id));
+          } else {
+            wsParticipantsRef.current = list;
+          }
+          syncMergedParticipants();
           break;
         }
         case "live_doubt_raised": {
@@ -451,7 +609,104 @@ export function useClassroomSync({
           break;
       }
     },
-    [resetRoomState, recordSyncedPageSnapshot]
+    [resetRoomState, recordSyncedPageSnapshot, syncMergedParticipants]
+  );
+
+  const openSupabaseTeacherBridge = useCallback(
+    async (code: string) => {
+      const signedIn = await isSupabaseSignedIn();
+      if (!signedIn) return;
+      if (roleRef.current !== "teacher" || roomCodeRef.current !== code) return;
+      if (supabaseBridgeRef.current) {
+        supabaseBridgeRef.current.close();
+        supabaseBridgeRef.current = null;
+      }
+
+      const bridge = connectSupabaseRoomTransport(
+        code,
+        "teacher",
+        { displayName: "Teacher" },
+        {
+          onOpen: () => {
+            const snap = teacherSnapshotRef.current;
+            const currentState: RoomState = {
+              doc_id: snap.doc_id ?? null,
+              page: snap.page ?? null,
+              active_figure_id: snap.active_figure_id ?? null,
+              active_block_id: snap.active_block_id ?? null,
+              active_section_title: snap.active_section_title ?? null,
+              tour_step: snap.tour_step ?? null,
+              math_equation_id: snap.math_equation_id ?? null,
+              math_node_path: snap.math_node_path ?? null,
+              pushed_quiz: activePushedQuizRef.current,
+              updated_at: new Date().toISOString(),
+            };
+            bridge.sendMessage({
+              type: "state_sync",
+              code,
+              state: currentState,
+              updated_at: currentState.updated_at,
+            });
+            if (lastPublishedPageRef.current) {
+              bridge.sendMessage({
+                type: "page_snapshot",
+                snapshot: lastPublishedPageRef.current,
+              });
+            }
+          },
+          onRequestSync: (fromPeerId) => {
+            const snap = teacherSnapshotRef.current;
+            const currentState: RoomState = {
+              doc_id: snap.doc_id ?? null,
+              page: snap.page ?? null,
+              active_figure_id: snap.active_figure_id ?? null,
+              active_block_id: snap.active_block_id ?? null,
+              active_section_title: snap.active_section_title ?? null,
+              tour_step: snap.tour_step ?? null,
+              math_equation_id: snap.math_equation_id ?? null,
+              math_node_path: snap.math_node_path ?? null,
+              pushed_quiz: activePushedQuizRef.current,
+              updated_at: new Date().toISOString(),
+            };
+            bridge.sendMessage({
+              type: "state_sync",
+              code,
+              target_peer_id: fromPeerId,
+              state: currentState,
+              student_count: mergeParticipantsById(
+                wsParticipantsRef.current,
+                sbParticipantsRef.current
+              ).filter((p) => p.role === "student").length,
+              updated_at: currentState.updated_at,
+              ...(lastPublishedPageRef.current
+                ? { page_snapshot: lastPublishedPageRef.current }
+                : {}),
+            });
+          },
+          onMessage: (msg) => {
+            if (msg.type === "welcome") return;
+            if (msg.type === "participants_update") {
+              sbParticipantsRef.current = Array.isArray(msg.participants)
+                ? msg.participants
+                : [];
+              supabasePeerIdsRef.current = new Set(
+                sbParticipantsRef.current.map((p) => p.peer_id)
+              );
+              syncMergedParticipants();
+              return;
+            }
+            handleServerMessage(msg);
+          },
+        }
+      );
+
+      if (roleRef.current !== "teacher" || roomCodeRef.current !== code) {
+        bridge.close();
+        return;
+      }
+      supabaseBridgeRef.current = bridge;
+    },
+    [handleServerMessage, syncMergedParticipants]
   );
 
   const openSocket = useCallback(
@@ -463,6 +718,7 @@ export function useClassroomSync({
       identity?: { studentId?: string | null; displayName?: string | null }
     ) => {
       disconnectSocket();
+      transportModeRef.current = "ws";
       socketRef.current = connectClassroomSocket(code, nextRole, token ?? null, {
         onStatusChange: (status) => {
           setConnectionStatus(status);
@@ -526,7 +782,9 @@ export function useClassroomSync({
       setRole("teacher");
       roleRef.current = "teacher";
       setRoomCode(created.code);
+      roomCodeRef.current = created.code;
       setActiveClassId(options?.classId ?? null);
+      activeClassIdRef.current = options?.classId ?? null;
       setLanEnabled(created.lan_enabled);
       setJoinUrl(buildLocalJoinUrl(created.code, created.join_url));
       setTally({
@@ -536,7 +794,15 @@ export function useClassroomSync({
         quiz_correct_count: created.quiz_correct_count,
       });
       setActivePushedQuiz(created.state.pushed_quiz ?? null);
+      activePushedQuizRef.current = created.state.pushed_quiz ?? null;
       openSocket(created.code, "teacher", created.teacher_token, options?.serverBaseUrl);
+
+      if (options?.classId) {
+        const liveServerUrl = resolveLiveServerUrl(created, options.serverBaseUrl);
+        void publishClassLiveState(options.classId, created.code, liveServerUrl);
+      }
+      void openSupabaseTeacherBridge(created.code);
+
       onNoticeRef.current?.(
         langRef.current === "hi"
           ? `कक्षा कमरा ${created.code} तैयार है।`
@@ -556,7 +822,7 @@ export function useClassroomSync({
     } finally {
       setIsBusy(false);
     }
-  }, [openSocket]);
+  }, [openSocket, openSupabaseTeacherBridge]);
 
   const joinRoomAsStudent = useCallback(
     async (
@@ -577,11 +843,12 @@ export function useClassroomSync({
       setIsBusy(true);
       setErrorMessage(null);
       try {
-        const status = await getRoomStatus(code, serverBaseUrl);
+        const status = await getRoomStatusWithTimeout(code, serverBaseUrl);
         roomEndedNotifiedRef.current = false;
         setRole("student");
         roleRef.current = "student";
         setRoomCode(status.code);
+        roomCodeRef.current = status.code;
         setJoinUrl(null);
         setLanEnabled(false);
         setStudentFollowing(true);
@@ -596,6 +863,7 @@ export function useClassroomSync({
           quiz_correct_count: status.quiz_correct_count,
         });
         setActivePushedQuiz(status.state.pushed_quiz ?? null);
+        activePushedQuizRef.current = status.state.pushed_quiz ?? null;
         setActiveBlockId(status.state.active_block_id ?? null);
         setActiveSectionTitle(status.state.active_section_title ?? null);
         lastAppliedStateRef.current = status.state;
@@ -609,6 +877,41 @@ export function useClassroomSync({
         onNoticeRef.current?.(joinedMsg);
         return true;
       } catch (err) {
+        // Automatic cross-network fallback via Supabase Realtime Broadcast + Presence
+        const canUseCloud = await isSupabaseSignedIn();
+        if (canUseCloud) {
+          disconnectSocket();
+          roomEndedNotifiedRef.current = false;
+          setRole("student");
+          roleRef.current = "student";
+          setRoomCode(code);
+          roomCodeRef.current = code;
+          setJoinUrl(null);
+          setLanEnabled(false);
+          setStudentFollowing(true);
+          studentFollowingRef.current = true;
+          setStudentHasBufferedUpdate(false);
+          bufferedStateRef.current = null;
+          bufferedQuizRef.current = null;
+          setTally(EMPTY_TALLY);
+          setModalOpen(false);
+          transportModeRef.current = "supabase";
+          const handle = connectSupabaseRoomTransport(code, "student", identity, {
+            onStatusChange: (status) => setConnectionStatus(status),
+            onMessage: handleServerMessage,
+          });
+          socketRef.current = {
+            send: (m) => handle.sendMessage(m),
+            close: () => handle.close(),
+          };
+          const joinedMsg = isHi
+            ? `कमरा ${code} (क्लाउड) से जुड़ गए। शिक्षक का अनुसरण चालू है।`
+            : `Joined room ${code} over cloud. Following teacher.`;
+          setStudentLiveAnnouncement(joinedMsg);
+          onNoticeRef.current?.(joinedMsg);
+          return true;
+        }
+
         const msg =
           err instanceof RoomApiError && err.status === 404
             ? isHi
@@ -625,8 +928,22 @@ export function useClassroomSync({
         setIsBusy(false);
       }
     },
-    [openSocket]
+    [disconnectSocket, handleServerMessage, openSocket]
   );
+
+  // Best-effort cleanup when teacher closes tab/window while hosting a live class
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onBeforeUnload = () => {
+      if (roleRef.current !== "teacher") return;
+      supabaseBridgeRef.current?.sendMessage({ type: "end_room" });
+      if (activeClassIdRef.current) {
+        void publishClassLiveState(activeClassIdRef.current, null, null);
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
 
   // Auto-open & attempt join if URL contains ?room=XXXX (client-only effect, SSR-safe)
   useEffect(() => {
@@ -657,7 +974,7 @@ export function useClassroomSync({
       broadcastTimerRef.current = null;
       if (roleRef.current !== "teacher" || !socketRef.current) return;
       lastSentStateRef.current = teacherSnapshot;
-      socketRef.current.send({ type: "sync_state", payload: teacherSnapshot });
+      broadcastToRoom({ type: "sync_state", payload: teacherSnapshot });
     }, 180);
     return () => {
       if (broadcastTimerRef.current !== null) {
@@ -665,7 +982,7 @@ export function useClassroomSync({
         broadcastTimerRef.current = null;
       }
     };
-  }, [role, connectionStatus, teacherSnapshot]);
+  }, [role, connectionStatus, teacherSnapshot, broadcastToRoom]);
 
   const pushQuizToClass = useCallback(async () => {
     if (roleRef.current !== "teacher" || !socketRef.current) return;
@@ -728,7 +1045,7 @@ export function useClassroomSync({
         explanation: item.explanation || "",
         pushed_at: new Date().toISOString(),
       };
-      const sent = socketRef.current.send({
+      const sent = broadcastToRoom({
         type: "push_quiz",
         quiz: {
           id: pushed.id,
@@ -744,6 +1061,7 @@ export function useClassroomSync({
         );
       }
       setActivePushedQuiz(pushed);
+      activePushedQuizRef.current = pushed;
       setTally((prev) => ({
         ...prev,
         quiz_answered_count: 0,
@@ -792,7 +1110,7 @@ export function useClassroomSync({
       custom_quiz_id: quiz.id,
       questions,
     };
-    const sent = socketRef.current.send({
+    const sent = broadcastToRoom({
       type: "push_quiz",
       quiz: {
         id: pushed.id,
@@ -809,24 +1127,28 @@ export function useClassroomSync({
     });
     if (sent) {
       setActivePushedQuiz(pushed);
+      activePushedQuizRef.current = pushed;
       setTally((prev) => ({ ...prev, quiz_answered_count: 0, quiz_correct_count: 0 }));
       onNoticeRef.current?.(
         isHi ? `प्रश्नोत्तरी "${quiz.title}" कक्षा को भेजी गई।` : `Pushed "${quiz.title}" to the class.`
       );
     }
     return sent;
-  }, []);
+  }, [broadcastToRoom]);
 
   const clearRepeatRequests = useCallback(() => {
     if (roleRef.current !== "teacher") return;
-    socketRef.current?.send({ type: "clear_repeat_pings" });
+    broadcastToRoom({ type: "clear_repeat_pings" });
     setTally((prev) => ({ ...prev, repeat_requests: 0 }));
-  }, []);
+  }, [broadcastToRoom]);
 
   const endRoom = useCallback(() => {
     roomEndedNotifiedRef.current = true;
     if (roleRef.current === "teacher") {
-      socketRef.current?.send({ type: "end_room" });
+      broadcastToRoom({ type: "end_room" });
+      if (activeClassIdRef.current) {
+        void publishClassLiveState(activeClassIdRef.current, null, null);
+      }
     }
     resetRoomState();
     setModalOpen(false);
@@ -834,7 +1156,7 @@ export function useClassroomSync({
       langRef.current === "hi" ? "कक्षा कमरा समाप्त हो गया।" : "Classroom room ended."
     );
     onRoomEndedRef.current?.();
-  }, [resetRoomState]);
+  }, [broadcastToRoom, resetRoomState]);
 
   const leaveRoom = useCallback(() => {
     resetRoomState();
@@ -908,6 +1230,15 @@ export function useClassroomSync({
   }, []);
 
   const sendSignalMessage = useCallback((msg: ClientWsMessage): boolean => {
+    if (
+      roleRef.current === "teacher" &&
+      "target_peer_id" in msg &&
+      typeof msg.target_peer_id === "string" &&
+      supabasePeerIdsRef.current.has(msg.target_peer_id) &&
+      supabaseBridgeRef.current
+    ) {
+      return supabaseBridgeRef.current.sendMessage(msg);
+    }
     if (!socketRef.current) return false;
     return socketRef.current.send(msg);
   }, []);
@@ -924,13 +1255,23 @@ export function useClassroomSync({
   }, [participants, myPeerId]);
 
   const grantStudentMic = useCallback((targetPeerId: string) => {
-    if (roleRef.current !== "teacher" || !socketRef.current) return;
-    socketRef.current.send({ type: "grant_mic", target_peer_id: targetPeerId });
+    if (roleRef.current !== "teacher") return;
+    const msg: ClientWsMessage = { type: "grant_mic", target_peer_id: targetPeerId };
+    if (supabasePeerIdsRef.current.has(targetPeerId) && supabaseBridgeRef.current) {
+      supabaseBridgeRef.current.sendMessage(msg);
+      return;
+    }
+    socketRef.current?.send(msg);
   }, []);
 
   const revokeStudentMic = useCallback((targetPeerId: string) => {
-    if (roleRef.current !== "teacher" || !socketRef.current) return;
-    socketRef.current.send({ type: "revoke_mic", target_peer_id: targetPeerId });
+    if (roleRef.current !== "teacher") return;
+    const msg: ClientWsMessage = { type: "revoke_mic", target_peer_id: targetPeerId };
+    if (supabasePeerIdsRef.current.has(targetPeerId) && supabaseBridgeRef.current) {
+      supabaseBridgeRef.current.sendMessage(msg);
+      return;
+    }
+    socketRef.current?.send(msg);
   }, []);
 
   const raiseLiveDoubt = useCallback((payload: {
@@ -949,18 +1290,18 @@ export function useClassroomSync({
   }, []);
 
   const resolveLiveDoubt = useCallback((doubtId: string, replyText?: string | null) => {
-    if (roleRef.current !== "teacher" || !socketRef.current) return false;
-    return socketRef.current.send({
+    if (roleRef.current !== "teacher") return false;
+    return broadcastToRoom({
       type: "resolve_live_doubt",
       doubt_id: doubtId,
       reply_text: replyText ?? null,
     });
-  }, []);
+  }, [broadcastToRoom]);
 
   const broadcastActiveSection = useCallback((blockId: string | null, sectionTitle: string | null, figureId?: string | null) => {
     setActiveBlockId(blockId);
     setActiveSectionTitle(sectionTitle);
-    if (roleRef.current !== "teacher" || !socketRef.current) return false;
+    if (roleRef.current !== "teacher") return false;
     const patch: SyncStatePayload = {
       ...teacherSnapshotRef.current,
       active_block_id: blockId,
@@ -968,8 +1309,8 @@ export function useClassroomSync({
       ...(figureId !== undefined ? { active_figure_id: figureId } : {}),
     };
     lastSentStateRef.current = patch;
-    return socketRef.current.send({ type: "sync_state", payload: patch });
-  }, []);
+    return broadcastToRoom({ type: "sync_state", payload: patch });
+  }, [broadcastToRoom]);
 
   const publishPageContent = useCallback((payload: SyncedPageContent): boolean => {
     if (!payload || !payload.doc_id || !payload.page_number) return false;
@@ -982,17 +1323,17 @@ export function useClassroomSync({
     }) as SyncedPageContent;
     const sig = JSON.stringify(sanitized);
     lastPublishedPageRef.current = sanitized;
-    if (roleRef.current !== "teacher" || !socketRef.current) return false;
+    if (roleRef.current !== "teacher") return false;
     if (lastPublishedPageSigRef.current === sig) return true;
-    const sent = socketRef.current.send({
+    const sent = broadcastToRoom({
       type: "sync_page_content",
       payload: sanitized,
-    } as unknown as ClientWsMessage);
+    });
     if (sent) {
       lastPublishedPageSigRef.current = sig;
     }
     return sent;
-  }, []);
+  }, [broadcastToRoom]);
 
   const getSyncedPageContent = useCallback(
     (docId: string | null | undefined, pageNumber: number | null | undefined): SyncedPageContent | null => {

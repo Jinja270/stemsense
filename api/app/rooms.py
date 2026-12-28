@@ -733,12 +733,12 @@ class ClassroomRoomManager:
             for peer in list(room.peers.values()):
                 if peer.attendance_id:
                     try:
-                        record_attendance_leave(peer.attendance_id)
+                        await asyncio.to_thread(record_attendance_leave, peer.attendance_id)
                     except Exception:  # noqa: BLE001
                         logger.debug("Failed to record attendance leave on expiry: %s", peer.attendance_id)
             if room.class_id:
                 try:
-                    set_class_active_room(room.class_id, None)
+                    await asyncio.to_thread(set_class_active_room, room.class_id, None)
                 except Exception:  # noqa: BLE001
                     logger.debug("Failed to clear active_room_code for class %s", room.class_id)
             payload = {
@@ -776,7 +776,7 @@ class ClassroomRoomManager:
         for p in list(ended_room.peers.values()):
             if p.attendance_id:
                 try:
-                    record_attendance_leave(p.attendance_id)
+                    await asyncio.to_thread(record_attendance_leave, p.attendance_id)
                 except Exception:  # noqa: BLE001
                     logger.debug(
                         "Failed to record attendance leave on end_room: %s",
@@ -784,7 +784,7 @@ class ClassroomRoomManager:
                     )
         if ended_room.class_id:
             try:
-                set_class_active_room(ended_room.class_id, None)
+                await asyncio.to_thread(set_class_active_room, ended_room.class_id, None)
             except Exception:  # noqa: BLE001
                 logger.debug(
                     "Failed to clear active_room_code for class %s",
@@ -878,7 +878,7 @@ class ClassroomRoomManager:
 
         if normalized_class_id:
             try:
-                set_class_active_room(normalized_class_id, code)
+                await asyncio.to_thread(set_class_active_room, normalized_class_id, code)
             except Exception:  # noqa: BLE001
                 logger.debug("Failed to set active_room_code for class %s", normalized_class_id)
 
@@ -962,6 +962,7 @@ class ClassroomRoomManager:
         tally_msg: dict[str, Any] | None = None
         participants_msg: dict[str, Any] | None = None
         remaining_teachers: list[tuple[str, WebSocket]] = []
+        dead_attendance_ids: list[str] = []
         async with self._lock:
             room = self._rooms.get(code)
             if room is None:
@@ -972,10 +973,7 @@ class ClassroomRoomManager:
                 peer = room.peers.pop(pid, None)
                 peers_removed = True
                 if peer and peer.attendance_id:
-                    try:
-                        record_attendance_leave(peer.attendance_id)
-                    except Exception:  # noqa: BLE001
-                        pass
+                    dead_attendance_ids.append(peer.attendance_id)
             for cid in dead_teachers:
                 room.teacher_sockets.pop(cid, None)
             student_removed = False
@@ -988,6 +986,12 @@ class ClassroomRoomManager:
                 remaining_teachers = list(room.teacher_sockets.items())
             if peers_removed:
                 participants_msg = room.participants_update_message()
+
+        for att_id in dead_attendance_ids:
+            try:
+                await asyncio.to_thread(record_attendance_leave, att_id)
+            except Exception:  # noqa: BLE001
+                pass
 
         if tally_msg is not None:
             for _, ws in remaining_teachers:
@@ -1107,7 +1111,8 @@ class ClassroomRoomManager:
             and clean_student_id
         ):
             try:
-                attendance_id = record_attendance_join(
+                attendance_id = await asyncio.to_thread(
+                    record_attendance_join,
                     class_id=room_class_id_for_attendance,
                     session_id=room_session_id_for_attendance,
                     room_code=code,
@@ -1628,7 +1633,8 @@ class ClassroomRoomManager:
                     doubt_item: dict[str, Any] | None = None
                     if room_class_id:
                         try:
-                            doubt_item = db_create_doubt(
+                            doubt_item = await asyncio.to_thread(
+                                db_create_doubt,
                                 class_id=room_class_id,
                                 student_id=clean_student_id,
                                 student_name=clean_display_name or "Student",
@@ -1696,7 +1702,11 @@ class ClassroomRoomManager:
 
                     resolved_doubt: dict[str, Any] | None = None
                     try:
-                        resolved_doubt = db_resolve_live_doubt(doubt_id_val, reply_text=reply_text_val)
+                        resolved_doubt = await asyncio.to_thread(
+                            db_resolve_live_doubt,
+                            doubt_id_val,
+                            reply_text=reply_text_val,
+                        )
                     except Exception:  # noqa: BLE001
                         logger.debug("Failed to persist doubt resolve for %s", doubt_id_val)
 
@@ -1762,7 +1772,7 @@ class ClassroomRoomManager:
                                 notify_tally = room.tally_update_message()
                 if leave_attendance_id:
                     try:
-                        record_attendance_leave(leave_attendance_id)
+                        await asyncio.to_thread(record_attendance_leave, leave_attendance_id)
                     except Exception:  # noqa: BLE001
                         logger.debug("Failed to record attendance leave: %s", leave_attendance_id)
                 if notify_tally is not None:

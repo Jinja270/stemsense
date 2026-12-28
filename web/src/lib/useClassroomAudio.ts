@@ -9,7 +9,11 @@ import type {
 } from "@/lib/classroomSync";
 import type { LanguageCode } from "@/types/stemsense";
 
-const ICE_SERVERS: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun.cloudflare.com:3478" },
+];
 
 interface UseClassroomAudioOptions {
   role: RoomRole | null;
@@ -420,6 +424,15 @@ export function useClassroomAudio({
     }
   }, []);
 
+  const enqueueForPeer = useCallback((peerId: string, task: () => Promise<void>) => {
+    const prev = signalChainRef.current.get(peerId) ?? Promise.resolve();
+    const next = prev.then(task, task).catch((err) => {
+      setLastAudioError(err instanceof Error ? err.message : String(err));
+    });
+    signalChainRef.current.set(peerId, next);
+    return next;
+  }, []);
+
   const sendOfferToPeer = useCallback(
     async (peerId: string, pc: RTCPeerConnection) => {
       if (makingOfferRef.current.has(peerId)) return;
@@ -452,6 +465,15 @@ export function useClassroomAudio({
       }
     },
     []
+  );
+
+  const createAndSendOffer = useCallback(
+    (peerId: string, pc: RTCPeerConnection): Promise<void> =>
+      enqueueForPeer(peerId, async () => {
+        if (pc.connectionState === "closed") return;
+        await sendOfferToPeer(peerId, pc);
+      }),
+    [enqueueForPeer, sendOfferToPeer]
   );
 
   const getOrCreatePeer = useCallback(
@@ -587,14 +609,6 @@ export function useClassroomAudio({
       return;
     }
 
-    const enqueueForPeer = (peerId: string, task: () => Promise<void>) => {
-      const prev = signalChainRef.current.get(peerId) ?? Promise.resolve();
-      const next = prev.then(task, task).catch((err) => {
-        setLastAudioError(err instanceof Error ? err.message : String(err));
-      });
-      signalChainRef.current.set(peerId, next);
-    };
-
     const handleSignal = async (msg: ServerWsMessage) => {
       if (msg.type === "rtc_offer") {
         const peerId = msg.from_peer_id;
@@ -661,7 +675,7 @@ export function useClassroomAudio({
       void handleSignal(msg);
     });
     return () => subscribeSignal(null);
-  }, [roomCode, getOrCreatePeer, drainPendingIce, subscribeSignal]);
+  }, [roomCode, getOrCreatePeer, drainPendingIce, enqueueForPeer, subscribeSignal]);
 
   // Teacher auto-offers (or renegotiates) to students while mic is active
   useEffect(() => {
@@ -675,26 +689,31 @@ export function useClassroomAudio({
       const existing = pcsRef.current.get(stu.peer_id);
       if (!existing || existing.connectionState === "closed") {
         const pc = getOrCreatePeer(stu.peer_id);
-        void sendOfferToPeer(stu.peer_id, pc);
+        void createAndSendOffer(stu.peer_id, pc);
         return;
       }
       const hasLiveSender = existing
         .getSenders()
         .some((s) => s.track && s.track.kind === "audio" && s.track.readyState === "live");
       if (!hasLiveSender && existing.signalingState === "stable") {
-        void attachLocalStreamToPeer(existing, localStream)
-          .then((needsRenegotiation) => {
-            if (needsRenegotiation || !existing.currentLocalDescription) {
-              return sendOfferToPeer(stu.peer_id, existing);
-            }
-            return undefined;
-          })
-          .catch((err) => {
-            setLastAudioError(err instanceof Error ? err.message : String(err));
-          });
+        void enqueueForPeer(stu.peer_id, async () => {
+          const needsRenegotiation = await attachLocalStreamToPeer(existing, localStream);
+          if (needsRenegotiation || !existing.currentLocalDescription) {
+            await sendOfferToPeer(stu.peer_id, existing);
+          }
+        });
       }
     });
-  }, [role, micOn, participants, getOrCreatePeer, attachLocalStreamToPeer, sendOfferToPeer]);
+  }, [
+    role,
+    micOn,
+    participants,
+    getOrCreatePeer,
+    attachLocalStreamToPeer,
+    sendOfferToPeer,
+    createAndSendOffer,
+    enqueueForPeer,
+  ]);
 
   // Revoke student mic cleanly if teacher revokes permission
   useEffect(() => {
@@ -772,17 +791,13 @@ export function useClassroomAudio({
       for (const peer of targets) {
         const hadPc = pcsRef.current.has(peer.peer_id);
         const pc = getOrCreatePeer(peer.peer_id);
-        try {
+        await enqueueForPeer(peer.peer_id, async () => {
           if (hadPc) {
             await attachLocalStreamToPeer(pc, stream);
-            // Always renegotiate when re-enabling mic on an existing peer so direction/SDP stays synced.
-            await sendOfferToPeer(peer.peer_id, pc);
-          } else {
-            await sendOfferToPeer(peer.peer_id, pc);
           }
-        } catch (err) {
-          setLastAudioError(err instanceof Error ? err.message : String(err));
-        }
+          // Always renegotiate when re-enabling mic on an existing peer so direction/SDP stays synced.
+          await sendOfferToPeer(peer.peer_id, pc);
+        });
       }
     } catch (err) {
       const msg = isHi
@@ -797,6 +812,7 @@ export function useClassroomAudio({
     getOrCreatePeer,
     attachLocalStreamToPeer,
     sendOfferToPeer,
+    enqueueForPeer,
     startMeter,
     stopLocalMic,
   ]);

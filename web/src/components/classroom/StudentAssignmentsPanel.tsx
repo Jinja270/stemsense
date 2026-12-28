@@ -36,6 +36,7 @@ interface StudentAssignmentsPanelProps {
   studentName?: string;
   serverBaseUrl?: string | null;
   isEnrolled?: boolean;
+  refreshTick?: number;
 }
 
 function toAssignmentDetail(item: StudentWorkItem): AssignmentDetailItem {
@@ -85,6 +86,7 @@ export function StudentAssignmentsPanel({
   studentName = "Student",
   serverBaseUrl,
   isEnrolled = false,
+  refreshTick = 0,
 }: StudentAssignmentsPanelProps) {
   const isHi = lang === "hi";
   const [items, setItems] = useState<StudentWorkItem[]>([]);
@@ -106,8 +108,8 @@ export function StudentAssignmentsPanel({
     null
   );
 
-  const loadWork = useCallback(async () => {
-    setLoading(true);
+  const loadWork = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setErrorMsg(null);
     try {
       const clientId = getOrCreateClientUuid();
@@ -120,21 +122,34 @@ export function StudentAssignmentsPanel({
       );
       setItems(deduped);
     } catch (err) {
-      setErrorMsg(
-        err instanceof LmsApiError
-          ? err.message
-          : isHi
-            ? "कार्य लोड नहीं हो सके।"
-            : "Could not load assigned work."
-      );
+      if (!silent) {
+        setErrorMsg(
+          err instanceof LmsApiError
+            ? err.message
+            : isHi
+              ? "कार्य लोड नहीं हो सके।"
+              : "Could not load assigned work."
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [isHi, serverBaseUrl]);
 
   useEffect(() => {
     void loadWork();
   }, [loadWork]);
+
+  const prevRefreshTickRef = useRef(refreshTick);
+  useEffect(() => {
+    if (prevRefreshTickRef.current === refreshTick) return;
+    prevRefreshTickRef.current = refreshTick;
+    if (activeQuizSnapshot) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+    void loadWork(true);
+  }, [refreshTick, activeQuizSnapshot, loadWork]);
 
   const openQuiz = (item: StudentWorkItem) => {
     if (!item.questions || item.questions.length === 0) return;

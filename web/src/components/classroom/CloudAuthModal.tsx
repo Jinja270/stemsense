@@ -12,7 +12,7 @@ import {
   signOutCloudAccount,
   signUpCloudAccount,
 } from "@/lib/cloudSync";
-import { isSupabaseConfigured } from "@/lib/supabaseClient";
+import { isSupabaseConfigured, subscribeSupabaseConfig } from "@/lib/supabaseClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 interface CloudAuthButtonProps {
@@ -27,7 +27,7 @@ export function CloudAuthButton({
   onAuthChange,
 }: CloudAuthButtonProps) {
   const isHi = lang === "hi";
-  const configured = isSupabaseConfigured();
+  const [configured, setConfigured] = useState<boolean>(() => isSupabaseConfigured());
   const [profile, setProfile] = useState<CloudUserProfile | null>(null);
   const [online, setOnline] = useState(true);
   const [pendingCount, setPendingCount] = useState(0);
@@ -59,6 +59,13 @@ export function CloudAuthButton({
       // Offline / unreachable — preserve local mode silently
     }
   }, [configured, onAuthChange]);
+
+  useEffect(() => {
+    setConfigured(isSupabaseConfigured());
+    return subscribeSupabaseConfig(() => {
+      setConfigured(isSupabaseConfigured());
+    });
+  }, []);
 
   useEffect(() => {
     void refreshState();

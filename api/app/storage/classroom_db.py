@@ -6,17 +6,29 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+import os
 import secrets
 import sqlite3
 import string
+import threading
 from typing import Any, Iterator
 import uuid
 
-from api.app.storage.db import _connect
+from api.app.storage.db import _connect, resolve_db_path
 
 CLASS_CODE_ALPHABET = string.ascii_uppercase + string.digits
 CLASS_CODE_LENGTH = 6
 _UNSET: Any = object()
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_DB_PATHS: dict[str, tuple[int, int, int]] = {}
+
+
+def _db_file_signature(target: Path) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(target)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_ctime_ns)
 
 
 @contextmanager
@@ -36,8 +48,20 @@ def _utc_now_iso() -> str:
 
 def init_classroom_db(db_path: Path | None = None) -> None:
     """Create all persistent LMS classroom tables and indexes idempotently."""
-    with _classroom_conn(db_path) as conn:
-        conn.executescript(
+    target = resolve_db_path(db_path).resolve()
+    key = str(target)
+    sig = _db_file_signature(target)
+    if sig is not None:
+        with _INIT_LOCK:
+            if _INITIALIZED_DB_PATHS.get(key) == sig:
+                return
+
+    with _INIT_LOCK:
+        sig = _db_file_signature(target)
+        if sig is not None and _INITIALIZED_DB_PATHS.get(key) == sig:
+            return
+        with _classroom_conn(target) as conn:
+            conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS classes (
                 id TEXT PRIMARY KEY,
@@ -192,15 +216,20 @@ def init_classroom_db(db_path: Path | None = None) -> None:
                 ON assignment_submissions(assignment_id);
             """
         )
-        # Safe additive migrations for pre-existing enrollments tables.
-        enrollment_cols = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(enrollments)").fetchall()
-        }
-        if "email" not in enrollment_cols:
-            conn.execute("ALTER TABLE enrollments ADD COLUMN email TEXT DEFAULT ''")
-        if "status" not in enrollment_cols:
-            conn.execute("ALTER TABLE enrollments ADD COLUMN status TEXT DEFAULT 'joined'")
+            # Safe additive migrations for pre-existing enrollments tables.
+            enrollment_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(enrollments)").fetchall()
+            }
+            if "email" not in enrollment_cols:
+                conn.execute("ALTER TABLE enrollments ADD COLUMN email TEXT DEFAULT ''")
+            if "status" not in enrollment_cols:
+                conn.execute("ALTER TABLE enrollments ADD COLUMN status TEXT DEFAULT 'joined'")
+        after_sig = _db_file_signature(target)
+        if after_sig is not None:
+            _INITIALIZED_DB_PATHS[key] = after_sig
+        else:
+            _INITIALIZED_DB_PATHS.pop(key, None)
 
 
 def _generate_unique_class_code(conn: Any) -> str:
