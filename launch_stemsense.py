@@ -30,6 +30,24 @@ DEFAULT_PORTS: dict[str, tuple[int, int]] = {
     "student": (8001, 3001),
 }
 
+EDITION_PROFILE_DIRS: dict[str, str] = {
+    "both": "STEMSense",
+    "teacher": "STEMSense Teacher",
+    "student": "STEMSense Student",
+}
+
+EDITION_APP_USER_MODEL_IDS: dict[str, str] = {
+    "both": "STEMSense.App",
+    "teacher": "STEMSense.Teacher",
+    "student": "STEMSense.Student",
+}
+
+EDITION_WINDOW_CLASSES: dict[str, str] = {
+    "both": "STEMSense-App",
+    "teacher": "STEMSense-Teacher",
+    "student": "STEMSense-Student",
+}
+
 
 def _parse_port(value: int | str | None, name: str) -> int | None:
     if value is None or value == "":
@@ -247,29 +265,136 @@ def find_chromium_browser(prefer_system: bool = False) -> str | None:
     return None
 
 
-def _get_app_profile_dir() -> Path:
+def _get_app_profile_dir(edition: str = "both") -> Path:
+    key = edition.strip().lower()
+    folder_name = EDITION_PROFILE_DIRS.get(key, "STEMSense")
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "STEMSense" / "AppProfile"
-    return Path.home() / ".stemsense" / "app_profile"
+        return Path(base) / folder_name / "AppProfile"
+    slug = folder_name.lower().replace(" ", "_")
+    return Path.home() / f".{slug}" / "app_profile"
 
 
-def _open_app_window(url: str) -> tuple[subprocess.Popen[bytes] | None, Path | None]:
+def _get_app_user_model_id(edition: str = "both") -> str:
+    return EDITION_APP_USER_MODEL_IDS.get(edition.strip().lower(), "STEMSense.App")
+
+
+def _set_process_aumid(edition: str = "both") -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        aumid = _get_app_user_model_id(edition)
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(aumid)
+    except Exception:
+        pass
+
+
+def _assign_windows_app_id(profile_dir: Path, aumid: str) -> None:
+    """Assign distinct AppUserModelID to Chromium top-level windows owning profile_dir.
+
+    Windows 11 groups taskbar buttons by executable/AUMID; setting PKEY_AppUserModel_ID
+    per edition ensures Teacher and Student sit as separate taskbar icons.
+    """
+    if sys.platform != "win32":
+        return
+    needle = str(profile_dir).replace("'", "''")
+    aumid_ps = aumid.replace("'", "''")
+    ps_script = f"""
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class WinAumid {{
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct PROPERTYKEY {{ public Guid fmtid; public uint pid; }}
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROPVARIANT {{
+        public ushort vt;
+        public ushort wReserved1;
+        public ushort wReserved2;
+        public ushort wReserved3;
+        public IntPtr pwszVal;
+        public IntPtr p2;
+    }}
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPropertyStore {{
+        [PreserveSig] int GetCount(out uint cProps);
+        [PreserveSig] int GetAt(uint iProp, out PROPERTYKEY pkey);
+        [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        [PreserveSig] int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        [PreserveSig] int Commit();
+    }}
+    [DllImport("shell32.dll")]
+    public static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, out IPropertyStore store);
+    public static int SetWindowAumid(IntPtr hwnd, string appId) {{
+        Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+        IPropertyStore store;
+        int hr = SHGetPropertyStoreForWindow(hwnd, ref iid, out store);
+        if (hr != 0 || store == null) return hr;
+        PROPERTYKEY key = new PROPERTYKEY {{ fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 }};
+        PROPVARIANT pv = new PROPVARIANT {{ vt = 31, pwszVal = Marshal.StringToCoTaskMemUni(appId) }};
+        try {{
+            hr = store.SetValue(ref key, ref pv);
+            if (hr == 0) hr = store.Commit();
+        }} finally {{
+            if (pv.pwszVal != IntPtr.Zero) Marshal.FreeCoTaskMem(pv.pwszVal);
+            Marshal.ReleaseComObject(store);
+        }}
+        return hr;
+    }}
+}}
+"@
+$deadline = (Get-Date).AddSeconds(20)
+$applied = 0
+while ((Get-Date) -lt $deadline) {{
+    $procs = Get-CimInstance Win32_Process | Where-Object {{
+        $_.CommandLine -and $_.CommandLine.IndexOf('{needle}', [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+    }}
+    foreach ($p in $procs) {{
+        $gp = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
+        if ($gp -and $gp.MainWindowHandle -ne [IntPtr]::Zero) {{
+            $null = [WinAumid]::SetWindowAumid($gp.MainWindowHandle, '{aumid_ps}')
+            $applied++
+        }}
+    }}
+    if ($applied -gt 0) {{ break }}
+    Start-Sleep -Milliseconds 350
+}}
+"""
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+    except Exception:
+        pass
+
+
+def _open_app_window(url: str, edition: str = "both") -> tuple[subprocess.Popen[bytes] | None, Path | None]:
+    _set_process_aumid(edition)
     browser_exe = find_chromium_browser(prefer_system=True)
     if browser_exe:
-        profile_dir = _get_app_profile_dir()
+        key = edition.strip().lower()
+        profile_dir = _get_app_profile_dir(key)
         profile_dir.mkdir(parents=True, exist_ok=True)
+        win_class = EDITION_WINDOW_CLASSES.get(key, "STEMSense-App")
         cmd = [
             browser_exe,
             f"--app={url}",
             f"--user-data-dir={profile_dir}",
+            f"--class={win_class}",
             "--window-size=1360,860",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-extensions",
             "--disable-background-mode",
         ]
-        return subprocess.Popen(cmd), profile_dir
+        proc = subprocess.Popen(cmd)
+        _assign_windows_app_id(profile_dir, _get_app_user_model_id(key))
+        return proc, profile_dir
     webbrowser.open(url)
     return None, None
 
@@ -520,7 +645,7 @@ def main(argv: list[str] | None = None) -> int:
 
             print(f"STEMSense ready at {frontend_url} | Active TTS: {engine_label}", flush=True)
             _chime()
-            app_proc, profile_dir = _open_app_window(frontend_url)
+            app_proc, profile_dir = _open_app_window(frontend_url, edition=edition)
             if app_proc is not None:
                 _wait_for_app_window(app_proc, profile_dir)
             else:

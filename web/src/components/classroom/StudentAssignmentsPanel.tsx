@@ -112,7 +112,13 @@ export function StudentAssignmentsPanel({
     try {
       const clientId = getOrCreateClientUuid();
       const data = await listStudentWork(clientId, { serverBaseUrl });
-      setItems(data);
+      const quizIds = new Set(
+        data.filter((item) => item.kind === "quiz").map((item) => item.id)
+      );
+      const deduped = data.filter(
+        (item) => !(item.kind === "assignment" && item.quiz_id && quizIds.has(item.quiz_id))
+      );
+      setItems(deduped);
     } catch (err) {
       setErrorMsg(
         err instanceof LmsApiError

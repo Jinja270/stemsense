@@ -6,6 +6,9 @@
 #ifndef MyAppDescription
   #define MyAppDescription "Launch " + MyAppName
 #endif
+#ifndef MyAppUserModelId
+  #define MyAppUserModelId "STEMSense.App"
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -40,10 +43,10 @@ Source: "..\assets\stemsense.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\assets\stemsense-logo.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "{#MyAppDescription}"; Tasks: startmenuicon
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "{#MyAppDescription}"; AppUserModelID: "{#MyAppUserModelId}"; Tasks: startmenuicon
 Name: "{group}\Install or Repair {#MyAppName}"; Filename: "{app}\Install_STEMSense.bat"; Parameters: "-Edition {#MyEdition}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "Run {#MyAppName} installer and hardware check"; Tasks: startmenuicon
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "Uninstall {#MyAppName}"; Tasks: startmenuicon
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "{#MyAppDescription}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\stemsense.ico"; Comment: "{#MyAppDescription}"; AppUserModelID: "{#MyAppUserModelId}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "&Launch {#MyAppName} after setup completes"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent unchecked

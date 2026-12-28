@@ -9,6 +9,7 @@
 #define MyAppPublisher "STEMSense Project"
 #define MyAppURL "https://github.com/Jinja270/stemsense"
 #define MyAppExeName "Launch_STEMSense_Teacher.bat"
+#define MyAppUserModelId "STEMSense.Teacher"
 #define MyAppDescription "Launch STEMSense Teacher Edition"
 
 [Setup]

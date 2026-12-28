@@ -280,3 +280,36 @@ def test_powershell_installer_edition_checkonly_dryrun_emits_valid_json(edition:
     assert "reason" in data and isinstance(data["reason"], str)
     assert data["cpu_logical_cores"] >= 1
     assert data["free_disk_gb"] >= 0
+
+
+def test_separate_edition_profile_dirs_and_app_user_model_ids() -> None:
+    import re
+
+    launcher = _load_module("launch_stemsense_aumid_test", ROOT_DIR / "launch_stemsense.py")
+    p_both = launcher._get_app_profile_dir("both")
+    p_teacher = launcher._get_app_profile_dir("teacher")
+    p_student = launcher._get_app_profile_dir("student")
+    assert len({p_both, p_teacher, p_student}) == 3, (
+        f"Editions must use distinct browser profile dirs: {p_both}, {p_teacher}, {p_student}"
+    )
+
+    a_both = launcher._get_app_user_model_id("both")
+    a_teacher = launcher._get_app_user_model_id("teacher")
+    a_student = launcher._get_app_user_model_id("student")
+    assert len({a_both, a_teacher, a_student}) == 3
+
+    iss_aumids = {}
+    for key, filename in (
+        ("both", "stemsense.iss"),
+        ("teacher", "stemsense_teacher.iss"),
+        ("student", "stemsense_student.iss"),
+    ):
+        text = (ROOT_DIR / "packaging" / filename).read_text(encoding="utf-8")
+        m = re.search(r'#define\s+MyAppUserModelId\s+"([^"]+)"', text)
+        assert m, f"{filename} missing MyAppUserModelId define"
+        iss_aumids[key] = m.group(1)
+
+    assert len(set(iss_aumids.values())) == 3
+    assert iss_aumids["teacher"] == a_teacher
+    assert iss_aumids["student"] == a_student
+    assert iss_aumids["both"] == a_both

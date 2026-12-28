@@ -13,6 +13,7 @@
 #define MyAppPublisher "STEMSense Project"
 #define MyAppURL "https://github.com/Jinja270/stemsense"
 #define MyAppExeName "Launch_STEMSense.bat"
+#define MyAppUserModelId "STEMSense.App"
 #define MyAppDescription "Launch STEMSense Accessible STEM Reader"
 
 [Setup]

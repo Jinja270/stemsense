@@ -4433,6 +4433,16 @@ export function WorkspaceShell() {
   );
 
   const editionInfo = useEdition();
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (editionInfo.edition === "teacher") {
+      document.title = "STEMSense Teacher — Classroom Console";
+    } else if (editionInfo.edition === "student") {
+      document.title = "STEMSense Student — Accessible STEM Reader";
+    } else {
+      document.title = "STEMSense — Interactive Textbook Reader & Diagram Explorer";
+    }
+  }, [editionInfo.edition]);
   const [editionHomeDismissed, setEditionHomeDismissed] = useState(false);
   const CLASS_ENDED_NOTICE_KEY = "stemsense.class_ended_notice.v1";
   const [classEndedNotice, setClassEndedNotice] = useState<string | null>(null);
@@ -5212,7 +5222,9 @@ export function WorkspaceShell() {
               lang="en"
               className="hidden xl:inline-block mono-data text-xs font-bold px-2 py-1 border border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] truncate max-w-[220px] 2xl:max-w-[280px]"
             >
-              {pendingDocTitle || doc.filename}
+              {(pendingDocTitle || doc.filename)
+                .replace(/\s*[-–—]\s*openstax-[a-z0-9-]+(?:\.pdf)?$/i, "")
+                .replace(/\s*\(openstax-[a-z0-9-]+(?:\.pdf)?\)$/i, "")}
             </span>
           </div>
 
