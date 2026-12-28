@@ -264,15 +264,15 @@ test.describe("STEMSense Full-Day Classroom Zero-Mock Dual-Stack Gauntlet", () =
 
         // Question 1
         await teacher.getByLabel("Question 1 prompt").fill("What is the SI unit of wavelength?");
-        await teacher.locator('input[placeholder="Option 1"]').nth(0).fill("Meter");
-        await teacher.locator('input[placeholder="Option 2"]').nth(0).fill("Hertz");
+        await teacher.locator('input[placeholder="Option A"]').nth(0).fill("Meter");
+        await teacher.locator('input[placeholder="Option B"]').nth(0).fill("Hertz");
 
         // Question 2
         await teacher.getByRole("button", { name: /^Add Question$/i }).click();
         await teacher.getByLabel("Question 2 prompt").fill("What happens to fringe width when wavelength doubles?");
-        await teacher.locator('input[placeholder="Option 1"]').nth(1).fill("Halves");
-        await teacher.locator('input[placeholder="Option 2"]').nth(1).fill("Doubles");
-        await teacher.getByLabel("Mark option 2 as correct").nth(1).check();
+        await teacher.locator('input[placeholder="Option A"]').nth(1).fill("Halves");
+        await teacher.locator('input[placeholder="Option B"]').nth(1).fill("Doubles");
+        await teacher.getByLabel("Mark Option B as correct answer").nth(1).check();
 
         await recordA11y("Teacher Custom Quiz Builder", teacher);
 
@@ -300,11 +300,16 @@ test.describe("STEMSense Full-Day Classroom Zero-Mock Dual-Stack Gauntlet", () =
         await quizCard.getByRole("button", { name: /^Assign$/i }).click();
         await teacher.waitForTimeout(300);
 
-        // Return to My Classes and Launch Live Class (opens Wave Optics textbook chapter)
+        // Return to My Classes and Launch Live Class (opens StartClassModal -> Wave Optics chapter)
         await teacher.getByRole("button", { name: /My Classes/i }).click();
         const launchCard = teacher.locator("article", { hasText: classCode }).first();
         await expect(launchCard).toBeVisible();
         await launchCard.getByRole("button", { name: /Launch Live Class/i }).click();
+
+        const startModal = teacher.getByRole("dialog", { name: /Start Live Class/i });
+        if ((await startModal.count()) > 0 && (await startModal.isVisible())) {
+          await startModal.getByRole("button", { name: /Start Class & Open Textbook/i }).click();
+        }
 
         const meetBar = teacher.locator('section[aria-label^="Teacher live class controls"]');
         await expect(meetBar).toBeVisible({ timeout: 20_000 });
@@ -422,12 +427,12 @@ test.describe("STEMSense Full-Day Classroom Zero-Mock Dual-Stack Gauntlet", () =
           await expect(studentBar.getByRole("button", { name: /Recording Notes/i })).toBeVisible();
         }
 
-        // Teacher clicks "Teach This Section" on first block
+        // Teacher clicks "Teach This Section" on first block (allow time for cold sample analysis)
         const teachBtns = teacher.getByRole("button", { name: /Teach This Section/i });
-        await expect(teachBtns.first()).toBeVisible({ timeout: 10_000 });
+        await expect(teachBtns.first()).toBeVisible({ timeout: 60_000 });
         await teachBtns.first().click();
         await expect(student.getByText(/Teacher is explaining this section/i).first()).toBeVisible({
-          timeout: 10_000,
+          timeout: 60_000,
         });
 
         // Assert Student's own Dark Anti-Glare vision profile remained intact
@@ -489,8 +494,8 @@ test.describe("STEMSense Full-Day Classroom Zero-Mock Dual-Stack Gauntlet", () =
           await student.waitForTimeout(1500);
         }
 
-        // Also click "Save Note Now" explicitly if available to ensure deterministic persistence
-        const saveNoteBtn = studentBar.getByRole("button", { name: /Save Note Now/i });
+        // Also click "Save Note" explicitly if available to ensure deterministic persistence
+        const saveNoteBtn = studentBar.getByRole("button", { name: /Save Note/i });
         if ((await saveNoteBtn.count()) > 0 && (await saveNoteBtn.isEnabled())) {
           const [noteSaveRes] = await Promise.all([
             student
@@ -569,10 +574,11 @@ test.describe("STEMSense Full-Day Classroom Zero-Mock Dual-Stack Gauntlet", () =
         await studentBar.getByRole("button", { name: /Leave Room/i }).click();
         await expect(studentBar).toBeHidden({ timeout: 10_000 });
 
-        // Teacher ends live class cleanly
+        // Teacher ends live class cleanly and returns straight to TeacherDashboard
         await meetBar.getByRole("button", { name: /End Class/i }).click();
+        await expect(teacher.getByRole("heading", { name: /^My Classes$/i })).toBeVisible({ timeout: 15_000 });
 
-        // Student returns to Student Home, takes the assigned timed quiz
+        // Student sees "Class ended" notice on StudentHome, takes the assigned timed quiz
         await student.goto(`${STUDENT_WEB_URL}/?edition=student`, { waitUntil: "domcontentloaded" });
         const quizItem = student.locator("li", { hasText: testQuizTitle }).first();
         await expect(quizItem).toBeVisible({ timeout: 15_000 });

@@ -39,12 +39,16 @@ import { TeacherDashboard } from "@/components/classroom/TeacherDashboard";
 import { ParitySuiteModal, type ParityTab } from "@/components/ParitySuiteModal";
 import {
   type PushedQuiz,
+  type RoomRole,
   type RoomState,
   normalizeNodePath,
 } from "@/lib/classroomSync";
 import { useClassroomSync } from "@/lib/useClassroomSync";
 import { useClassroomAudio } from "@/lib/useClassroomAudio";
-import { useClassNotesRecorder } from "@/lib/useClassNotesRecorder";
+import {
+  useClassNotesRecorder,
+  type UseClassNotesRecorderResult,
+} from "@/lib/useClassNotesRecorder";
 import { useEdition } from "@/lib/useEdition";
 import { openLibraryPdfSession } from "@/lib/parityClient";
 import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
@@ -3556,6 +3560,20 @@ export function WorkspaceShell() {
         run: () => void handleExportPageMp3(),
       },
       {
+        id: "open-braille-export",
+        label: lang === "hi" ? "ब्रेल व निर्यात सुइट खोलें" : "Open Braille & Export Suite",
+        shortcut: lang === "hi" ? "निर्यात" : "Export",
+        description:
+          lang === "hi"
+            ? "Math Tree, Braille Display, Tactile SVG, Import और Search खोलें"
+            : "Open Math Tree, Braille Display, BANA Tactile SVG, Import, and Search",
+        run: () => {
+          captureFocus();
+          setParityTab("math");
+          setParityOpen(true);
+        },
+      },
+      {
         id: "export-brf",
         label: lang === "hi" ? "ब्रेल फ़ाइल डाउनलोड करें (.BRF)" : "Export Braille Ready File (.BRF)",
         shortcut: lang === "hi" ? "निर्यात" : "Export",
@@ -4416,11 +4434,53 @@ export function WorkspaceShell() {
 
   const editionInfo = useEdition();
   const [editionHomeDismissed, setEditionHomeDismissed] = useState(false);
+  const CLASS_ENDED_NOTICE_KEY = "stemsense.class_ended_notice.v1";
+  const [classEndedNotice, setClassEndedNotice] = useState<string | null>(null);
+  const notesRecorderRef = useRef<UseClassNotesRecorderResult | null>(null);
+  const classroomRoleRef = useRef<RoomRole | null>(null);
   const [selfStudyDoubt, setSelfStudyDoubt] = useState<{
     open: boolean;
     question: string;
     aiAnswer: string;
   }>({ open: false, question: "", aiAnswer: "" });
+
+  const handleRoomEnded = useCallback(() => {
+    const roleNow = classroomRoleRef.current;
+    if (roleNow === "student") {
+      const rec = notesRecorderRef.current;
+      if (rec && (rec.isRecording || rec.autoRecordEnabled)) {
+        void rec.saveNoteNow();
+        rec.setAutoRecordEnabled(false);
+      }
+      const notice =
+        langRef.current === "hi"
+          ? "कक्षा समाप्त हो गई — आपके नोट्स सहेजे गए।"
+          : "Class ended — your notes were saved.";
+      try {
+        window.sessionStorage.setItem(CLASS_ENDED_NOTICE_KEY, notice);
+      } catch {
+        // ignore
+      }
+      setClassEndedNotice(notice);
+      if (editionInfo.edition === "student") {
+        stopPlayback();
+        setEditionHomeDismissed(false);
+        setAppScreen("library");
+      }
+      setStatusMessage(notice);
+      announceToScreenReader(notice, "polite");
+    } else if (roleNow === "teacher" && editionInfo.edition === "teacher") {
+      stopPlayback();
+      setEditionHomeDismissed(false);
+      setAppScreen("library");
+      const msg =
+        langRef.current === "hi"
+          ? "कक्षा समाप्त हो गई। डैशबोर्ड पर वापस लौट रहे हैं।"
+          : "Class ended. Returned to Teacher Dashboard.";
+      setStatusMessage(msg);
+      announceToScreenReader(msg, "polite");
+    }
+  }, [editionInfo.edition, stopPlayback]);
 
   const classroom = useClassroomSync({
     lang,
@@ -4430,11 +4490,36 @@ export function WorkspaceShell() {
     teacherSnapshot,
     onApplyTeacherState: applyTeacherStateToStudent,
     onOpenPushedQuiz: handleOpenPushedQuiz,
+    onRoomEnded: handleRoomEnded,
     onNotice: (msg) => {
       setStatusMessage(msg);
       announceToScreenReader(msg, "polite");
     },
   });
+  classroomRoleRef.current = classroom.role;
+
+  const handleEndRoomAndReturn = useCallback(() => {
+    classroom.endRoom();
+    if (editionInfo.edition === "teacher") {
+      stopPlayback();
+      setEditionHomeDismissed(false);
+      setAppScreen("library");
+    }
+  }, [classroom, editionInfo.edition, stopPlayback]);
+
+  const handleLeaveRoomAndReturn = useCallback(() => {
+    const rec = notesRecorderRef.current;
+    if (rec && (rec.isRecording || rec.autoRecordEnabled)) {
+      void rec.saveNoteNow();
+      rec.setAutoRecordEnabled(false);
+    }
+    classroom.leaveRoom();
+    if (editionInfo.edition === "student") {
+      stopPlayback();
+      setEditionHomeDismissed(false);
+      setAppScreen("library");
+    }
+  }, [classroom, editionInfo.edition, stopPlayback]);
 
   const pushedQuizItems = useMemo(
     () =>
@@ -4476,8 +4561,8 @@ export function WorkspaceShell() {
       onJoinRoom={(code) => void classroom.joinRoomAsStudent(code)}
       onPushQuiz={() => void classroom.pushQuizToClass()}
       onClearRepeatRequests={classroom.clearRepeatRequests}
-      onEndRoom={classroom.endRoom}
-      onLeaveRoom={classroom.leaveRoom}
+      onEndRoom={handleEndRoomAndReturn}
+      onLeaveRoom={handleLeaveRoomAndReturn}
       onToggleStudentFollowing={classroom.toggleStudentFollowing}
       onRequestRepeat={classroom.requestRepeat}
       onClearError={classroom.clearError}
@@ -4507,6 +4592,25 @@ export function WorkspaceShell() {
     textbookContext: pageContext,
     lang,
   });
+  notesRecorderRef.current = notesRecorder;
+
+  const persistentRemoteAudioEl = classroom.roomCode ? (
+    <audio
+      ref={classroomAudio.remoteAudioRef}
+      autoPlay
+      playsInline
+      muted={classroomAudio.teacherMutedLocally}
+      className="sr-only"
+    />
+  ) : null;
+
+  const isTeacherEdition = editionInfo.edition === "teacher";
+  const isTeacherLiveClass =
+    isTeacherEdition && classroom.role === "teacher" && Boolean(classroom.roomCode);
+  const isStudentLiveClass =
+    editionInfo.edition === "student" &&
+    classroom.role === "student" &&
+    Boolean(classroom.roomCode);
 
   const classroomMeetBarEl =
     classroom.role === "teacher" && classroom.roomCode ? (
@@ -4524,7 +4628,7 @@ export function WorkspaceShell() {
         onGrantMic={classroom.grantStudentMic}
         onRevokeMic={classroom.revokeStudentMic}
         onResolveDoubt={classroom.resolveLiveDoubt}
-        onEndRoom={classroom.endRoom}
+        onEndRoom={handleEndRoomAndReturn}
       />
     ) : null;
 
@@ -4547,7 +4651,11 @@ export function WorkspaceShell() {
         micOn={classroomAudio.micOn}
         teacherMutedLocally={classroomAudio.teacherMutedLocally}
         activeSectionTitle={classroom.activeSectionTitle}
-        audioError={classroomAudio.audioError}
+        audioError={classroomAudio.audioError || classroomAudio.lastAudioError}
+        audioBlocked={classroomAudio.audioBlocked}
+        onUnlockAudio={() => void classroomAudio.unlockAudio()}
+        remoteAudioActive={classroomAudio.remoteAudioActive || classroomAudio.teacherSpeaking}
+        connectionState={classroomAudio.connectionState}
         onToggleRaiseHand={() => classroom.toggleRaiseHand()}
         onToggleMic={() => void classroomAudio.toggleMic()}
         onToggleTeacherMute={() =>
@@ -4555,6 +4663,7 @@ export function WorkspaceShell() {
         }
         onClearAudioError={classroomAudio.clearAudioError}
         autoRecordNotes={notesRecorder.autoRecordEnabled}
+        isRecordingNotes={notesRecorder.isRecording}
         notesSaving={notesRecorder.isSaving}
         notesStatus={notesRecorder.lastSavedStatus}
         onToggleAutoRecordNotes={() =>
@@ -4564,7 +4673,8 @@ export function WorkspaceShell() {
         onToggleFollowing={classroom.toggleStudentFollowing}
         onRequestRepeat={classroom.requestRepeat}
         onOpenPushedQuiz={classroom.openActivePushedQuiz}
-        onLeaveRoom={classroom.leaveRoom}
+        onLeaveRoom={handleLeaveRoomAndReturn}
+        compactMode={editionInfo.edition === "student"}
       />
     ) : null;
 
@@ -4575,6 +4685,7 @@ export function WorkspaceShell() {
   ) {
     return (
       <>
+        {persistentRemoteAudioEl}
         <TeacherDashboard
           lang={lang}
           activeVisionProfile={visionSettings.profile}
@@ -4605,11 +4716,53 @@ export function WorkspaceShell() {
               magnifierOpenRef.current = false;
             }
           }}
-          onLaunchLiveClass={async (cls) => {
+          onLaunchLiveClass={async (cls, selection) => {
             const created = await classroom.createAndHostRoom({ classId: cls.id });
             if (created) {
               setEditionHomeDismissed(true);
               setAppScreen("reader");
+              if (selection?.file) {
+                void handleFileUpload(selection.file);
+              } else if (selection?.sample) {
+                void handleSampleSelect(selection.sample, { preserveLanguage: true });
+              } else if (selection?.sessionEntry?.sessionId) {
+                const entry = selection.sessionEntry;
+                void loadBookPage(
+                  entry.sessionId,
+                  entry.filename,
+                  entry.totalPages || 1,
+                  entry.lastPage || 1,
+                );
+              } else if (selection?.sessionId) {
+                void loadBookPage(
+                  selection.sessionId,
+                  selection.bookId || "Uploaded Textbook",
+                  1,
+                  1,
+                );
+              } else if (selection?.bookId) {
+                const found = samplesRef.current.find(
+                  (s) => s.sample_id === selection.bookId,
+                );
+                if (found) {
+                  void handleSampleSelect(found, { preserveLanguage: true });
+                } else {
+                  setPendingDocTitle(selection.bookId);
+                  setSyncDocKey(`library:${selection.bookId}`);
+                  void openLibraryPdfSession(selection.bookId, 1)
+                    .then((info) =>
+                      loadBookPage(
+                        info.session_id,
+                        info.filename,
+                        info.page_count,
+                        info.requested_page,
+                      ),
+                    )
+                    .catch(() => {
+                      // keep default document if offline
+                    });
+                }
+              }
             }
           }}
           onOpenLibrary={() => {
@@ -4639,6 +4792,7 @@ export function WorkspaceShell() {
   ) {
     return (
       <>
+        {persistentRemoteAudioEl}
         <StudentHome
           lang={lang}
           activeVisionProfile={visionSettings.profile}
@@ -4687,6 +4841,15 @@ export function WorkspaceShell() {
             setEditionHomeDismissed(true);
             setAppScreen("library");
           }}
+          classEndedNotice={classEndedNotice}
+          onDismissClassEndedNotice={() => {
+            setClassEndedNotice(null);
+            try {
+              window.sessionStorage.removeItem(CLASS_ENDED_NOTICE_KEY);
+            } catch {
+              // ignore
+            }
+          }}
         />
         {classroomModalEl}
       <AsyncDoubtDialog
@@ -4705,12 +4868,9 @@ export function WorkspaceShell() {
 
   return appScreen === "library" ? (
     <>
+      {persistentRemoteAudioEl}
       {classroomMeetBarEl}
       {classroomStudentBarEl}
-      {/* Hidden audio element for remote WebRTC classroom audio */}
-      {classroom.roomCode && (
-        <audio ref={classroomAudio.remoteAudioRef} autoPlay playsInline className="hidden" />
-      )}
       <LibraryHub
         lang={lang}
         studyLang={studyLang}
@@ -4933,6 +5093,8 @@ export function WorkspaceShell() {
       />
     </>
   ) : (
+    <>
+    {persistentRemoteAudioEl}
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       {/* Top Utility Header */}
       <header
@@ -4992,12 +5154,51 @@ export function WorkspaceShell() {
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={returnToLibrary}
-              aria-label={lang === "hi" ? "पुस्तकालय पर वापस जाएँ" : "Back to Library"}
+              onClick={() => {
+                if (isTeacherEdition) {
+                  stopPlayback();
+                  setEditionHomeDismissed(false);
+                  setAppScreen("library");
+                  void speakAnnouncement(
+                    langRef.current === "hi"
+                      ? "शिक्षक डैशबोर्ड खुल गया।"
+                      : "Returned to Teacher Dashboard.",
+                  );
+                } else if (isStudentLiveClass) {
+                  handleLeaveRoomAndReturn();
+                } else {
+                  returnToLibrary();
+                }
+              }}
+              aria-label={
+                isTeacherEdition
+                  ? lang === "hi"
+                    ? "शिक्षक डैशबोर्ड पर वापस जाएँ"
+                    : "Back to Dashboard"
+                  : isStudentLiveClass
+                    ? lang === "hi"
+                      ? "छात्र गृह पर वापस जाएँ"
+                      : "Back to Home"
+                    : lang === "hi"
+                      ? "पुस्तकालय पर वापस जाएँ"
+                      : "Back to Library"
+              }
               className="h-9 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
             >
               <span aria-hidden="true">←</span>
-              <span className="hidden sm:inline">{lang === "hi" ? "पुस्तकालय" : "Library"}</span>
+              <span className="hidden sm:inline">
+                {isTeacherEdition
+                  ? lang === "hi"
+                    ? "डैशबोर्ड"
+                    : "Dashboard"
+                  : isStudentLiveClass
+                    ? lang === "hi"
+                      ? "गृह"
+                      : "Home"
+                    : lang === "hi"
+                      ? "पुस्तकालय"
+                      : "Library"}
+              </span>
             </button>
             <h1 className="text-lg lg:text-xl font-bold tracking-tight text-[var(--ink-primary)] flex items-center gap-2 shrink-0">
               <BookOpen className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
@@ -5037,6 +5238,8 @@ export function WorkspaceShell() {
               <span className="sm:hidden" aria-hidden="true">4</span>
             </button>
 
+            {!isTeacherLiveClass && !isStudentLiveClass && (
+              <>
             <button
               type="button"
               onClick={openQuizDialog}
@@ -5075,6 +5278,8 @@ export function WorkspaceShell() {
               <Search className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{lang === "hi" ? "लेंस" : "Lens"}</span>
             </button>
+              </>
+            )}
 
             {/* Segmented Language Toggle */}
             {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
@@ -5111,7 +5316,8 @@ export function WorkspaceShell() {
               </button>
             </div>
 
-            {/* Extra utilities shown directly only on very wide screens (2xl+); always available inside Menu (0) */}
+            {/* Extra utilities shown directly only on very wide screens (2xl+) outside live class; always available inside Menu (0) */}
+            {!isTeacherLiveClass && !isStudentLiveClass && (
             <div className="hidden 2xl:inline-flex items-center gap-1.5">
               <button
                 ref={uploadBtnRef}
@@ -5206,7 +5412,9 @@ export function WorkspaceShell() {
                 <span>{textScale}%</span>
               </button>
             </div>
+            )}
 
+            {!isTeacherLiveClass && !isStudentLiveClass && (
             <button
               type="button"
               onClick={classroom.openModal}
@@ -5237,6 +5445,8 @@ export function WorkspaceShell() {
                     : "Classroom"}
               </span>
             </button>
+            )}
+            {!isStudentLiveClass && (
             <button
               type="button"
               onClick={() => {
@@ -5253,6 +5463,7 @@ export function WorkspaceShell() {
               <span className="hidden sm:inline">{lang === "hi" ? "ब्रेल व निर्यात" : "Braille & Export"}</span>
               <span className="sm:hidden" aria-hidden="true">★</span>
             </button>
+            )}
             <button
               ref={menuBtnRef}
               type="button"
@@ -5278,10 +5489,6 @@ export function WorkspaceShell() {
       </header>
       {classroomMeetBarEl}
       {classroomStudentBarEl}
-      {/* Hidden audio element for remote WebRTC classroom audio */}
-      {classroom.roomCode && (
-        <audio ref={classroomAudio.remoteAudioRef} autoPlay playsInline className="hidden" />
-      )}
 
       {/* Hidden file input always mounted so Menu -> Upload works on all screen sizes */}
       <label htmlFor="stemsense-file-upload" className="sr-only">
@@ -6355,5 +6562,6 @@ export function WorkspaceShell() {
         onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
       />
     </div>
+    </>
   );
 }

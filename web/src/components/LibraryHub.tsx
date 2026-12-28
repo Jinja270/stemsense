@@ -115,14 +115,51 @@ const OPENSTAX_SLUG_TITLES: Record<string, string> = {
 };
 
 function formatCleanBookTitle(raw: string, catalog?: LibraryCatalogItem[]): string {
-  const stripped = raw
+  let stripped = raw
     .replace(/^(Continue Reading:\s*|पढ़ना जारी रखें:\s*)/i, "")
     .replace(/\.(pdf|epub|docx|pptx|html|htm|md|txt)$/i, "")
     .trim();
 
+  // Strip trailing raw OpenStax slug suffixes like " - openstax-wave-optics" or " (openstax-wave-optics)"
+  let trailingSlug: string | null = null;
+  const suffixMatch = stripped.match(
+    /\s*(?:[-–—·•]\s*(openstax-[a-z0-9-]+)|\(\s*(openstax-[a-z0-9-]+)\s*\))\s*$/i,
+  );
+  if (suffixMatch) {
+    trailingSlug = (suffixMatch[1] || suffixMatch[2] || "").toLowerCase();
+    stripped = stripped.slice(0, suffixMatch.index).trim();
+  }
+
   const lower = stripped.toLowerCase();
   if (lower in OPENSTAX_SLUG_TITLES) {
     return OPENSTAX_SLUG_TITLES[lower];
+  }
+  if (!stripped && trailingSlug) {
+    if (trailingSlug in OPENSTAX_SLUG_TITLES) {
+      return OPENSTAX_SLUG_TITLES[trailingSlug];
+    }
+    return trailingSlug
+      .replace(/^openstax-/i, "")
+      .replace(/[-_]+/g, " ")
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+  if (/^openstax-[a-z0-9-]+$/i.test(stripped)) {
+    return stripped
+      .replace(/^openstax-/i, "")
+      .replace(/[-_]+/g, " ")
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
+  // Also strip any bare trailing hyphenated slug token matching a known slug
+  for (const slug of Object.keys(OPENSTAX_SLUG_TITLES)) {
+    if (lower.endsWith(slug) && lower !== slug) {
+      const trimmedPrefix = stripped
+        .slice(0, stripped.length - slug.length)
+        .replace(/[\s\-–—·•:()]+$/, "")
+        .trim();
+      stripped = trimmedPrefix || OPENSTAX_SLUG_TITLES[slug];
+      break;
+    }
   }
 
   const stem = extractDocStem(stripped);
@@ -650,7 +687,7 @@ export function LibraryHub({
       >
         {/* Persistent Screen-Reader First toggle reachable immediately after the Skip Link */}
         {onToggleScreenReaderMode && (
-          <div className="max-w-5xl mx-auto mb-2 flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-muted)]">
+          <div className="max-w-7xl mx-auto mb-2 flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-muted)]">
             <button
               type="button"
               onClick={() => {
@@ -721,9 +758,9 @@ export function LibraryHub({
             )}
           </div>
         )}
-        <div className="max-w-5xl mx-auto flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
-          <div className="flex flex-wrap xl:flex-nowrap items-center gap-2.5 min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2 sm:whitespace-nowrap max-w-full">
+        <div className="max-w-7xl mx-auto flex flex-wrap 2xl:flex-nowrap items-center justify-between gap-x-4 gap-y-2.5">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0 max-w-full">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2 whitespace-nowrap shrink-0">
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">
                 <BookOpen className="w-4 h-4" aria-hidden="true" />
               </span>
@@ -731,7 +768,7 @@ export function LibraryHub({
             </h1>
             <output
               aria-live="polite"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-muted)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold mono-data text-[var(--ink-primary)] sm:whitespace-nowrap max-w-full shrink"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-muted)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold mono-data text-[var(--ink-primary)] whitespace-nowrap shrink-0"
             >
               <span
                 aria-hidden="true"
@@ -744,126 +781,132 @@ export function LibraryHub({
             </output>
           </div>
 
-          <div className="flex flex-wrap xl:flex-nowrap items-center gap-2">
-            {/* Interface Language */}
-            <div className="flex items-center gap-1.5">
-              <span
-                id="ui-lang-label"
-                className="hidden sm:inline text-[11px] font-bold mono-data text-[var(--ink-secondary)]"
-              >
-                {isHi ? "इंटरफ़ेस" : "Interface"}
-              </span>
-              <fieldset
-                aria-label={isHi ? "इंटरफ़ेस भाषा चुनें" : "Select interface language"}
-                className="inline-flex rounded-lg overflow-hidden border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] p-0 m-0 min-w-0"
-              >
-                <button
-                  type="button"
-                  onClick={() => onChangeLang("en")}
-                  aria-pressed={lang === "en"}
-                  className={`px-2.5 min-h-9 h-9 text-xs font-bold mono-data transition-colors ${
-                    lang === "en"
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                      : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                  }`}
+          <div className="flex flex-wrap items-center justify-between sm:justify-start lg:justify-end gap-x-3 gap-y-2 min-w-0">
+            {/* Language Controls Cluster */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {/* Interface Language */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span
+                  id="ui-lang-label"
+                  className="hidden xl:inline text-[11px] font-bold mono-data text-[var(--ink-secondary)] whitespace-nowrap"
                 >
-                  EN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeLang("hi")}
-                  aria-pressed={lang === "hi"}
-                  className={`px-2.5 min-h-9 h-9 text-xs font-bold mono-data transition-colors ${
-                    lang === "hi"
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                      : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                  }`}
+                  {isHi ? "इंटरफ़ेस" : "Interface"}
+                </span>
+                <fieldset
+                  aria-label={isHi ? "इंटरफ़ेस भाषा चुनें" : "Select interface language"}
+                  className="inline-flex rounded-lg overflow-hidden border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] p-0 m-0 shrink-0"
                 >
-                  हिन्दी
-                </button>
-              </fieldset>
+                  <button
+                    type="button"
+                    onClick={() => onChangeLang("en")}
+                    aria-pressed={lang === "en"}
+                    className={`px-2.5 min-h-9 h-9 text-xs font-bold mono-data whitespace-nowrap transition-colors ${
+                      lang === "en"
+                        ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                        : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                    }`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeLang("hi")}
+                    aria-pressed={lang === "hi"}
+                    className={`px-2.5 min-h-9 h-9 text-xs font-bold mono-data whitespace-nowrap transition-colors ${
+                      lang === "hi"
+                        ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                        : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                    }`}
+                  >
+                    हिन्दी
+                  </button>
+                </fieldset>
+              </div>
+
+              {/* Voice / Study Language */}
+              {onChangeStudyLang && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <label
+                    htmlFor="library-study-lang"
+                    className="hidden xl:inline text-[11px] font-bold mono-data text-[var(--ink-secondary)] whitespace-nowrap"
+                  >
+                    {isHi ? "आवाज़ / अध्ययन" : "Voice / Study"}
+                  </label>
+                  <select
+                    id="library-study-lang"
+                    aria-label="Study & voice language"
+                    value={studyLang ?? lang}
+                    onChange={(e) => onChangeStudyLang(e.target.value as StudyLanguageCode)}
+                    className="min-h-9 h-9 px-2.5 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data max-w-[165px]"
+                  >
+                    {STUDY_LANG_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
-            {/* Voice / Study Language */}
-            {onChangeStudyLang && (
-              <div className="flex items-center gap-1.5">
-                <label
-                  htmlFor="library-study-lang"
-                  className="hidden sm:inline text-[11px] font-bold mono-data text-[var(--ink-secondary)] whitespace-nowrap"
+            {/* Action Buttons Cluster (kept grouped so Keys (0) never orphans) */}
+            <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+              {onOpenClassroom && (
+                <button
+                  type="button"
+                  onClick={onOpenClassroom}
+                  aria-label={
+                    classroomCode
+                      ? isHi
+                        ? `कक्षा सिंक — कमरा ${classroomCode} खोलें`
+                        : `Classroom Sync — Room ${classroomCode}`
+                      : isHi
+                        ? "कक्षा सिंक खोलें — शिक्षक या छात्र के रूप में जुड़ें"
+                        : "Open Classroom Sync — Host as teacher or join as student"
+                  }
+                  aria-haspopup="dialog"
+                  className={`h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] text-xs font-bold mono-data transition-colors whitespace-nowrap shrink-0 ${
+                    classroomActive
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                  }`}
                 >
-                  {isHi ? "आवाज़ / अध्ययन" : "Voice / Study"}
-                </label>
-                <select
-                  id="library-study-lang"
-                  aria-label="Study & voice language"
-                  value={studyLang ?? lang}
-                  onChange={(e) => onChangeStudyLang(e.target.value as StudyLanguageCode)}
-                  className="min-h-9 h-9 px-2.5 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data"
-                >
-                  {STUDY_LANG_OPTIONS.map((opt) => (
-                    <option key={opt.code} value={opt.code}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {onOpenClassroom && (
+                  <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {classroomCode
+                      ? isHi
+                        ? `कमरा ${classroomCode}`
+                        : `Room ${classroomCode}`
+                      : isHi
+                        ? "कक्षा"
+                        : "Classroom"}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onOpenClassroom}
-                aria-label={
-                  classroomCode
-                    ? isHi
-                      ? `कक्षा सिंक — कमरा ${classroomCode} खोलें`
-                      : `Classroom Sync — Room ${classroomCode}`
-                    : isHi
-                      ? "कक्षा सिंक खोलें — शिक्षक या छात्र के रूप में जुड़ें"
-                      : "Open Classroom Sync — Host as teacher or join as student"
-                }
-                aria-haspopup="dialog"
-                className={`h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] text-xs font-bold mono-data transition-colors whitespace-nowrap ${
-                  classroomActive
-                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-                }`}
+                onClick={onOpenParitySuite}
+                className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--accent-soft)] transition-colors whitespace-nowrap shrink-0"
               >
-                <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  {classroomCode
-                    ? isHi
-                      ? `कमरा ${classroomCode}`
-                      : `Room ${classroomCode}`
-                    : isHi
-                      ? "कक्षा"
-                      : "Classroom"}
-                </span>
+                <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isHi ? "सुइट (S)" : "Suite (S)"}</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenParitySuite}
-              className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--accent-soft)] transition-colors"
-            >
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{isHi ? "सुइट (S)" : "Suite (S)"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const help = isHi
-                  ? "तीर कुंजियों से किताबें बदलें, एंटर से खोलें, स्लैश से खोजें, यू से अपलोड करें।"
-                  : "Library keys: Up and Down arrows to browse, Enter to open, 1 to 9 quick launch, Slash to search all chapters, U to upload PDF, EPUB, DOCX, or PPTX, S for Parity Suite.";
-                setStatusMsg(help);
-                onSpeak(help);
-              }}
-              className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--accent-soft)] transition-colors"
-              aria-label={isHi ? "सहायता (0) — कीबोर्ड गाइड सुनें" : "Keys (0) — Speak keyboard guide"}
-            >
-              <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{isHi ? "सहायता (0)" : "Keys (0)"}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const help = isHi
+                    ? "तीर कुंजियों से किताबें बदलें, एंटर से खोलें, स्लैश से खोजें, यू से अपलोड करें।"
+                    : "Library keys: Up and Down arrows to browse, Enter to open, 1 to 9 quick launch, Slash to search all chapters, U to upload PDF, EPUB, DOCX, or PPTX, S for Parity Suite.";
+                  setStatusMsg(help);
+                  onSpeak(help);
+                }}
+                className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--accent-soft)] transition-colors whitespace-nowrap shrink-0"
+                aria-label={isHi ? "सहायता (0) — कीबोर्ड गाइड सुनें" : "Keys (0) — Speak keyboard guide"}
+              >
+                <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isHi ? "सहायता (0)" : "Keys (0)"}</span>
+              </button>
+            </div>
           </div>
         </div>
       </header>

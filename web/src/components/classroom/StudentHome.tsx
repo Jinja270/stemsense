@@ -3,6 +3,7 @@
 import {
   ArrowRight,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Eye,
@@ -11,6 +12,7 @@ import {
   MessageSquare,
   Server,
   Users,
+  X,
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
@@ -64,9 +66,12 @@ interface StudentHomeProps {
   onOpenStudyGuides?: () => void;
   onOpenDoubts?: () => void;
   onOpenFullApp?: () => void;
+  classEndedNotice?: string | null;
+  onDismissClassEndedNotice?: () => void;
 }
 
 const ENROLLED_CLASS_STORAGE_KEY = "stemsense.enrolled_class.v1";
+const CLASS_ENDED_NOTICE_STORAGE_KEY = "stemsense.class_ended_notice.v1";
 
 interface EnrolledClassSummary {
   id: string;
@@ -90,6 +95,8 @@ export function StudentHome({
   onOpenSelfStudy,
   onOpenStudyGuides,
   onOpenDoubts,
+  classEndedNotice = null,
+  onDismissClassEndedNotice,
 }: StudentHomeProps) {
   const isHi = lang === "hi";
   const [codeInput, setCodeInput] = useState("");
@@ -104,6 +111,43 @@ export function StudentHome({
   const [studentDoubtsCount, setStudentDoubtsCount] = useState(doubtsCount);
   const [asyncDoubtOpen, setAsyncDoubtOpen] = useState(false);
   const [enrolledClass, setEnrolledClass] = useState<EnrolledClassSummary | null>(null);
+  const [storedClassEndedNotice, setStoredClassEndedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const rawNotice = window.sessionStorage.getItem(CLASS_ENDED_NOTICE_STORAGE_KEY);
+      if (rawNotice && rawNotice.trim()) {
+        setStoredClassEndedNotice(rawNotice.trim());
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+  }, []);
+
+  const defaultEndedNoticeText = isHi
+    ? "कक्षा समाप्त हो गई — आपके नोट्स और रिकॉर्डिंग सहेज लिए गए हैं।"
+    : "Class ended — your notes and recording were saved.";
+  const rawActiveNotice = classEndedNotice ?? storedClassEndedNotice;
+  const resolvedClassEndedNotice = rawActiveNotice
+    ? rawActiveNotice === "1" || rawActiveNotice === "true"
+      ? defaultEndedNoticeText
+      : rawActiveNotice
+    : null;
+
+  const dismissClassEndedNotice = () => {
+    setStoredClassEndedNotice(null);
+    try {
+      window.sessionStorage.removeItem(CLASS_ENDED_NOTICE_STORAGE_KEY);
+    } catch {
+      // ignore sessionStorage errors
+    }
+    onDismissClassEndedNotice?.();
+  };
+
+  useEffect(() => {
+    if (!resolvedClassEndedNotice) return;
+    announceToScreenReader(resolvedClassEndedNotice, "polite");
+  }, [resolvedClassEndedNotice]);
 
   useEffect(() => {
     try {
@@ -365,6 +409,31 @@ export function StudentHome({
         tabIndex={-1}
         className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6"
       >
+        {resolvedClassEndedNotice && (
+          <output
+            aria-live="polite"
+            className="w-full p-3.5 sm:p-4 lms-surface border-[1.5px] border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] flex items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <CheckCircle2
+                className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <p className="text-sm font-semibold leading-snug break-words">
+                {resolvedClassEndedNotice}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={dismissClassEndedNotice}
+              aria-label={isHi ? "सूचना बंद करें" : "Dismiss class ended notice"}
+              className="min-w-8 min-h-8 w-8 h-8 lms-control border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </output>
+        )}
+
         <div className="space-y-1.5 max-w-2xl">
           <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
             {isHi ? "आप आज कैसे पढ़ना चाहेंगे?" : "How would you like to study today?"}

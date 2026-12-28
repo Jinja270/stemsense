@@ -942,12 +942,19 @@ export function QuizDialog({
   const onCompleteRef = useRef(onComplete);
   const onSpeakTextRef = useRef(onSpeakText);
   const onPrefetchSpeechRef = useRef(onPrefetchSpeech);
+  const onCloseRef = useRef(onClose);
+  const pushedQuestionsRef = useRef(pushedQuestions);
+  const pageContextRef = useRef(pageContext);
+  const initializedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     onSpeakTextRef.current = onSpeakText;
     onPrefetchSpeechRef.current = onPrefetchSpeech;
     onCompleteRef.current = onComplete;
-  }, [onSpeakText, onPrefetchSpeech, onComplete]);
+    onCloseRef.current = onClose;
+    pushedQuestionsRef.current = pushedQuestions;
+    pageContextRef.current = pageContext;
+  }, [onSpeakText, onPrefetchSpeech, onComplete, onClose, pushedQuestions, pageContext]);
 
   const finishQuizOnce = (wasTimedOut: boolean, list: QuizQuestionItem[]) => {
     if (completedRef.current || list.length === 0) return;
@@ -962,7 +969,33 @@ export function QuizDialog({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    const onWinEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onWinEscape, true);
+
+    const hasPushed = Boolean(pushedQuestionsRef.current && pushedQuestionsRef.current.length > 0);
+    const sessionKey = pushedQuizId
+      ? `pushed:${pushedQuizId}:r${retryCount}`
+      : hasPushed
+        ? `pushed-inline:r${retryCount}`
+        : `page:${pageContextRef.current}:s${studyLang ?? lang}:r${retryCount}`;
+
+    if (initializedKeyRef.current === sessionKey) {
+      return () => {
+        window.removeEventListener("keydown", onWinEscape, true);
+      };
+    }
+    initializedKeyRef.current = sessionKey;
+
     const controller = new AbortController();
     setQuestions([]);
     setQIdx(0);
@@ -980,27 +1013,21 @@ export function QuizDialog({
     playEarcon("askOpen");
     dialogRef.current?.focus();
     const focusTimer = window.setTimeout(() => dialogRef.current?.focus(), 30);
-    const onWinEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onWinEscape, true);
 
-    if (pushedQuestions && pushedQuestions.length > 0) {
-      setQuestions(pushedQuestions);
+    const snapshotPushed = pushedQuestionsRef.current;
+    if (snapshotPushed && snapshotPushed.length > 0) {
+      const frozen = snapshotPushed.map((q) => ({ ...q, options: [...q.options] }));
+      setQuestions(frozen);
       setIsLoading(false);
       onSpeakTextRef.current(
-        formatQuizQuestionSpeech(pushedQuestions[0], 0, pushedQuestions.length, lang)
+        formatQuizQuestionSpeech(frozen[0], 0, frozen.length, lang)
       );
       const prefetch = onPrefetchSpeechRef.current;
       if (prefetch) {
-        prefetch(formatQuizFeedbackCorrect(pushedQuestions[0], lang));
-        prefetch(formatQuizFeedbackWrong(pushedQuestions[0], lang));
-        if (pushedQuestions.length > 1) {
-          prefetch(formatQuizQuestionSpeech(pushedQuestions[1], 1, pushedQuestions.length, lang));
+        prefetch(formatQuizFeedbackCorrect(frozen[0], lang));
+        prefetch(formatQuizFeedbackWrong(frozen[0], lang));
+        if (frozen.length > 1) {
+          prefetch(formatQuizQuestionSpeech(frozen[1], 1, frozen.length, lang));
         }
       }
       return () => {
@@ -1014,7 +1041,7 @@ export function QuizDialog({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({ page_context: pageContext, lang: studyLang ?? lang, count: 2 }),
+      body: JSON.stringify({ page_context: pageContextRef.current, lang: studyLang ?? lang, count: 2 }),
     })
       .then(async (r) => {
         if (!r.ok) {
@@ -1068,7 +1095,10 @@ export function QuizDialog({
       window.removeEventListener("keydown", onWinEscape, true);
       controller.abort();
     };
-  }, [open, pageContext, lang, studyLang, pushedQuestions, pushedQuizId, retryCount, onClose, timeLimitSec]);
+    // Snapshot once per open/quiz key so unstable parent props (inline onClose, fresh pushedQuestions)
+    // never reset an in-progress attempt or restart its timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, pushedQuizId, retryCount, studyLang, timeLimitSec]);
 
   // Countdown timer with polite milestone announcements only
   useEffect(() => {
