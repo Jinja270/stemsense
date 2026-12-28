@@ -83,6 +83,12 @@ def _get_page_lock(session_id: str, page_number: int) -> asyncio.Lock:
     return lock
 
 
+def _prune_session_page_locks(session_id: str) -> None:
+    stale_keys = [k for k in _PAGE_LOCKS if k[0] == session_id]
+    for key in stale_keys:
+        _PAGE_LOCKS.pop(key, None)
+
+
 class UnsupportedMediaTypeError(ValueError):
     """Raised when an uploaded file has an unsupported extension or empty payload."""
 
@@ -130,7 +136,9 @@ def cleanup_expired_sessions(temp_dir: Path, ttl_seconds: int) -> int:
             continue
         try:
             if entry.stat().st_mtime < cutoff:
+                sid = entry.name
                 shutil.rmtree(entry, ignore_errors=True)
+                _prune_session_page_locks(sid)
                 removed += 1
         except OSError as exc:
             logger.debug("Skipping cleanup for %s: %s", entry, exc)
@@ -158,6 +166,7 @@ def delete_session(session_id: str, settings_obj: Settings | None = None) -> boo
     if not session_dir.exists():
         return False
     shutil.rmtree(session_dir, ignore_errors=True)
+    _prune_session_page_locks(session_id)
     return True
 
 
@@ -422,7 +431,7 @@ def create_book_session(
         "total_pages": total_pages,
     }
     meta_path = session_dir / "meta.json"
-    meta_tmp = session_dir / f"meta.tmp.{os.getpid()}.json"
+    meta_tmp = session_dir / f"meta.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}.json"
     meta_tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     os.replace(meta_tmp, meta_path)
 
@@ -578,7 +587,7 @@ async def analyze_session_page(
         )
 
         if not include_base64 and not timed_out:
-            tmp_cache = session_dir / f"page_{page_number:03d}_result.tmp.{os.getpid()}.json"
+            tmp_cache = session_dir / f"page_{page_number:03d}_result.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}.json"
             tmp_cache.write_text(
                 response.model_dump_json(),
                 encoding="utf-8",
@@ -1023,7 +1032,7 @@ async def stream_session_page(
             )
 
             if not include_base64 and not had_timeout:
-                tmp_cache = session_dir / f"page_{page_number:03d}_result.tmp.{os.getpid()}.json"
+                tmp_cache = session_dir / f"page_{page_number:03d}_result.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}.json"
                 tmp_cache.write_text(
                     response.model_dump_json(),
                     encoding="utf-8",

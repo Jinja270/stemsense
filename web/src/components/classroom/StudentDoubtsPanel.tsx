@@ -39,6 +39,8 @@ export function StudentDoubtsPanel({
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const spokenReplyKeysRef = useRef<Set<string>>(new Set());
+  const studentId = getOrCreateClientUuid();
 
   const loadDoubts = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -51,9 +53,22 @@ export function StudentDoubtsPanel({
       setDoubts(remote);
       onCountChange?.(remote.length + localPending.length);
       if (autoSpeakReplies) {
-        const newestAnswered = remote.find((d) => d.status === "answered" && d.reply_text);
-        if (newestAnswered && newestAnswered.reply_text) {
-          onSpeakText?.(newestAnswered.reply_text);
+        const answered = remote.filter((d) => d.status === "answered" && d.reply_text);
+        const unseen = answered.find((d) => {
+          const key = `${d.id}:${d.replied_at || d.reply_text}`;
+          return !spokenReplyKeysRef.current.has(key);
+        });
+        for (const d of answered) {
+          spokenReplyKeysRef.current.add(`${d.id}:${d.replied_at || d.reply_text}`);
+        }
+        if (unseen?.reply_text) {
+          onSpeakText?.(unseen.reply_text);
+        }
+      } else {
+        for (const d of remote) {
+          if (d.status === "answered" && d.reply_text) {
+            spokenReplyKeysRef.current.add(`${d.id}:${d.replied_at || d.reply_text}`);
+          }
         }
       }
     } catch (err) {
@@ -207,8 +222,8 @@ export function StudentDoubtsPanel({
       ) : (
         <ul className="space-y-3">
           {doubts.map((d) => {
-            const qAudio = resolveDoubtAudioUrl(d.question_audio_url, serverBaseUrl);
-            const rAudio = resolveDoubtAudioUrl(d.reply_audio_url, serverBaseUrl);
+            const qAudio = resolveDoubtAudioUrl(d.question_audio_url, serverBaseUrl, studentId);
+            const rAudio = resolveDoubtAudioUrl(d.reply_audio_url, serverBaseUrl, studentId);
             return (
               <li
                 key={d.id}

@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { type AppEdition, type EditionResponse, fetchEdition } from "@/lib/lmsClient";
+import {
+  type AppEdition,
+  type EditionResponse,
+  fetchEdition,
+  setTeacherApiToken,
+} from "@/lib/lmsClient";
 import { configureSupabaseRuntime } from "@/lib/supabaseClient";
 
 function parseEdition(raw?: string | null): AppEdition | null {
@@ -28,6 +33,7 @@ function getUrlEdition(): AppEdition | null {
 }
 
 function hydrateSupabaseFromEdition(meta: EditionResponse): void {
+  setTeacherApiToken(meta.teacher_api_token ?? null);
   if (meta.supabase_url && meta.supabase_publishable_key) {
     configureSupabaseRuntime(meta.supabase_url, meta.supabase_publishable_key);
   }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -11,7 +12,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent.parent.parent / "data" / "stemsense.db"
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
@@ -51,9 +52,20 @@ def _connect(db_path: Path | None = None) -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def _db_conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
+    """Open a WAL/FK-enabled SQLite connection, commit/rollback, and always close it."""
+    conn = _connect(db_path)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
 def init_db(db_path: Path | None = None) -> None:
     """Create all tables and FTS5 search index idempotently."""
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -151,7 +163,7 @@ def register_user(email: str, password: str, display_name: str, db_path: Path | 
     uid = f"u_{secrets.token_hex(8)}"
     now = time.time()
     raw_token = secrets.token_urlsafe(32)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         try:
             conn.execute(
                 "INSERT INTO users (id, email, display_name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -169,7 +181,7 @@ def register_user(email: str, password: str, display_name: str, db_path: Path | 
 def login_user(email: str, password: str, db_path: Path | None = None) -> dict[str, Any]:
     init_db(db_path)
     clean_email = email.strip().lower()
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         row = conn.execute(
             "SELECT id, email, display_name, password_hash FROM users WHERE email = ?",
             (clean_email,),
@@ -192,7 +204,7 @@ def logout_token(raw_token: str, db_path: Path | None = None) -> None:
     if not raw_token:
         return
     init_db(db_path)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         conn.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (_hash_token(raw_token),))
 
 
@@ -201,7 +213,7 @@ def get_user_by_token(raw_token: str, db_path: Path | None = None) -> dict[str, 
         return None
     init_db(db_path)
     now = time.time()
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         row = conn.execute(
             """
             SELECT u.id, u.email, u.display_name, s.expires_at
@@ -218,7 +230,7 @@ def get_user_by_token(raw_token: str, db_path: Path | None = None) -> dict[str, 
 
 def get_preferences(user_id: str, db_path: Path | None = None) -> dict[str, Any]:
     init_db(db_path)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         row = conn.execute(
             "SELECT prefs_json, updated_at FROM user_preferences WHERE user_id = ?",
             (user_id,),
@@ -232,7 +244,7 @@ def save_preferences(user_id: str, prefs: dict[str, Any], db_path: Path | None =
     init_db(db_path)
     now = time.time()
     payload = json.dumps(prefs, ensure_ascii=False)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         conn.execute(
             """
             INSERT INTO user_preferences (user_id, prefs_json, updated_at)
@@ -246,7 +258,7 @@ def save_preferences(user_id: str, prefs: dict[str, Any], db_path: Path | None =
 
 def list_annotations(user_id: str, doc_id: str | None = None, db_path: Path | None = None) -> list[dict[str, Any]]:
     init_db(db_path)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         if doc_id:
             rows = conn.execute(
                 "SELECT * FROM annotations WHERE user_id = ? AND doc_id = ? ORDER BY page_number ASC, created_at ASC",
@@ -276,7 +288,7 @@ def create_annotation(
     aid = f"ann_{secrets.token_hex(6)}"
     now = time.time()
     safe_kind = kind if kind in {"highlight", "note", "bookmark"} else "note"
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         conn.execute(
             """
             INSERT INTO annotations
@@ -297,7 +309,7 @@ def update_annotation(
     db_path: Path | None = None,
 ) -> dict[str, Any] | None:
     init_db(db_path)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         row = conn.execute(
             "SELECT * FROM annotations WHERE id = ? AND user_id = ?",
             (annotation_id, user_id),
@@ -317,7 +329,7 @@ def update_annotation(
 
 def delete_annotation(user_id: str, annotation_id: str, db_path: Path | None = None) -> bool:
     init_db(db_path)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         cur = conn.execute("DELETE FROM annotations WHERE id = ? AND user_id = ?", (annotation_id, user_id))
         return cur.rowcount > 0
 
@@ -330,7 +342,7 @@ def index_document_pages(
 ) -> int:
     """Replace FTS5 search entries for a document across all its chapters/pages."""
     init_db(db_path)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         conn.execute("DELETE FROM search_index WHERE doc_id = ?", (doc_id,))
         rows = []
         for e in entries:
@@ -374,7 +386,7 @@ def search_multi_chapter(
         return []
     fts_expr = " AND ".join(f'"{t}"*' for t in tokens)
     fetch_limit = int(limit) * 15 if group_by_chapter else int(limit)
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         if doc_id:
             rows = conn.execute(
                 """
@@ -458,7 +470,7 @@ def request_password_reset(email: str, db_path: Path | None = None) -> dict[str,
     init_db(db_path)
     clean_email = email.strip().lower()
     now = time.time()
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         # Opportunistically prune expired sessions and used/expired reset tokens.
         conn.execute("DELETE FROM auth_sessions WHERE expires_at < ?", (now,))
         conn.execute("DELETE FROM password_resets WHERE used = 1 OR expires_at < ?", (now,))
@@ -481,7 +493,7 @@ def confirm_password_reset(reset_token: str, new_password: str, db_path: Path | 
     init_db(db_path)
     now = time.time()
     th = _hash_token(reset_token.strip())
-    with _connect(db_path) as conn:
+    with _db_conn(db_path) as conn:
         row = conn.execute(
             "SELECT user_id, expires_at, used FROM password_resets WHERE token_hash = ?",
             (th,),
@@ -496,12 +508,18 @@ def confirm_password_reset(reset_token: str, new_password: str, db_path: Path | 
 
 def backup_database(db_path: Path | None = None, backup_dir: Path | None = None) -> dict[str, Any]:
     """Create a consistent online SQLite backup copy via Connection.backup()."""
-    src_path = db_path or DEFAULT_DB_PATH
+    src_path = resolve_db_path(db_path)
     init_db(src_path)
     bdir = backup_dir or (src_path.parent / "backups")
     bdir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     dst_path = bdir / f"stemsense_{stamp}.db"
-    with _connect(src_path) as src_conn, sqlite3.connect(str(dst_path)) as dst_conn:
-        src_conn.backup(dst_conn)
+    src_conn = _connect(src_path)
+    dst_conn = sqlite3.connect(str(dst_path))
+    try:
+        with src_conn, dst_conn:
+            src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
     return {"backup_file": dst_path.name, "size_bytes": dst_path.stat().st_size}

@@ -6,12 +6,14 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 import hashlib
+import io
 import json
 import logging
 import math
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import threading
@@ -19,6 +21,7 @@ import time
 from typing import Any
 import unicodedata
 import uuid
+import wave
 import weakref
 
 import edge_tts
@@ -720,22 +723,60 @@ def _compute_cache_key(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
+def _resolve_ffmpeg_exe() -> str | None:
+    """Resolve system ffmpeg or bundled imageio-ffmpeg binary, or None if unavailable."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg  # type: ignore[import-not-found]
+
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).is_file():
+            return exe
+    except Exception:
+        return None
+    return None
+
+
+def _pcm_to_wav_bytes(pcm_bytes: bytes, sample_rate: int, channels: int = 1) -> bytes:
+    """Wrap raw signed 16-bit little-endian PCM in a valid WAV container using stdlib wave."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(BYTES_PER_SAMPLE)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
+def _detect_audio_ext(audio_bytes: bytes) -> str:
+    """Return '.wav' for RIFF/WAVE payloads and '.mp3' otherwise."""
+    if len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+        return ".wav"
+    return ".mp3"
+
+
 def get_cached_audio_path(cache_key: str, cache_dir: Path | None = None) -> Path | None:
-    """Return the cached MP3 path for a valid cache_key, or None if invalid/missing."""
+    """Return the cached audio path (.mp3 or .wav) for a valid cache_key, or None if invalid/missing."""
     if not cache_key or not CACHE_KEY_RE.fullmatch(cache_key):
         return None
     base = (cache_dir or DEFAULT_CACHE_DIR).resolve()
-    target = (base / f"{cache_key}.mp3").resolve()
-    if target.parent != base or not target.is_file():
-        return None
-    return target
+    for ext in (".mp3", ".wav"):
+        target = (base / f"{cache_key}{ext}").resolve()
+        if target.parent == base and target.is_file():
+            return target
+    return None
 
 
 def _decode_mp3_to_pcm(mp3_bytes: bytes) -> bytes:
     """Decode MP3 bytes to mono 24kHz signed 16-bit little-endian PCM via ffmpeg."""
+    ffmpeg_exe = _resolve_ffmpeg_exe()
+    if ffmpeg_exe is None:
+        raise FileNotFoundError("ffmpeg executable not found (install ffmpeg or imageio-ffmpeg).")
     proc = subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg_exe,
             "-v",
             "error",
             "-i",
@@ -751,15 +792,19 @@ def _decode_mp3_to_pcm(mp3_bytes: bytes) -> bytes:
         input=mp3_bytes,
         capture_output=True,
         check=True,
+        timeout=60,
     )
     return proc.stdout
 
 
 def _encode_pcm_to_mp3(pcm_bytes: bytes) -> bytes:
     """Encode mono 24kHz s16le PCM to a clean single-stream MP3 with Xing duration header."""
+    ffmpeg_exe = _resolve_ffmpeg_exe()
+    if ffmpeg_exe is None:
+        raise FileNotFoundError("ffmpeg executable not found (install ffmpeg or imageio-ffmpeg).")
     proc = subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg_exe,
             "-v",
             "error",
             "-f",
@@ -787,6 +832,7 @@ def _encode_pcm_to_mp3(pcm_bytes: bytes) -> bytes:
         input=pcm_bytes,
         capture_output=True,
         check=True,
+        timeout=60,
     )
     return proc.stdout
 
@@ -982,18 +1028,33 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _load_cached_result(cache_key: str, cache_dir: Path) -> TtsResult | None:
-    mp3_path = cache_dir / f"{cache_key}.mp3"
     meta_path = cache_dir / f"{cache_key}.json"
-    if not mp3_path.is_file() or not meta_path.is_file():
+    if not meta_path.is_file():
         return None
     try:
         raw = json.loads(meta_path.read_text(encoding="utf-8"))
+        preferred_ext = raw.get("audio_ext") if raw.get("audio_ext") in {".mp3", ".wav"} else None
+        candidates = [preferred_ext] if preferred_ext else [".mp3", ".wav"]
+        if preferred_ext == ".mp3":
+            candidates.append(".wav")
+        elif preferred_ext == ".wav":
+            candidates.append(".mp3")
+        audio_path: Path | None = None
+        audio_ext = ".mp3"
+        for ext in candidates:
+            p = cache_dir / f"{cache_key}{ext}"
+            if p.is_file():
+                audio_path = p
+                audio_ext = ext
+                break
+        if audio_path is None:
+            return None
         sentences = [SentenceTiming(**s) for s in raw["sentences"]]
         word_timings = [WordTiming(**w) for w in raw["word_timings"]]
         return TtsResult(
             cache_key=cache_key,
-            audio_path=mp3_path,
-            audio_url=f"/api/v1/tts/audio/{cache_key}.mp3",
+            audio_path=audio_path,
+            audio_url=f"/api/v1/tts/audio/{cache_key}{audio_ext}",
             duration_ms=float(raw["duration_ms"]),
             voice=str(raw["voice"]),
             lang=str(raw["lang"]),
@@ -1307,10 +1368,13 @@ def _apply_atempo_pcm(pcm_bytes: bytes, rate: float) -> bytes:
     """Time-scale mono 24kHz s16le PCM cleanly via ffmpeg atempo (pitch-preserving)."""
     if abs(rate - 1.0) <= 0.02 or not pcm_bytes:
         return pcm_bytes
+    ffmpeg_exe = _resolve_ffmpeg_exe()
+    if ffmpeg_exe is None:
+        raise FileNotFoundError("ffmpeg executable not found (install ffmpeg or imageio-ffmpeg).")
     clamped = max(0.5, min(2.0, rate))
     proc = subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg_exe,
             "-v",
             "error",
             "-f",
@@ -1334,6 +1398,7 @@ def _apply_atempo_pcm(pcm_bytes: bytes, rate: float) -> bytes:
         input=pcm_bytes,
         capture_output=True,
         check=True,
+        timeout=60,
     )
     return proc.stdout
 
@@ -1468,34 +1533,49 @@ def _synthesize_supertonic_block_sync(
     offset_ms += FINAL_TAIL_SILENCE_MS
 
     full_pcm = b"".join(pcm_parts)
-    proc = subprocess.run(
-        [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "s16le",
-            "-ar",
-            str(output_sr),
-            "-ac",
-            "1",
-            "-i",
-            "pipe:0",
-            "-codec:a",
-            "libmp3lame",
-            "-q:a",
-            "4",
-            "-f",
-            "mp3",
-            "pipe:1",
-        ],
-        input=full_pcm,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
-    )
-    return proc.stdout, offset_ms, sentences, word_timings, " ".join(spoken_parts)
+    ffmpeg_exe = _resolve_ffmpeg_exe()
+    if ffmpeg_exe is not None:
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    str(output_sr),
+                    "-ac",
+                    "1",
+                    "-i",
+                    "pipe:0",
+                    "-codec:a",
+                    "libmp3lame",
+                    "-q:a",
+                    "4",
+                    "-f",
+                    "mp3",
+                    "pipe:1",
+                ],
+                input=full_pcm,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=True,
+                timeout=60,
+            )
+            return proc.stdout, offset_ms, sentences, word_timings, " ".join(spoken_parts)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning(
+                "ffmpeg MP3 encode failed for Supertonic TTS (%s); falling back to pure-Python WAV.",
+                exc,
+            )
+    else:
+        logger.warning(
+            "ffmpeg executable not found for Supertonic TTS; falling back to pure-Python WAV."
+        )
+    wav_bytes = _pcm_to_wav_bytes(full_pcm, output_sr, channels=1)
+    return wav_bytes, offset_ms, sentences, word_timings, " ".join(spoken_parts)
 
 
 async def _synthesize_supertonic_block_async(
@@ -1636,35 +1716,50 @@ def _synthesize_kokoro_block_sync(
     offset_ms += FINAL_TAIL_SILENCE_MS
 
     full_pcm = b"".join(pcm_parts)
-    # Encode mono s16le PCM -> MP3 via ffmpeg using actual sample rate
-    proc = subprocess.run(
-        [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "s16le",
-            "-ar",
-            str(output_sr),
-            "-ac",
-            "1",
-            "-i",
-            "pipe:0",
-            "-codec:a",
-            "libmp3lame",
-            "-q:a",
-            "4",
-            "-f",
-            "mp3",
-            "pipe:1",
-        ],
-        input=full_pcm,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
-    )
-    return proc.stdout, offset_ms, sentences, word_timings, " ".join(spoken_parts)
+    # Encode mono s16le PCM -> MP3 via ffmpeg using actual sample rate (or WAV fallback)
+    ffmpeg_exe = _resolve_ffmpeg_exe()
+    if ffmpeg_exe is not None:
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    str(output_sr),
+                    "-ac",
+                    "1",
+                    "-i",
+                    "pipe:0",
+                    "-codec:a",
+                    "libmp3lame",
+                    "-q:a",
+                    "4",
+                    "-f",
+                    "mp3",
+                    "pipe:1",
+                ],
+                input=full_pcm,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=True,
+                timeout=60,
+            )
+            return proc.stdout, offset_ms, sentences, word_timings, " ".join(spoken_parts)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning(
+                "ffmpeg MP3 encode failed for Kokoro TTS (%s); falling back to pure-Python WAV.",
+                exc,
+            )
+    else:
+        logger.warning(
+            "ffmpeg executable not found for Kokoro TTS; falling back to pure-Python WAV."
+        )
+    wav_bytes = _pcm_to_wav_bytes(full_pcm, output_sr, channels=1)
+    return wav_bytes, offset_ms, sentences, word_timings, " ".join(spoken_parts)
 
 
 async def _synthesize_kokoro_block_async(
@@ -1937,14 +2032,16 @@ def _write_cache_entry(
     sentences: list[SentenceTiming],
     word_timings: list[WordTiming],
 ) -> Path:
-    """Atomically write MP3 and metadata JSON for a cache key and return the MP3 path."""
-    mp3_path = target_cache_dir / f"{cache_key}.mp3"
+    """Atomically write audio (.mp3 or .wav) and metadata JSON for a cache key and return the audio path."""
+    audio_ext = _detect_audio_ext(mp3_out)
+    audio_path = target_cache_dir / f"{cache_key}{audio_ext}"
     meta_path = target_cache_dir / f"{cache_key}.json"
-    _atomic_write_bytes(mp3_path, mp3_out)
+    _atomic_write_bytes(audio_path, mp3_out)
     _atomic_write_json(
         meta_path,
         {
             "cache_key": cache_key,
+            "audio_ext": audio_ext,
             "duration_ms": total_duration_ms,
             "voice": voice,
             "lang": lang,
@@ -1954,7 +2051,7 @@ def _write_cache_entry(
             "word_timings": [w.to_dict() for w in word_timings],
         },
     )
-    return mp3_path
+    return audio_path
 
 
 async def _synthesize_speech_uncached_async(
@@ -2157,10 +2254,11 @@ async def _synthesize_speech_uncached_async(
         word_timings=word_timings,
     )
 
+    audio_ext = _detect_audio_ext(mp3_out)
     return TtsResult(
         cache_key=stored_key,
         audio_path=mp3_path,
-        audio_url=f"/api/v1/tts/audio/{stored_key}.mp3",
+        audio_url=f"/api/v1/tts/audio/{stored_key}{audio_ext}",
         duration_ms=total_duration_ms,
         voice=resolved_voice,
         lang=norm_lang,

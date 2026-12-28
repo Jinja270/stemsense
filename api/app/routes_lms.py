@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import csv
 import io
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -13,11 +14,12 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 import uuid
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api.app.config import get_settings
+from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
 from api.app.rooms import (
     _sanitize_room_text,
     detect_local_lan_ip,
@@ -57,6 +59,7 @@ from api.app.storage.classroom_db import (
     list_class_submissions,
     list_classes,
     list_student_doubts,
+    list_student_enrolled_classes,
     list_student_work,
     list_study_notes,
     remove_roster_student,
@@ -73,6 +76,100 @@ from api.app.tutor.companion import generate_study_notes_async
 router = APIRouter(prefix="/api/v1", tags=["lms"])
 
 VALID_EDITIONS = {"both", "teacher", "student"}
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+_DEFAULT_TEACHER_API_TOKEN = secrets.token_urlsafe(32)
+
+
+def _get_teacher_api_token() -> str:
+    """Return active teacher API token (dynamic env override or per-process ephemeral secret)."""
+    env_tok = os.getenv("STEMSENSE_TEACHER_API_TOKEN", "").strip()
+    return env_tok if env_tok else _DEFAULT_TEACHER_API_TOKEN
+
+
+def _is_loopback_host(host: str | None) -> bool:
+    if not host:
+        return False
+    cleaned = host.strip().lower().strip("[]")
+    if cleaned in _LOOPBACK_HOSTS:
+        return True
+    try:
+        addr = ipaddress.ip_address(cleaned)
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            return addr.ipv4_mapped.is_loopback
+        return addr.is_loopback
+    except ValueError:
+        return False
+
+
+def _is_trusted_local_teacher_request(request: Request) -> bool:
+    """True only for direct loopback requests not proxied from LAN and not from Student port :3001."""
+    client_host = request.client.host if request.client else None
+    if not _is_loopback_host(client_host):
+        return False
+
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        for part in xff.split(","):
+            if not _is_loopback_host(part):
+                return False
+
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        try:
+            parsed = urlparse(origin)
+        except ValueError:
+            return False
+        if not _is_loopback_host(parsed.hostname):
+            return False
+        if parsed.port == 3001:
+            return False
+
+    return True
+
+
+def _has_teacher_access(request: Request) -> bool:
+    expected = _get_teacher_api_token()
+    header_tok = (request.headers.get("x-stemsense-teacher-token") or "").strip()
+    if header_tok and secrets.compare_digest(header_tok, expected):
+        return True
+    query_tok = (request.query_params.get("teacher_token") or "").strip()
+    if query_tok and secrets.compare_digest(query_tok, expected):
+        return True
+    return _is_trusted_local_teacher_request(request)
+
+
+def require_teacher_access(request: Request) -> None:
+    """FastAPI dependency enforcing teacher token or trusted local teacher origin."""
+    if not _has_teacher_access(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Teacher authorization required.",
+        )
+
+
+def require_profile_access(request: Request) -> None:
+    """Allow teacher access on any edition, plus loopback self-profile access on Student edition."""
+    if _has_teacher_access(request):
+        return
+    if _resolve_edition() == "student":
+        client_host = request.client.host if request.client else None
+        if _is_loopback_host(client_host):
+            xff = (request.headers.get("x-forwarded-for") or "").strip()
+            xff_ok = not xff or all(_is_loopback_host(part) for part in xff.split(","))
+            origin = (request.headers.get("origin") or "").strip()
+            origin_ok = True
+            if origin:
+                try:
+                    parsed = urlparse(origin)
+                    origin_ok = _is_loopback_host(parsed.hostname)
+                except ValueError:
+                    origin_ok = False
+            if xff_ok and origin_ok:
+                return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Teacher authorization required.",
+    )
 
 
 def _resolve_edition() -> str:
@@ -275,29 +372,33 @@ def _resolve_public_supabase_config() -> tuple[str | None, str | None]:
 
 
 @router.get("/edition")
-def get_edition_endpoint() -> dict[str, Any]:
+def get_edition_endpoint(request: Request) -> dict[str, Any]:
     """Return active STEMSense edition, LAN hosting state, public cloud config, and database readiness."""
     init_classroom_db()
+    edition = _resolve_edition()
     lan_enabled = is_lan_hosting_enabled()
     lan_ip = detect_local_lan_ip() if lan_enabled else None
     supabase_url, supabase_publishable_key = _resolve_public_supabase_config()
-    return {
-        "edition": _resolve_edition(),
+    payload: dict[str, Any] = {
+        "edition": edition,
         "lan_enabled": lan_enabled,
         "lan_ip": lan_ip,
         "db_ready": True,
         "supabase_url": supabase_url,
         "supabase_publishable_key": supabase_publishable_key,
     }
+    if edition in {"teacher", "both"} and _is_trusted_local_teacher_request(request):
+        payload["teacher_api_token"] = _get_teacher_api_token()
+    return payload
 
 
-@router.get("/profile")
+@router.get("/profile", dependencies=[Depends(require_profile_access)])
 def get_profile_endpoint() -> dict[str, Any]:
     """Return the persisted local profile singleton."""
     return get_local_profile()
 
 
-@router.put("/profile")
+@router.put("/profile", dependencies=[Depends(require_profile_access)])
 def update_profile_endpoint(payload: ProfileUpdateRequest) -> dict[str, Any]:
     """Create or update the persisted local profile singleton."""
     return upsert_local_profile(
@@ -308,7 +409,7 @@ def update_profile_endpoint(payload: ProfileUpdateRequest) -> dict[str, Any]:
     )
 
 
-@router.post("/classes", status_code=status.HTTP_201_CREATED)
+@router.post("/classes", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_teacher_access)])
 def create_class_endpoint(payload: CreateClassRequest) -> dict[str, Any]:
     """Create a persistent classroom with an auto-generated 6-character join code."""
     return create_class(
@@ -318,10 +419,22 @@ def create_class_endpoint(payload: CreateClassRequest) -> dict[str, Any]:
     )
 
 
-@router.get("/classes")
+@router.get("/classes", dependencies=[Depends(require_teacher_access)])
 def list_classes_endpoint() -> dict[str, Any]:
     """List all classes with enrolled, assignment, quiz, and open doubt counts."""
     return {"classes": list_classes()}
+
+
+@router.get("/students/{student_id}/classes")
+def list_student_classes_endpoint(student_id: str) -> dict[str, Any]:
+    """List only classes in which the given student_id is enrolled."""
+    cleaned_id = _sanitize_room_text(student_id)
+    if not cleaned_id:
+        raise HTTPException(
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
+            detail="Invalid student_id.",
+        )
+    return {"classes": list_student_enrolled_classes(cleaned_id)}
 
 
 @router.get("/classes/by-code/{code}")
@@ -355,7 +468,7 @@ def join_class_by_code_endpoint(code: str, payload: JoinClassRequest) -> dict[st
     return result
 
 
-@router.get("/classes/{class_id}/roster")
+@router.get("/classes/{class_id}/roster", dependencies=[Depends(require_teacher_access)])
 def get_class_roster_endpoint(class_id: str) -> dict[str, Any]:
     """Return the enrolled and invited student roster with attendance and submission counts."""
     roster = get_class_roster(class_id)
@@ -367,7 +480,7 @@ def get_class_roster_endpoint(class_id: str) -> dict[str, Any]:
     return roster
 
 
-@router.post("/classes/{class_id}/roster", status_code=status.HTTP_201_CREATED)
+@router.post("/classes/{class_id}/roster", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_teacher_access)])
 def add_roster_student_endpoint(class_id: str, payload: RosterStudentEntry) -> dict[str, Any]:
     """Pre-enroll a student as 'invited' (idempotent by email or case-insensitive name)."""
     student = add_roster_student(
@@ -383,7 +496,7 @@ def add_roster_student_endpoint(class_id: str, payload: RosterStudentEntry) -> d
     return student
 
 
-@router.post("/classes/{class_id}/roster/bulk", status_code=status.HTTP_201_CREATED)
+@router.post("/classes/{class_id}/roster/bulk", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_teacher_access)])
 def bulk_add_roster_students_endpoint(class_id: str, payload: BulkRosterRequest) -> dict[str, Any]:
     """Bulk pre-enroll roster students idempotently as 'invited'."""
     result = bulk_add_roster_students(
@@ -398,7 +511,7 @@ def bulk_add_roster_students_endpoint(class_id: str, payload: BulkRosterRequest)
     return result
 
 
-@router.delete("/classes/{class_id}/roster/{student_id}")
+@router.delete("/classes/{class_id}/roster/{student_id}", dependencies=[Depends(require_teacher_access)])
 def remove_roster_student_endpoint(class_id: str, student_id: str) -> dict[str, Any]:
     """Remove a student from a class roster."""
     deleted = remove_roster_student(class_id, student_id)
@@ -410,7 +523,7 @@ def remove_roster_student_endpoint(class_id: str, student_id: str) -> dict[str, 
     return {"deleted": True, "class_id": class_id, "student_id": student_id}
 
 
-@router.delete("/classes/{class_id}")
+@router.delete("/classes/{class_id}", dependencies=[Depends(require_teacher_access)])
 def delete_class_endpoint(class_id: str) -> dict[str, Any]:
     """Delete a class and cascade its dependent records."""
     deleted = delete_class(class_id)
@@ -603,7 +716,7 @@ class GradeSubmissionRequest(BaseModel):
         return _sanitize_room_text(value)
 
 
-@router.post("/classes/{class_id}/quizzes", status_code=status.HTTP_201_CREATED)
+@router.post("/classes/{class_id}/quizzes", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_teacher_access)])
 def create_quiz_endpoint(class_id: str, payload: CreateQuizRequest) -> dict[str, Any]:
     """Create a custom multi-question quiz for a class."""
     quiz = create_custom_quiz(
@@ -618,7 +731,7 @@ def create_quiz_endpoint(class_id: str, payload: CreateQuizRequest) -> dict[str,
     return quiz
 
 
-@router.get("/classes/{class_id}/quizzes")
+@router.get("/classes/{class_id}/quizzes", dependencies=[Depends(require_teacher_access)])
 def list_class_quizzes_endpoint(class_id: str) -> dict[str, Any]:
     """List all custom quizzes belonging to a class."""
     quizzes = list_class_quizzes(class_id)
@@ -628,15 +741,17 @@ def list_class_quizzes_endpoint(class_id: str) -> dict[str, Any]:
 
 
 @router.get("/quizzes/{quiz_id}")
-def get_quiz_endpoint(quiz_id: str) -> dict[str, Any]:
-    """Retrieve a single custom quiz by ID."""
+def get_quiz_endpoint(quiz_id: str, request: Request) -> dict[str, Any]:
+    """Retrieve a single custom quiz by ID (unpublished drafts require teacher access)."""
     quiz = get_custom_quiz(quiz_id)
     if quiz is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found.")
+    if not quiz.get("is_published"):
+        require_teacher_access(request)
     return quiz
 
 
-@router.put("/quizzes/{quiz_id}")
+@router.put("/quizzes/{quiz_id}", dependencies=[Depends(require_teacher_access)])
 def update_quiz_endpoint(quiz_id: str, payload: UpdateQuizRequest) -> dict[str, Any]:
     """Update a custom quiz's title, timer, publish state, or questions."""
     fields_set = payload.model_fields_set
@@ -767,7 +882,7 @@ def submit_quiz_endpoint(quiz_id: str, payload: SubmitQuizRequest) -> dict[str, 
     }
 
 
-@router.delete("/quizzes/{quiz_id}")
+@router.delete("/quizzes/{quiz_id}", dependencies=[Depends(require_teacher_access)])
 def delete_quiz_endpoint(quiz_id: str) -> dict[str, Any]:
     """Delete a custom quiz by ID."""
     if not delete_custom_quiz(quiz_id):
@@ -775,7 +890,7 @@ def delete_quiz_endpoint(quiz_id: str) -> dict[str, Any]:
     return {"deleted": True, "id": quiz_id}
 
 
-@router.post("/classes/{class_id}/assignments", status_code=status.HTTP_201_CREATED)
+@router.post("/classes/{class_id}/assignments", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_teacher_access)])
 def create_assignment_endpoint(class_id: str, payload: CreateAssignmentRequest) -> dict[str, Any]:
     """Create a class assignment optionally linked to a document or custom quiz."""
     try:
@@ -794,7 +909,7 @@ def create_assignment_endpoint(class_id: str, payload: CreateAssignmentRequest) 
     return assignment
 
 
-@router.get("/classes/{class_id}/assignments")
+@router.get("/classes/{class_id}/assignments", dependencies=[Depends(require_teacher_access)])
 def list_class_assignments_endpoint(class_id: str) -> dict[str, Any]:
     """List all assignments for a class."""
     assignments = list_class_assignments(class_id)
@@ -809,18 +924,21 @@ def submit_assignment_text_endpoint(
     payload: SubmitAssignmentTextRequest,
 ) -> dict[str, Any]:
     """Submit or resubmit text content for an assignment."""
-    submission = submit_assignment_text(
-        assignment_id=assignment_id,
-        student_id=payload.student_id,
-        student_name=payload.student_name or "",
-        text_content=payload.text_content,
-    )
+    try:
+        submission = submit_assignment_text(
+            assignment_id=assignment_id,
+            student_id=payload.student_id,
+            student_name=payload.student_name or "",
+            text_content=payload.text_content,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     if submission is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found.")
     return submission
 
 
-@router.get("/assignments/{assignment_id}/submissions")
+@router.get("/assignments/{assignment_id}/submissions", dependencies=[Depends(require_teacher_access)])
 def list_assignment_submissions_endpoint(assignment_id: str) -> dict[str, Any]:
     """List all text submissions for an assignment."""
     submissions = list_assignment_submissions(assignment_id)
@@ -829,7 +947,7 @@ def list_assignment_submissions_endpoint(assignment_id: str) -> dict[str, Any]:
     return {"assignment_id": assignment_id, "submissions": submissions}
 
 
-@router.post("/assignments/{assignment_id}/submissions/{submission_id}/grade")
+@router.post("/assignments/{assignment_id}/submissions/{submission_id}/grade", dependencies=[Depends(require_teacher_access)])
 def grade_assignment_submission_endpoint(
     assignment_id: str,
     submission_id: str,
@@ -847,7 +965,7 @@ def grade_assignment_submission_endpoint(
     return updated
 
 
-@router.delete("/assignments/{assignment_id}")
+@router.delete("/assignments/{assignment_id}", dependencies=[Depends(require_teacher_access)])
 def delete_assignment_endpoint(assignment_id: str) -> dict[str, Any]:
     """Delete an assignment by ID."""
     if not delete_assignment(assignment_id):
@@ -874,7 +992,7 @@ def create_submission_endpoint(class_id: str, payload: CreateSubmissionRequest) 
     return submission
 
 
-@router.get("/classes/{class_id}/submissions")
+@router.get("/classes/{class_id}/submissions", dependencies=[Depends(require_teacher_access)])
 def list_class_submissions_endpoint(
     class_id: str,
     quiz_id: str | None = Query(default=None),
@@ -891,7 +1009,7 @@ def list_class_submissions_endpoint(
     return {"submissions": submissions}
 
 
-@router.patch("/submissions/{submission_id}/grade")
+@router.patch("/submissions/{submission_id}/grade", dependencies=[Depends(require_teacher_access)])
 def grade_submission_endpoint(submission_id: str, payload: GradeSubmissionRequest) -> dict[str, Any]:
     """Manually override a submission's score, max_score, and teacher feedback."""
     updated = grade_submission(
@@ -905,7 +1023,7 @@ def grade_submission_endpoint(submission_id: str, payload: GradeSubmissionReques
     return updated
 
 
-@router.get("/classes/{class_id}/gradebook")
+@router.get("/classes/{class_id}/gradebook", dependencies=[Depends(require_teacher_access)])
 def get_class_gradebook_endpoint(class_id: str) -> dict[str, Any]:
     """Return the full class gradebook matrix, student averages, and summary KPIs."""
     gb = get_class_gradebook(class_id)
@@ -914,7 +1032,7 @@ def get_class_gradebook_endpoint(class_id: str) -> dict[str, Any]:
     return gb
 
 
-@router.get("/classes/{class_id}/gradebook.csv")
+@router.get("/classes/{class_id}/gradebook.csv", dependencies=[Depends(require_teacher_access)])
 def export_class_gradebook_csv_endpoint(class_id: str) -> Response:
     """Export the class gradebook as a formula-safe CSV attachment."""
     gb = get_class_gradebook(class_id)
@@ -1027,7 +1145,7 @@ class ResolveDoubtRequest(BaseModel):
         return cleaned or None
 
 
-@router.get("/classes/{class_id}/attendance")
+@router.get("/classes/{class_id}/attendance", dependencies=[Depends(require_teacher_access)])
 def get_class_attendance_endpoint(
     class_id: str,
     session_id: str | None = Query(default=None),
@@ -1039,7 +1157,7 @@ def get_class_attendance_endpoint(
     return data
 
 
-@router.patch("/attendance/{attendance_id}")
+@router.patch("/attendance/{attendance_id}", dependencies=[Depends(require_teacher_access)])
 def update_attendance_endpoint(attendance_id: str, payload: UpdateAttendanceRequest) -> dict[str, Any]:
     """Manually update an attendance log's status."""
     updated = update_attendance_status(attendance_id, payload.status)
@@ -1048,7 +1166,7 @@ def update_attendance_endpoint(attendance_id: str, payload: UpdateAttendanceRequ
     return updated
 
 
-@router.get("/classes/{class_id}/attendance.csv")
+@router.get("/classes/{class_id}/attendance.csv", dependencies=[Depends(require_teacher_access)])
 def export_class_attendance_csv_endpoint(
     class_id: str,
     session_id: str | None = Query(default=None),
@@ -1115,7 +1233,7 @@ def create_doubt_endpoint(class_id: str, payload: CreateDoubtRequest) -> dict[st
     return doubt
 
 
-@router.get("/classes/{class_id}/doubts")
+@router.get("/classes/{class_id}/doubts", dependencies=[Depends(require_teacher_access)])
 def list_class_doubts_endpoint(
     class_id: str,
     status_filter: str | None = Query(default=None, alias="status"),
@@ -1132,7 +1250,7 @@ def list_class_doubts_endpoint(
     return {"doubts": doubts}
 
 
-@router.patch("/doubts/{doubt_id}/resolve")
+@router.patch("/doubts/{doubt_id}/resolve", dependencies=[Depends(require_teacher_access)])
 def resolve_doubt_endpoint(doubt_id: str, payload: ResolveDoubtRequest) -> dict[str, Any]:
     """Mark a doubt as answered with an optional teacher reply note."""
     updated = resolve_live_doubt(doubt_id, reply_text=payload.reply_text)
@@ -1209,32 +1327,43 @@ async def _save_validated_audio(upload: UploadFile) -> tuple[str, Path]:
 
 
 async def _transcribe_audio_safe(audio_path: Path, lang: str = "en", fallback_text: str = "") -> str:
-    """Transcribe saved audio via Groq Whisper when configured; fall back cleanly offline."""
+    """Transcribe saved audio via Groq Whisper with key-pool rotation; fall back cleanly offline."""
     cfg = get_settings()
     explicit_key = cfg.GROQ_API_KEY.strip()
-    if not explicit_key:
+    if not explicit_key and not cfg.GROQ_API_KEYS.strip():
+        return fallback_text or "Audio recorded (offline — transcript unavailable)"
+    stt_model = "whisper-large-v3-turbo"
+    pool_keys = available_keys(stt_model, explicit_key=explicit_key or None)
+    if not pool_keys:
         return fallback_text or "Audio recorded (offline — transcript unavailable)"
     try:
         from groq import AsyncGroq
 
         norm_lang = "hi" if lang.strip().lower().startswith("hi") else "en"
-        client = AsyncGroq(api_key=explicit_key, max_retries=0, timeout=20.0)
-        try:
-            with audio_path.open("rb") as fh:
+        audio_bytes = audio_path.read_bytes()
+        for cur_key in pool_keys:
+            client = AsyncGroq(api_key=cur_key, max_retries=0, timeout=20.0)
+            try:
                 resp = await client.audio.transcriptions.create(
-                    file=(audio_path.name, fh.read()),
-                    model="whisper-large-v3-turbo",
+                    file=(audio_path.name, audio_bytes),
+                    model=stt_model,
                     language=norm_lang,
                 )
-            text = (getattr(resp, "text", None) or "").strip()
-            return _sanitize_room_text(text) if text else (fallback_text or "Audio recorded (offline — transcript unavailable)")
-        finally:
-            try:
-                await client.close()
-            except Exception:  # noqa: BLE001
-                pass
+                text = (getattr(resp, "text", None) or "").strip()
+                return _sanitize_room_text(text) if text else (fallback_text or "Audio recorded (offline — transcript unavailable)")
+            except Exception as exc:  # noqa: BLE001
+                if is_pool_rotation_error(exc):
+                    mark_key_error(cur_key, stt_model, exc)
+                    continue
+                break
+            finally:
+                try:
+                    await client.close()
+                except Exception:  # noqa: BLE001
+                    pass
     except Exception:  # noqa: BLE001
-        return fallback_text or "Audio recorded (offline — transcript unavailable)"
+        pass
+    return fallback_text or "Audio recorded (offline — transcript unavailable)"
 
 
 def _safe_opt_str(value: Any, max_len: int = 2000) -> str | None:
@@ -1273,7 +1402,10 @@ async def generate_study_note_endpoint(request: Request) -> dict[str, Any]:
         transcript_text = _safe_opt_str(form.get("transcript_text"), 6000) or ""
         lang = _safe_opt_str(form.get("lang"), 16) or "en"
         raw_audio = form.get("audio")
-        if hasattr(raw_audio, "read") and getattr(raw_audio, "filename", None):
+        if hasattr(raw_audio, "read") and (
+            bool((getattr(raw_audio, "filename", "") or "").strip())
+            or "audio" in (getattr(raw_audio, "content_type", "") or "").lower()
+        ):
             uploaded_audio = raw_audio  # type: ignore[assignment]
     else:
         try:
@@ -1374,7 +1506,7 @@ def export_study_note_md_endpoint(note_id: str) -> Response:
     )
 
 
-@router.delete("/study-notes/{note_id}")
+@router.delete("/study-notes/{note_id}", dependencies=[Depends(require_teacher_access)])
 def delete_study_note_endpoint(note_id: str) -> dict[str, Any]:
     """Delete a saved study note by ID."""
     if not delete_study_note(note_id):
@@ -1445,7 +1577,7 @@ async def create_audio_doubt_endpoint(
     return doubt
 
 
-@router.post("/doubts/{doubt_id}/reply")
+@router.post("/doubts/{doubt_id}/reply", dependencies=[Depends(require_teacher_access)])
 async def reply_to_doubt_endpoint(
     doubt_id: str,
     reply_text: str | None = Form(default=None),
@@ -1481,15 +1613,36 @@ async def reply_to_doubt_endpoint(
         reply_audio_path=saved_filename,
     )
     if updated is None:
+        if saved_filename:
+            try:
+                (_resolve_media_dir() / saved_filename).unlink(missing_ok=True)
+            except OSError:
+                pass
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doubt not found.")
     return updated
 
 
 @router.get("/doubts/{doubt_id}/audio/{kind}")
-def get_doubt_audio_endpoint(doubt_id: str, kind: str) -> FileResponse:
-    """Serve stored question/reply audio with strict directory containment checks."""
+def get_doubt_audio_endpoint(
+    doubt_id: str,
+    kind: str,
+    request: Request,
+    student_id: str | None = Query(default=None),
+) -> FileResponse:
+    """Serve stored question/reply audio to authorized teacher or matching student."""
     if kind not in {"question", "reply"}:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio not found.")
+    doubt = get_doubt(doubt_id)
+    if doubt is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio not found.")
+    if not _has_teacher_access(request):
+        req_sid = (student_id or "").strip()
+        owner_sid = str(doubt.get("student_id") or "").strip()
+        if not req_sid or not owner_sid or not secrets.compare_digest(req_sid, owner_sid):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to access this doubt audio.",
+            )
     filename = get_doubt_audio_filename(doubt_id, kind)
     if not filename:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio not found.")
@@ -1522,7 +1675,7 @@ def list_student_doubts_endpoint(
     }
 
 
-@router.get("/doubts")
+@router.get("/doubts", dependencies=[Depends(require_teacher_access)])
 def list_all_doubts_endpoint(
     class_id: str | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),

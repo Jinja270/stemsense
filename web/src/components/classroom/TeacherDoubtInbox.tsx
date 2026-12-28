@@ -226,8 +226,8 @@ export function TeacherDoubtInbox({
       ) : (
         <ul className="space-y-4">
           {doubts.map((d) => {
-            const qAudio = resolveDoubtAudioUrl(d.question_audio_url);
-            const rAudio = resolveDoubtAudioUrl(d.reply_audio_url);
+            const qAudio = resolveDoubtAudioUrl(d.question_audio_url, null, null);
+            const rAudio = resolveDoubtAudioUrl(d.reply_audio_url, null, null);
             const draftAudio = replyBlobs[d.id];
             return (
               <li key={d.id} className="lms-card bg-[var(--bg-surface)] p-5 space-y-3 text-xs">

@@ -77,6 +77,18 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+const SHELF_STORAGE_KEY = "stemsense.bookshelf.v1";
+
+function removeSessionFromLocalShelf(sessionId: string): BookShelfEntry[] {
+  const remaining = loadBookShelf().filter((entry) => entry.sessionId !== sessionId);
+  try {
+    window.localStorage.setItem(SHELF_STORAGE_KEY, JSON.stringify(remaining));
+  } catch {
+    // ignore storage errors
+  }
+  return remaining.filter((entry) => entry.source === "upload" && Boolean(entry.sessionId));
+}
+
 type SourceTab = "openstax" | "sessions" | "upload";
 
 export function StartClassModal({
@@ -104,6 +116,7 @@ export function StartClassModal({
   const [selectedSessionKey, setSelectedSessionKey] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [validatingSession, setValidatingSession] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -209,6 +222,7 @@ export function StartClassModal({
 
   const canConfirm =
     !launching &&
+    !validatingSession &&
     ((tab === "openstax" && Boolean(selectedSampleId)) ||
       (tab === "sessions" && Boolean(selectedSessionKey)) ||
       (tab === "upload" && Boolean(selectedFile)));
@@ -235,6 +249,29 @@ export function StartClassModal({
             : "Please select a previously uploaded session."
         );
         return;
+      }
+      setValidatingSession(true);
+      try {
+        const probePage = Math.max(1, entry.lastPage || 1);
+        const probeRes = await fetch(
+          `/api/v1/sessions/${encodeURIComponent(entry.sessionId)}/prefetch/${probePage}`,
+          { method: "POST" }
+        );
+        if (probeRes.status === 404) {
+          const remaining = removeSessionFromLocalShelf(entry.sessionId);
+          setUploadedSessions(remaining);
+          setSelectedSessionKey(remaining[0]?.docKey ?? "");
+          setLocalError(
+            isHi
+              ? `"${formatHumanTitle(entry.filename, entry.sessionId)}" सर्वर पर समाप्त हो गया है। कृपया PDF पुनः अपलोड करें।`
+              : `"${formatHumanTitle(entry.filename, entry.sessionId)}" has expired on the server. Please re-upload the PDF.`
+          );
+          return;
+        }
+      } catch {
+        // Proceed if probe cannot reach server; launch handler will surface network error cleanly.
+      } finally {
+        setValidatingSession(false);
       }
       await onStartClass(classRecord, { sessionId: entry.sessionId, sessionEntry: entry });
       return;

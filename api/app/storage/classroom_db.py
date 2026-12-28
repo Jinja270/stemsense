@@ -378,6 +378,41 @@ def create_class(
         return _class_with_counts_row(conn, row)
 
 
+_GENERIC_PLACEHOLDER_NAMES = {"", "student", "user", "guest"}
+
+
+def list_student_enrolled_classes(
+    student_id: str,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return ONLY classes in which student_id is enrolled."""
+    init_classroom_db(db_path)
+    with _classroom_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT c.*
+            FROM classes c
+            INNER JOIN enrollments e ON e.class_id = c.id
+            WHERE e.student_id = ?
+            ORDER BY c.name ASC
+            """,
+            (student_id,),
+        ).fetchall()
+        return [_class_with_counts_row(conn, row) for row in rows]
+
+
+def clear_all_active_rooms(db_path: Path | None = None) -> int:
+    """Clear stale active_room_code pointers left over from prior server processes."""
+    init_classroom_db(db_path)
+    now = _utc_now_iso()
+    with _classroom_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE classes SET active_room_code = NULL, updated_at = ? WHERE active_room_code IS NOT NULL",
+            (now,),
+        )
+        return int(cursor.rowcount)
+
+
 def list_classes(db_path: Path | None = None) -> list[dict[str, Any]]:
     """Return all classes ordered by creation time descending, with aggregate counts."""
     init_classroom_db(db_path)
@@ -460,15 +495,17 @@ def join_class_by_code(
                     """,
                     (class_id, clean_email),
                 ).fetchone()
-            if invited is None and clean_name:
-                invited = conn.execute(
+            if invited is None and clean_name and clean_name.lower() not in _GENERIC_PLACEHOLDER_NAMES:
+                matches = conn.execute(
                     """
                     SELECT * FROM enrollments
                     WHERE class_id = ? AND status = 'invited' AND LOWER(TRIM(student_name)) = ?
-                    LIMIT 1
+                    LIMIT 2
                     """,
                     (class_id, clean_name.lower()),
-                ).fetchone()
+                ).fetchall()
+                if len(matches) == 1:
+                    invited = matches[0]
             if invited is not None:
                 enrollment_id = invited["id"]
                 next_email = clean_email or (invited["email"] or "")
@@ -1154,6 +1191,32 @@ def submit_quiz_or_assignment(
             score, max_score, _ = _compute_quiz_breakdown(quiz_questions, answers)
             graded_at = now
 
+        answers_serialized = json.dumps(answers) if answers is not None else None
+        # Prevent rapid identical double-submit duplicates within 5 seconds.
+        recent_dup = conn.execute(
+            """
+            SELECT * FROM submissions
+            WHERE class_id = ?
+              AND student_id = ?
+              AND quiz_id IS ?
+              AND assignment_id IS ?
+              AND answers_json IS ?
+            ORDER BY submitted_at DESC
+            LIMIT 1
+            """,
+            (class_id, student_id, resolved_quiz_id, assignment_id, answers_serialized),
+        ).fetchone()
+        if recent_dup is not None and recent_dup["submitted_at"]:
+            try:
+                prev_dt = datetime.fromisoformat(str(recent_dup["submitted_at"]).replace("Z", "+00:00"))
+                if prev_dt.tzinfo is None:
+                    prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+                now_dt = datetime.fromisoformat(now.replace("Z", "+00:00"))
+                if (now_dt - prev_dt).total_seconds() < 5.0:
+                    return _serialize_submission_row(recent_dup, quiz_questions=quiz_questions)
+            except ValueError:
+                pass
+
         conn.execute(
             """
             INSERT INTO submissions (
@@ -1169,7 +1232,7 @@ def submit_quiz_or_assignment(
                 assignment_id,
                 student_id,
                 student_name,
-                json.dumps(answers) if answers is not None else None,
+                answers_serialized,
                 score,
                 max_score,
                 graded_at,
@@ -1321,6 +1384,10 @@ def get_class_gradebook(
             "SELECT * FROM submissions WHERE class_id = ? ORDER BY submitted_at DESC",
             (class_id,),
         ).fetchall()
+        text_sub_rows = conn.execute(
+            "SELECT * FROM assignment_submissions WHERE class_id = ? ORDER BY submitted_at DESC",
+            (class_id,),
+        ).fetchall()
 
         quiz_questions_map: dict[str, list[dict[str, Any]]] = {}
         items: list[dict[str, Any]] = []
@@ -1359,7 +1426,10 @@ def get_class_gradebook(
                 students_by_id[sid] = {
                     "student_id": sid,
                     "student_name": sr["student_name"],
+                    "email": "",
+                    "status": "joined",
                     "joined_at": None,
+                    "attendance_count": 0,
                 }
             serialized = _serialize_submission_row(
                 sr,
@@ -1371,6 +1441,39 @@ def get_class_gradebook(
                 student_bucket.setdefault(f"assignment:{sr['assignment_id']}", serialized)
             if sr["quiz_id"]:
                 student_bucket.setdefault(f"quiz:{sr['quiz_id']}", serialized)
+
+        for tsr in text_sub_rows:
+            sid = tsr["student_id"]
+            if sid not in students_by_id:
+                students_by_id[sid] = {
+                    "student_id": sid,
+                    "student_name": tsr["student_name"],
+                    "email": "",
+                    "status": "joined",
+                    "joined_at": None,
+                    "attendance_count": 0,
+                }
+            is_graded = tsr["status"] == "graded" and tsr["score"] is not None
+            serialized_text: dict[str, Any] = {
+                "id": tsr["id"],
+                "class_id": tsr["class_id"],
+                "quiz_id": None,
+                "assignment_id": tsr["assignment_id"],
+                "student_id": sid,
+                "student_name": tsr["student_name"],
+                "answers": None,
+                "text_content": tsr["text_content"],
+                "status": tsr["status"],
+                "score": tsr["score"] if is_graded else None,
+                "max_score": 100.0 if is_graded else None,
+                "teacher_feedback": tsr["feedback"] or "",
+                "feedback": tsr["feedback"] or "",
+                "graded_at": tsr["graded_at"],
+                "submitted_at": tsr["submitted_at"],
+            }
+            submissions.append(serialized_text)
+            student_bucket = matrix.setdefault(sid, {})
+            student_bucket.setdefault(f"assignment:{tsr['assignment_id']}", serialized_text)
 
         student_averages: dict[str, float | None] = {}
         pcts_all: list[float] = []
@@ -1462,6 +1565,7 @@ def list_student_work(
                     latest_by_assignment[sr["assignment_id"]] = sr
 
             quiz_map: dict[str, dict[str, Any]] = {}
+            emitted_quiz_items: dict[str, dict[str, Any]] = {}
             for qr in conn.execute(
                 "SELECT * FROM custom_quizzes WHERE class_id = ? ORDER BY updated_at DESC",
                 (cid,),
@@ -1471,27 +1575,27 @@ def list_student_work(
                 if not q_obj["is_published"]:
                     continue
                 latest = latest_by_quiz.get(qr["id"])
-                work_items.append(
-                    {
-                        "kind": "quiz",
-                        "id": qr["id"],
-                        "class_id": cid,
-                        "class_name": cls["name"],
-                        "class_code": cls["code"],
-                        "title": q_obj["title"],
-                        "description": "",
-                        "time_limit_sec": q_obj["time_limit_sec"],
-                        "questions": q_obj["questions"],
-                        "due_at": None,
-                        "doc_id": None,
-                        "quiz_id": qr["id"],
-                        "latest_submission": (
-                            _serialize_submission_row(latest, quiz_questions=q_obj["questions"])
-                            if latest is not None
-                            else None
-                        ),
-                    }
-                )
+                quiz_item = {
+                    "kind": "quiz",
+                    "id": qr["id"],
+                    "class_id": cid,
+                    "class_name": cls["name"],
+                    "class_code": cls["code"],
+                    "title": q_obj["title"],
+                    "description": "",
+                    "time_limit_sec": q_obj["time_limit_sec"],
+                    "questions": q_obj["questions"],
+                    "due_at": None,
+                    "doc_id": None,
+                    "quiz_id": qr["id"],
+                    "latest_submission": (
+                        _serialize_submission_row(latest, quiz_questions=q_obj["questions"])
+                        if latest is not None
+                        else None
+                    ),
+                }
+                work_items.append(quiz_item)
+                emitted_quiz_items[qr["id"]] = quiz_item
 
             text_sub_rows = conn.execute(
                 "SELECT * FROM assignment_submissions WHERE class_id = ? AND student_id = ?",
@@ -1515,9 +1619,26 @@ def list_student_work(
                 (cid,),
             ).fetchall():
                 a_obj = _serialize_assignment_row(ar)
-                linked_quiz = quiz_map.get(a_obj["quiz_id"]) if a_obj["quiz_id"] else None
+                linked_quiz_id = a_obj["quiz_id"]
+                linked_quiz = quiz_map.get(linked_quiz_id) if linked_quiz_id else None
+                if linked_quiz_id and linked_quiz_id in emitted_quiz_items:
+                    quiz_item = emitted_quiz_items[linked_quiz_id]
+                    if a_obj["due_at"] and not quiz_item.get("due_at"):
+                        quiz_item["due_at"] = a_obj["due_at"]
+                    if a_obj["description"] and not quiz_item.get("description"):
+                        quiz_item["description"] = a_obj["description"]
+                    if a_obj["doc_id"] and not quiz_item.get("doc_id"):
+                        quiz_item["doc_id"] = a_obj["doc_id"]
+                    if quiz_item.get("latest_submission") is None:
+                        asg_sub = latest_by_assignment.get(ar["id"])
+                        if asg_sub is not None:
+                            quiz_item["latest_submission"] = _serialize_submission_row(
+                                asg_sub,
+                                quiz_questions=linked_quiz["questions"] if linked_quiz else None,
+                            )
+                    continue
                 latest = latest_by_assignment.get(ar["id"]) or (
-                    latest_by_quiz.get(a_obj["quiz_id"]) if a_obj["quiz_id"] else None
+                    latest_by_quiz.get(linked_quiz_id) if linked_quiz_id else None
                 )
                 work_items.append(
                     {
@@ -1532,7 +1653,7 @@ def list_student_work(
                         "questions": linked_quiz["questions"] if linked_quiz else None,
                         "due_at": a_obj["due_at"],
                         "doc_id": a_obj["doc_id"],
-                        "quiz_id": a_obj["quiz_id"],
+                        "quiz_id": linked_quiz_id,
                         "submission": text_sub_by_assignment.get(ar["id"]),
                         "latest_submission": (
                             _serialize_submission_row(
@@ -1587,6 +1708,13 @@ def submit_assignment_text(
         ).fetchone()
         if a_row is None:
             return None
+        existing_sub = conn.execute(
+            "SELECT id, status FROM assignment_submissions WHERE assignment_id = ? AND student_id = ?",
+            (assignment_id, student_id),
+        ).fetchone()
+        if existing_sub is not None and existing_sub["status"] == "graded":
+            raise PermissionError("This assignment has already been graded and cannot be overwritten.")
+
         class_id = a_row["class_id"]
         resolved_name = (student_name or "").strip()
         if not resolved_name:

@@ -43,6 +43,7 @@ import {
   updateProfile,
 } from "@/lib/lmsClient";
 import { type VisionProfileId } from "@/lib/visionProfiles";
+import { getDefaultVoice, synthesizeSpeech } from "@/lib/ttsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 const QUICK_VISION_OPTIONS: Array<{ id: VisionProfileId; labelEn: string; labelHi: string }> = [
@@ -78,6 +79,7 @@ interface StudentHomeProps {
   onOpenStudyGuides?: () => void;
   onOpenDoubts?: () => void;
   onOpenFullApp?: () => void;
+  onTeacherServerUrlChange?: (url: string | null) => void;
   classEndedNotice?: string | null;
   onDismissClassEndedNotice?: () => void;
 }
@@ -115,6 +117,7 @@ export function StudentHome({
   onOpenSelfStudy,
   onOpenStudyGuides,
   onOpenDoubts,
+  onTeacherServerUrlChange,
   classEndedNotice = null,
   onDismissClassEndedNotice,
 }: StudentHomeProps) {
@@ -142,6 +145,75 @@ export function StudentHome({
   const knownLiveRoomsRef = useRef<Map<string, string>>(new Map());
   const lastLocalLiveKeyRef = useRef<string | null>(null);
   const enrolledClassRef = useRef<EnrolledClassSummary | null>(null);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopStudentHomeTts = useCallback(() => {
+    if (ttsAudioRef.current) {
+      try {
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.src = "";
+      } catch {
+        // ignore
+      }
+      ttsAudioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => stopStudentHomeTts();
+  }, [stopStudentHomeTts]);
+
+  const handleSpeakText = useCallback(
+    (text: string) => {
+      const clean = (text || "").trim();
+      if (!clean) return;
+      stopStudentHomeTts();
+      const targetLang = lang === "hi" ? "hi" : "en";
+      const fallbackWebSpeech = () => {
+        if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+        try {
+          const utter = new SpeechSynthesisUtterance(clean);
+          utter.lang = targetLang === "hi" ? "hi-IN" : "en-US";
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      };
+      void synthesizeSpeech({
+        text: clean,
+        lang: targetLang,
+        voice: getDefaultVoice(targetLang),
+        rate: 1.0,
+        skipTimestamps: true,
+      })
+        .then((res) => {
+          if (!res?.audio_url) {
+            fallbackWebSpeech();
+            return;
+          }
+          const audio = new Audio(res.audio_url);
+          ttsAudioRef.current = audio;
+          audio.onended = () => {
+            if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+          };
+          void audio.play().catch(() => {
+            if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+            fallbackWebSpeech();
+          });
+        })
+        .catch(() => {
+          fallbackWebSpeech();
+        });
+    },
+    [lang, stopStudentHomeTts]
+  );
 
   useEffect(() => {
     enrolledClassRef.current = enrolledClass;
@@ -175,6 +247,7 @@ export function StudentHome({
           (typeof window !== "undefined" && window.location.port === "3001"
             ? `${window.location.protocol}//${window.location.hostname}:8000`
             : null);
+        onTeacherServerUrlChange?.(targetServer);
         const ok = await onJoinLiveRoom(cleanRoom, targetServer, {
           studentId: clientUuid,
           displayName: cleanName,
@@ -552,20 +625,23 @@ export function StudentHome({
         if (profile.display_name) setStudentName(profile.display_name);
         if (profile.teacher_server_url) {
           setServerAddress(profile.teacher_server_url);
+          onTeacherServerUrlChange?.(normalizeServerBaseUrl(profile.teacher_server_url));
         } else if (defaultTeacherServerUrl) {
           setServerAddress(defaultTeacherServerUrl);
+          onTeacherServerUrlChange?.(normalizeServerBaseUrl(defaultTeacherServerUrl));
         }
       })
       .catch(() => {
         // Offline / backend not running yet — keep port-3001 teacher default if applicable
         if (active && defaultTeacherServerUrl) {
           setServerAddress((prev) => prev || defaultTeacherServerUrl);
+          onTeacherServerUrlChange?.(normalizeServerBaseUrl(defaultTeacherServerUrl));
         }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onTeacherServerUrlChange]);
 
   const handleJoinSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -575,6 +651,9 @@ export function StudentHome({
     const trimmedRaw = codeInput.trim();
     const numericOnly = sanitizeRoomCode(trimmedRaw);
     const serverBaseUrl = normalizeServerBaseUrl(serverAddress);
+    if (serverBaseUrl) {
+      onTeacherServerUrlChange?.(serverBaseUrl);
+    }
 
     if (!trimmedRaw) {
       const msg = isHi
@@ -1355,21 +1434,25 @@ export function StudentHome({
 
               {activeQuickTab === "guides" && (
                 <StudentNotesPanel
+                  key={`notes-${cloudRefreshTick}`}
                   lang={lang}
                   serverBaseUrl={
                     typeof window !== "undefined" && window.location.port === "3001"
                       ? null
                       : normalizeServerBaseUrl(serverAddress)
                   }
+                  onSpeakText={handleSpeakText}
                   onCountChange={setNotesCount}
                 />
               )}
 
               {activeQuickTab === "doubts" && (
                 <StudentDoubtsPanel
+                  key={`doubts-${cloudRefreshTick}`}
                   lang={lang}
                   serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
                   refreshTick={cloudRefreshTick}
+                  onSpeakText={handleSpeakText}
                   onOpenAskDoubt={() => setAsyncDoubtOpen(true)}
                   onCountChange={setStudentDoubtsCount}
                 />

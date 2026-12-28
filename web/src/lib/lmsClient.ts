@@ -32,6 +32,7 @@ export interface EditionResponse {
   db_ready: boolean;
   supabase_url?: string | null;
   supabase_publishable_key?: string | null;
+  teacher_api_token?: string | null;
 }
 
 export interface ProfileRecord {
@@ -360,6 +361,7 @@ export interface OfflinePendingDoubt {
   ai_attempt?: string | null;
   audio_base64?: string | null;
   audio_mime?: string | null;
+  audio_dropped_quota?: boolean;
   created_at: string;
 }
 
@@ -382,6 +384,37 @@ export class LmsApiError extends Error {
     this.name = "LmsApiError";
     this.status = status;
   }
+}
+
+// Ephemeral in-memory Teacher API token (NEVER persisted to localStorage).
+let teacherApiToken: string | null = null;
+
+export function setTeacherApiToken(token: string | null): void {
+  teacherApiToken = typeof token === "string" && token.trim() ? token.trim() : null;
+}
+
+export function getTeacherApiToken(): string | null {
+  return teacherApiToken;
+}
+
+function withTeacherHeaders(
+  base?: HeadersInit,
+  serverBaseUrl?: string | null
+): Headers | undefined {
+  if (!teacherApiToken || normalizeServerBaseUrl(serverBaseUrl)) {
+    return base ? new Headers(base) : undefined;
+  }
+  const headers = new Headers(base);
+  headers.set("X-STEMSense-Teacher-Token", teacherApiToken);
+  return headers;
+}
+
+function appendQueryParam(url: string, key: string, value: string): string {
+  const hashIdx = url.indexOf("#");
+  const hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
+  const withoutHash = hashIdx >= 0 ? url.slice(0, hashIdx) : url;
+  const sep = withoutHash.includes("?") ? "&" : "?";
+  return `${withoutHash}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}${hash}`;
 }
 
 function buildApiUrl(path: string, serverBaseUrl?: string | null): string {
@@ -456,6 +489,8 @@ export async function fetchEdition(serverBaseUrl?: string | null): Promise<Editi
       typeof data.supabase_publishable_key === "string"
         ? data.supabase_publishable_key
         : null,
+    teacher_api_token:
+      typeof data.teacher_api_token === "string" ? data.teacher_api_token : null,
   };
 }
 
@@ -463,6 +498,7 @@ export async function fetchProfile(serverBaseUrl?: string | null): Promise<Profi
   const res = await fetch(buildApiUrl("/api/v1/profile", serverBaseUrl), {
     method: "GET",
     cache: "no-store",
+    headers: withTeacherHeaders(undefined, serverBaseUrl),
   });
   if (!res.ok) {
     throw new LmsApiError(
@@ -479,7 +515,7 @@ export async function updateProfile(
 ): Promise<ProfileRecord> {
   const res = await fetch(buildApiUrl("/api/v1/profile", serverBaseUrl), {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -498,6 +534,7 @@ export async function listClasses(serverBaseUrl?: string | null): Promise<ClassR
         const res = await fetch(buildApiUrl("/api/v1/classes", serverBaseUrl), {
           method: "GET",
           cache: "no-store",
+          headers: withTeacherHeaders(undefined, serverBaseUrl),
         });
         if (!res.ok) {
           throw new LmsApiError(
@@ -518,13 +555,31 @@ export async function listClasses(serverBaseUrl?: string | null): Promise<ClassR
   return remote ? mergeById(localRes.value, remote) : localRes.value;
 }
 
+export async function listStudentEnrolledClasses(
+  studentId: string,
+  serverBaseUrl?: string | null
+): Promise<ClassRecord[]> {
+  const res = await fetch(
+    buildApiUrl(`/api/v1/students/${encodeURIComponent(studentId)}/classes`, serverBaseUrl),
+    { method: "GET", cache: "no-store" }
+  );
+  if (!res.ok) {
+    throw new LmsApiError(
+      res.status,
+      await parseErrorDetail(res, `Failed to load enrolled classes (HTTP ${res.status})`)
+    );
+  }
+  const data = (await res.json()) as { classes?: ClassRecord[] };
+  return Array.isArray(data.classes) ? data.classes : [];
+}
+
 export async function createClass(
   payload: { name: string; subject?: string; teacher_name?: string },
   serverBaseUrl?: string | null
 ): Promise<ClassRecord> {
   const res = await fetch(buildApiUrl("/api/v1/classes", serverBaseUrl), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -607,7 +662,11 @@ export async function getClassRoster(
       (async () => {
         const res = await fetch(
           buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/roster`, serverBaseUrl),
-          { method: "GET", cache: "no-store" }
+          {
+            method: "GET",
+            cache: "no-store",
+            headers: withTeacherHeaders(undefined, serverBaseUrl),
+          }
         );
         if (!res.ok) {
           throw new LmsApiError(
@@ -640,7 +699,7 @@ export async function addRosterStudent(
     buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/roster`, serverBaseUrl),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify(payload),
     }
   );
@@ -672,7 +731,7 @@ export async function bulkAddRosterStudents(
     buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/roster/bulk`, serverBaseUrl),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify({ entries }),
     }
   );
@@ -707,7 +766,10 @@ export async function removeRosterStudent(
       `/api/v1/classes/${encodeURIComponent(classId)}/roster/${encodeURIComponent(studentId)}`,
       serverBaseUrl
     ),
-    { method: "DELETE" }
+    {
+      method: "DELETE",
+      headers: withTeacherHeaders(undefined, serverBaseUrl),
+    }
   );
   if (!res.ok) {
     throw new LmsApiError(
@@ -731,7 +793,10 @@ export async function deleteClass(
 ): Promise<{ deleted: boolean; id: string }> {
   const res = await fetch(
     buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}`, serverBaseUrl),
-    { method: "DELETE" }
+    {
+      method: "DELETE",
+      headers: withTeacherHeaders(undefined, serverBaseUrl),
+    }
   );
   if (!res.ok) {
     throw new LmsApiError(
@@ -755,7 +820,11 @@ export async function listClassQuizzes(
       (async () => {
         const res = await fetch(
           buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/quizzes`, serverBaseUrl),
-          { method: "GET", cache: "no-store" }
+          {
+            method: "GET",
+            cache: "no-store",
+            headers: withTeacherHeaders(undefined, serverBaseUrl),
+          }
         );
         if (!res.ok) {
           throw new LmsApiError(
@@ -785,7 +854,7 @@ export async function createCustomQuiz(
     buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/quizzes`, serverBaseUrl),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify(payload),
     }
   );
@@ -818,7 +887,7 @@ export async function updateCustomQuiz(
     buildApiUrl(`/api/v1/quizzes/${encodeURIComponent(quizId)}`, serverBaseUrl),
     {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify(payload),
     }
   );
@@ -848,7 +917,10 @@ export async function deleteCustomQuiz(
 ): Promise<{ deleted: boolean; id: string }> {
   const res = await fetch(
     buildApiUrl(`/api/v1/quizzes/${encodeURIComponent(quizId)}`, serverBaseUrl),
-    { method: "DELETE" }
+    {
+      method: "DELETE",
+      headers: withTeacherHeaders(undefined, serverBaseUrl),
+    }
   );
   if (!res.ok) {
     throw new LmsApiError(
@@ -872,7 +944,11 @@ export async function listClassAssignments(
       (async () => {
         const res = await fetch(
           buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/assignments`, serverBaseUrl),
-          { method: "GET", cache: "no-store" }
+          {
+            method: "GET",
+            cache: "no-store",
+            headers: withTeacherHeaders(undefined, serverBaseUrl),
+          }
         );
         if (!res.ok) {
           throw new LmsApiError(
@@ -902,7 +978,7 @@ export async function createAssignment(
     buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/assignments`, serverBaseUrl),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify(payload),
     }
   );
@@ -932,7 +1008,10 @@ export async function deleteAssignment(
 ): Promise<{ deleted: boolean; id: string }> {
   const res = await fetch(
     buildApiUrl(`/api/v1/assignments/${encodeURIComponent(assignmentId)}`, serverBaseUrl),
-    { method: "DELETE" }
+    {
+      method: "DELETE",
+      headers: withTeacherHeaders(undefined, serverBaseUrl),
+    }
   );
   if (!res.ok) {
     throw new LmsApiError(
@@ -1033,7 +1112,11 @@ export async function listAssignmentSubmissions(
             `/api/v1/assignments/${encodeURIComponent(assignmentId)}/submissions`,
             serverBaseUrl
           ),
-          { method: "GET", cache: "no-store" }
+          {
+            method: "GET",
+            cache: "no-store",
+            headers: withTeacherHeaders(undefined, serverBaseUrl),
+          }
         );
         if (!res.ok) {
           throw new LmsApiError(
@@ -1070,7 +1153,7 @@ export async function gradeAssignmentSubmission(
     ),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify(payload),
     }
   );
@@ -1137,6 +1220,7 @@ export async function listClassSubmissions(
   const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
     method: "GET",
     cache: "no-store",
+    headers: withTeacherHeaders(undefined, options?.serverBaseUrl),
   });
   if (!res.ok) {
     throw new LmsApiError(
@@ -1157,7 +1241,7 @@ export async function gradeSubmission(
     buildApiUrl(`/api/v1/submissions/${encodeURIComponent(submissionId)}/grade`, serverBaseUrl),
     {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify(payload),
     }
   );
@@ -1187,7 +1271,11 @@ export async function getClassGradebook(
       (async () => {
         const res = await fetch(
           buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/gradebook`, serverBaseUrl),
-          { method: "GET", cache: "no-store" }
+          {
+            method: "GET",
+            cache: "no-store",
+            headers: withTeacherHeaders(undefined, serverBaseUrl),
+          }
         );
         if (!res.ok) {
           throw new LmsApiError(
@@ -1218,7 +1306,14 @@ export async function getClassGradebook(
 }
 
 export function getGradebookCsvUrl(classId: string, serverBaseUrl?: string | null): string {
-  return buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/gradebook.csv`, serverBaseUrl);
+  const url = buildApiUrl(
+    `/api/v1/classes/${encodeURIComponent(classId)}/gradebook.csv`,
+    serverBaseUrl
+  );
+  if (teacherApiToken && !normalizeServerBaseUrl(serverBaseUrl)) {
+    return appendQueryParam(url, "teacher_token", teacherApiToken);
+  }
+  return url;
 }
 
 export async function listStudentWork(
@@ -1265,6 +1360,7 @@ export async function getClassAttendance(
         const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
           method: "GET",
           cache: "no-store",
+          headers: withTeacherHeaders(undefined, options?.serverBaseUrl),
         });
         if (!res.ok) {
           throw new LmsApiError(
@@ -1300,7 +1396,7 @@ export async function updateAttendanceStatus(
     buildApiUrl(`/api/v1/attendance/${encodeURIComponent(attendanceId)}`, serverBaseUrl),
     {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify({ status }),
     }
   );
@@ -1319,10 +1415,14 @@ export async function updateAttendanceStatus(
 }
 
 export function getAttendanceCsvUrl(classId: string, serverBaseUrl?: string | null): string {
-  return buildApiUrl(
+  const url = buildApiUrl(
     `/api/v1/classes/${encodeURIComponent(classId)}/attendance.csv`,
     serverBaseUrl
   );
+  if (teacherApiToken && !normalizeServerBaseUrl(serverBaseUrl)) {
+    return appendQueryParam(url, "teacher_token", teacherApiToken);
+  }
+  return url;
 }
 
 export async function createClassDoubt(
@@ -1375,6 +1475,7 @@ export async function listClassDoubts(
   const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
     method: "GET",
     cache: "no-store",
+    headers: withTeacherHeaders(undefined, options?.serverBaseUrl),
   });
   if (!res.ok) {
     throw new LmsApiError(
@@ -1395,7 +1496,7 @@ export async function resolveClassDoubt(
     buildApiUrl(`/api/v1/doubts/${encodeURIComponent(doubtId)}/resolve`, serverBaseUrl),
     {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
       body: JSON.stringify({ reply_text: replyText ?? null }),
     }
   );
@@ -1417,10 +1518,25 @@ export async function resolveClassDoubt(
 
 // --- Phase 4: Study Notes & Audio Doubts ---
 
-export function resolveDoubtAudioUrl(url?: string | null, serverBaseUrl?: string | null): string | null {
+export function resolveDoubtAudioUrl(
+  url?: string | null,
+  serverBaseUrl?: string | null,
+  studentId?: string | null
+): string | null {
   if (!url) return null;
-  if (/^https?:\/\//i.test(url)) return url;
-  return buildApiUrl(url, serverBaseUrl);
+  const isHttp = /^https?:\/\//i.test(url);
+  if (isHttp && !url.includes("/api/v1/doubts/")) {
+    return url;
+  }
+  const resolved = isHttp ? url : buildApiUrl(url, serverBaseUrl);
+  const cleanStudentId = typeof studentId === "string" && studentId.trim() ? studentId.trim() : null;
+  if (cleanStudentId) {
+    return appendQueryParam(resolved, "student_id", cleanStudentId);
+  }
+  if (teacherApiToken && !normalizeServerBaseUrl(serverBaseUrl)) {
+    return appendQueryParam(resolved, "teacher_token", teacherApiToken);
+  }
+  return resolved;
 }
 
 export function getStudyNoteExportUrl(noteId: string, serverBaseUrl?: string | null): string {
@@ -1637,7 +1753,11 @@ export async function replyToDoubt(
 
   const res = await fetch(
     buildApiUrl(`/api/v1/doubts/${encodeURIComponent(doubtId)}/reply`, serverBaseUrl),
-    { method: "POST", body: fd }
+    {
+      method: "POST",
+      headers: withTeacherHeaders(undefined, serverBaseUrl),
+      body: fd,
+    }
   );
   if (!res.ok) {
     throw new LmsApiError(
@@ -1715,7 +1835,11 @@ export async function listAllTeacherDoubts(
       (async () => {
         const res = await fetch(
           buildApiUrl(`/api/v1/doubts${qs ? `?${qs}` : ""}`, options?.serverBaseUrl),
-          { method: "GET", cache: "no-store" }
+          {
+            method: "GET",
+            cache: "no-store",
+            headers: withTeacherHeaders(undefined, options?.serverBaseUrl),
+          }
         );
         if (!res.ok) {
           throw new LmsApiError(
@@ -1757,18 +1881,58 @@ export function getPendingOfflineDoubts(): OfflinePendingDoubt[] {
   }
 }
 
-export function queueOfflineDoubt(item: Omit<OfflinePendingDoubt, "local_id" | "created_at">): OfflinePendingDoubt {
+const MAX_OFFLINE_AUDIO_BASE64_LEN = 2_500_000;
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { name?: string; code?: number };
+  return (
+    e.name === "QuotaExceededError" ||
+    e.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+    e.code === 22 ||
+    e.code === 1014
+  );
+}
+
+export function queueOfflineDoubt(
+  item: Omit<OfflinePendingDoubt, "local_id" | "created_at">
+): OfflinePendingDoubt {
+  const oversized =
+    typeof item.audio_base64 === "string" &&
+    item.audio_base64.length > MAX_OFFLINE_AUDIO_BASE64_LEN;
   const entry: OfflinePendingDoubt = {
     ...item,
+    ...(oversized
+      ? { audio_base64: null, audio_mime: null, audio_dropped_quota: true }
+      : {}),
     local_id: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     created_at: new Date().toISOString(),
   };
   if (typeof window !== "undefined") {
+    const existing = getPendingOfflineDoubts();
     try {
-      const existing = getPendingOfflineDoubts();
-      window.localStorage.setItem(OFFLINE_DOUBTS_KEY, JSON.stringify([entry, ...existing]));
-    } catch {
-      // ignore storage quota errors
+      window.localStorage.setItem(
+        OFFLINE_DOUBTS_KEY,
+        JSON.stringify([entry, ...existing])
+      );
+    } catch (err) {
+      if (isQuotaExceededError(err) || entry.audio_base64) {
+        const textOnly: OfflinePendingDoubt = {
+          ...entry,
+          audio_base64: null,
+          audio_mime: null,
+          audio_dropped_quota: true,
+        };
+        try {
+          window.localStorage.setItem(
+            OFFLINE_DOUBTS_KEY,
+            JSON.stringify([textOnly, ...existing])
+          );
+        } catch {
+          // Storage completely full; still return textOnly flag cleanly.
+        }
+        return textOnly;
+      }
     }
   }
   return entry;

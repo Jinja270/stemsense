@@ -627,7 +627,11 @@ export function TextbookPageView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onTeachBlock(block.block_id, headline, block.block_id);
+                          onTeachBlock(
+                            block.block_id,
+                            headline,
+                            block.block_type === "diagram" ? block.block_id : null
+                          );
                         }}
                         aria-label={
                           activeSectionBlockId === block.block_id
