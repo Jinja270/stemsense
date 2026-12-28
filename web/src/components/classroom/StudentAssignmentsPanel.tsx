@@ -17,12 +17,14 @@ interface StudentAssignmentsPanelProps {
   lang: LanguageCode;
   studentName?: string;
   serverBaseUrl?: string | null;
+  isEnrolled?: boolean;
 }
 
 export function StudentAssignmentsPanel({
   lang,
   studentName = "Student",
   serverBaseUrl,
+  isEnrolled = false,
 }: StudentAssignmentsPanelProps) {
   const isHi = lang === "hi";
   const [items, setItems] = useState<StudentWorkItem[]>([]);
@@ -115,9 +117,13 @@ export function StudentAssignmentsPanel({
         </p>
       ) : items.length === 0 ? (
         <p className="text-xs text-[var(--ink-secondary)]">
-          {isHi
-            ? "अभी कोई प्रकाशित कार्य नहीं है। कक्षा में जुड़ने पर शिक्षक के कार्य यहाँ दिखेंगे।"
-            : "No assigned quizzes or tasks yet. Join a class to see your teacher's work here."}
+          {isEnrolled
+            ? isHi
+              ? "आपकी कक्षा के लिए अभी कोई असाइनमेंट या प्रश्नोत्तरी प्रकाशित नहीं हुई है।"
+              : "No assigned quizzes or tasks posted for your class yet."
+            : isHi
+              ? "अभी कोई प्रकाशित कार्य नहीं है। कक्षा में जुड़ने पर शिक्षक के कार्य यहाँ दिखेंगे।"
+              : "No assigned quizzes or tasks yet. Join a class to see your teacher's work here."}
         </p>
       ) : (
         <ul className="space-y-2.5">

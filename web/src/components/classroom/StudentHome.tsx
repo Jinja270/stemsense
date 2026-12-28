@@ -66,6 +66,16 @@ interface StudentHomeProps {
   onOpenFullApp?: () => void;
 }
 
+const ENROLLED_CLASS_STORAGE_KEY = "stemsense.enrolled_class.v1";
+
+interface EnrolledClassSummary {
+  id: string;
+  name: string;
+  code: string;
+  subject?: string;
+  teacher_name?: string;
+}
+
 export function StudentHome({
   lang,
   activeVisionProfile,
@@ -93,17 +103,49 @@ export function StudentHome({
   const [notesCount, setNotesCount] = useState(savedGuidesCount);
   const [studentDoubtsCount, setStudentDoubtsCount] = useState(doubtsCount);
   const [asyncDoubtOpen, setAsyncDoubtOpen] = useState(false);
+  const [enrolledClass, setEnrolledClass] = useState<EnrolledClassSummary | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(ENROLLED_CLASS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<EnrolledClassSummary>;
+        if (parsed && typeof parsed.name === "string" && typeof parsed.code === "string") {
+          setEnrolledClass({
+            id: typeof parsed.id === "string" ? parsed.id : "",
+            name: parsed.name,
+            code: parsed.code,
+            subject: typeof parsed.subject === "string" ? parsed.subject : undefined,
+            teacher_name: typeof parsed.teacher_name === "string" ? parsed.teacher_name : undefined,
+          });
+        }
+      }
+    } catch {
+      // ignore corrupted localStorage
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
+    const defaultTeacherServerUrl =
+      typeof window !== "undefined" && window.location.port === "3001"
+        ? `${window.location.protocol}//${window.location.hostname}:8000`
+        : "";
     void fetchProfile()
       .then((profile) => {
         if (!active) return;
         if (profile.display_name) setStudentName(profile.display_name);
-        if (profile.teacher_server_url) setServerAddress(profile.teacher_server_url);
+        if (profile.teacher_server_url) {
+          setServerAddress(profile.teacher_server_url);
+        } else if (defaultTeacherServerUrl) {
+          setServerAddress(defaultTeacherServerUrl);
+        }
       })
       .catch(() => {
-        // Offline / backend not running yet — silently keep empty inputs
+        // Offline / backend not running yet — keep port-3001 teacher default if applicable
+        if (active && defaultTeacherServerUrl) {
+          setServerAddress((prev) => prev || defaultTeacherServerUrl);
+        }
       });
     return () => {
       active = false;
@@ -178,6 +220,20 @@ export function StudentHome({
         },
         serverBaseUrl
       );
+
+      const joinedSummary: EnrolledClassSummary = {
+        id: joined.class.id,
+        name: joined.class.name,
+        code: joined.class.code,
+        subject: joined.class.subject,
+        teacher_name: joined.class.teacher_name,
+      };
+      setEnrolledClass(joinedSummary);
+      try {
+        window.localStorage.setItem(ENROLLED_CLASS_STORAGE_KEY, JSON.stringify(joinedSummary));
+      } catch {
+        // ignore storage quota errors
+      }
 
       const joinedText = isHi
         ? `${joined.class.name} से सफलतापूर्वक जुड़ गए।`
@@ -340,6 +396,13 @@ export function StudentHome({
                       ? "6-अक्षर का कक्षा कोड या 4-अंक का लाइव रूम कोड दर्ज करें।"
                       : "Enter your 6-character Class Code or 4-digit Live Room Code."}
                   </p>
+                  {enrolledClass && (
+                    <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 lms-pill px-2.5 py-1 text-[11px] font-bold bg-[var(--accent-soft)] text-[var(--ink-primary)] border border-[var(--accent)]">
+                      <span>{isHi ? "जुड़ी कक्षा:" : "Enrolled:"}</span>
+                      <span>{enrolledClass.name}</span>
+                      <span className="mono-data">({enrolledClass.code})</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -412,9 +475,14 @@ export function StudentHome({
                         className="w-full min-h-10 px-3 lms-control border border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] text-xs mono-data"
                       />
                       <p className="text-[11px] text-[var(--ink-secondary)]">
-                        {isHi
-                          ? "एक ही डिवाइस पर परीक्षण के लिए खाली छोड़ दें।"
-                          : "Leave blank when running on the same computer as your teacher."}
+                        {(typeof window !== "undefined" && window.location.port === "3001") ||
+                        serverAddress.includes(":8000")
+                          ? isHi
+                            ? "इस कंप्यूटर पर पोर्ट 8000 वाले शिक्षक ऐप का डिफ़ॉल्ट पता है। स्कूल वाई-फ़ाई के लिए शिक्षक का LAN पता दर्ज करें।"
+                            : "Defaults to your teacher app on port 8000 on this computer. Enter the teacher's LAN address for school Wi-Fi."
+                          : isHi
+                            ? "एक ही डिवाइस पर परीक्षण के लिए खाली छोड़ दें।"
+                            : "Leave blank when running on the same computer as your teacher."}
                       </p>
                     </div>
                   )}
@@ -534,7 +602,11 @@ export function StudentHome({
               {activeQuickTab === "guides" && (
                 <StudentNotesPanel
                   lang={lang}
-                  serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+                  serverBaseUrl={
+                    typeof window !== "undefined" && window.location.port === "3001"
+                      ? null
+                      : normalizeServerBaseUrl(serverAddress)
+                  }
                   onCountChange={setNotesCount}
                 />
               )}
@@ -564,6 +636,7 @@ export function StudentHome({
           lang={lang}
           studentName={studentName || "Student"}
           serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+          isEnrolled={Boolean(enrolledClass)}
         />
       </main>
 

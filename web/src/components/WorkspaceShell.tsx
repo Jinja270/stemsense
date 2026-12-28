@@ -4455,6 +4455,7 @@ export function WorkspaceShell() {
     <ClassroomModal
       open={classroom.modalOpen}
       lang={lang}
+      edition={editionInfo.edition}
       role={classroom.role}
       roomCode={classroom.roomCode}
       joinUrl={classroom.joinUrl}

@@ -677,7 +677,7 @@ export function CustomQuizBuilder({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_96px] gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_112px] gap-2">
                 <input
                   type="text"
                   value={q.explanation}
@@ -689,21 +689,30 @@ export function CustomQuizBuilder({
                   placeholder={isHi ? "व्याख्या (वैकल्पिक)" : "Explanation (optional)"}
                   className="min-h-9 px-3 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
                 />
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  aria-label="Points"
-                  value={q.points}
-                  onChange={(e) =>
-                    setQuestions((prev) =>
-                      prev.map((item, i) =>
-                        i === qIdx ? { ...item, points: Math.max(1, Number(e.target.value) || 1) } : item
+                <div className="inline-flex items-center gap-1.5 min-h-9 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                  <label
+                    htmlFor={`points-${q.id}`}
+                    className="text-[11px] font-bold mono-data text-[var(--ink-secondary)] shrink-0"
+                  >
+                    {isHi ? "अंक" : "Pts"}
+                  </label>
+                  <input
+                    id={`points-${q.id}`}
+                    type="number"
+                    min={1}
+                    max={100}
+                    aria-label={isHi ? "अंक (Points)" : "Points"}
+                    value={q.points}
+                    onChange={(e) =>
+                      setQuestions((prev) =>
+                        prev.map((item, i) =>
+                          i === qIdx ? { ...item, points: Math.max(1, Number(e.target.value) || 1) } : item
+                        )
                       )
-                    )
-                  }
-                  className="min-h-9 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs mono-data"
-                />
+                    }
+                    className="w-full min-w-[40px] bg-transparent text-xs font-bold mono-data focus:outline-none"
+                  />
+                </div>
               </div>
             </fieldset>
           ))}

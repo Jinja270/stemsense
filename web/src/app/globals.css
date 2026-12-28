@@ -308,9 +308,9 @@ input[type="range"].reader-progress:focus-visible::-moz-range-thumb {
   outline: 2px solid var(--accent);
 }
 
-[data-steady-anchors="true"] #reader-main article > div > div,
-[data-steady-anchors="true"] #reader-main section,
-[data-steady-anchors="true"] #reader-main figure {
+[data-steady-anchors="true"] #reader-main article[data-reader-view="true"] > div > div,
+[data-steady-anchors="true"] #reader-main article[data-reader-view="true"] section,
+[data-steady-anchors="true"] #reader-main article[data-reader-view="true"] figure {
   border-width: 2.5px;
 }
 
@@ -481,5 +481,13 @@ input[type="range"].reader-progress:focus-visible::-moz-range-thumb {
 @media (max-width: 360px) {
   body {
     overflow-x: clip;
+  }
+}
+
+@layer base {
+  select {
+    vertical-align: middle;
+    padding-block: 0.25rem;
+    line-height: 1.35;
   }
 }

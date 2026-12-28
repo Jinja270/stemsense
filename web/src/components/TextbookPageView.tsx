@@ -385,6 +385,7 @@ export function TextbookPageView({
 
   return (
     <article
+      data-reader-view="true"
       aria-label={lang === "hi" ? "पाठ्यपुस्तक पठन दृश्य" : "Textbook reading view"}
       className="border-2 border-[var(--border-strong)] bg-[var(--bg-surface)]"
     >
