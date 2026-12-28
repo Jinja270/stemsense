@@ -3,9 +3,11 @@
 import {
   ArrowRight,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Eye,
   FileText,
   Headphones,
@@ -116,9 +118,15 @@ export function StudentHome({
   const [studentDoubtsCount, setStudentDoubtsCount] = useState(doubtsCount);
   const [asyncDoubtOpen, setAsyncDoubtOpen] = useState(false);
   const [enrolledClass, setEnrolledClass] = useState<EnrolledClassSummary | null>(null);
+  const [cloudProfile, setCloudProfile] = useState<CloudUserProfile | null>(null);
+  const [copiedAccountEmail, setCopiedAccountEmail] = useState(false);
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
   const lastCloudUserRef = useRef<string | null>(null);
   const handleCloudAuthChange = useCallback((profile: CloudUserProfile | null) => {
+    setCloudProfile(profile);
+    if (profile?.full_name) {
+      setStudentName((prev) => (prev.trim() ? prev : profile.full_name));
+    }
     const nextId = profile?.id ?? null;
     if (lastCloudUserRef.current === nextId) return;
     lastCloudUserRef.current = nextId;
@@ -140,6 +148,23 @@ export function StudentHome({
       });
     }
   }, []);
+
+  const handleCopyAccountEmail = async () => {
+    if (!cloudProfile?.email) return;
+    try {
+      await navigator.clipboard.writeText(cloudProfile.email);
+      setCopiedAccountEmail(true);
+      announceToScreenReader(
+        isHi
+          ? `ईमेल ${cloudProfile.email} कॉपी हो गया।`
+          : `Copied email ${cloudProfile.email}.`,
+        "polite"
+      );
+      window.setTimeout(() => setCopiedAccountEmail(false), 1800);
+    } catch {
+      setStatusMsg(cloudProfile.email);
+    }
+  };
   const [storedClassEndedNotice, setStoredClassEndedNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -290,6 +315,7 @@ export function StudentHome({
         {
           student_id: clientUuid,
           student_name: cleanName,
+          email: cloudProfile?.email || undefined,
         },
         serverBaseUrl
       );
@@ -436,6 +462,7 @@ export function StudentHome({
 
       <main
         id="reader-main"
+        data-no-focus-frame="true"
         tabIndex={-1}
         className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6"
       >
@@ -464,15 +491,66 @@ export function StudentHome({
           </output>
         )}
 
-        <div className="space-y-1.5 max-w-2xl">
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-            {isHi ? "आप आज कैसे पढ़ना चाहेंगे?" : "How would you like to study today?"}
-          </h2>
-          <p className="text-sm sm:text-base text-[var(--ink-secondary)]">
-            {isHi
-              ? "शिक्षक की कक्षा से जुड़ें या अपनी गति से स्व-अध्ययन पुस्तकालय खोलें।"
-              : "Join your teacher's class with a code, or jump straight into Self Study."}
-          </p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+              {isHi ? "आप आज कैसे पढ़ना चाहेंगे?" : "How would you like to study today?"}
+            </h2>
+            <p className="text-sm sm:text-base text-[var(--ink-secondary)]">
+              {isHi
+                ? "शिक्षक की कक्षा से जुड़ें या अपनी गति से स्व-अध्ययन पुस्तकालय खोलें।"
+                : "Join your teacher's class with a code, or jump straight into Self Study."}
+            </p>
+          </div>
+
+          {cloudProfile && (
+            <div
+              aria-label={isHi ? "साइन इन किया गया छात्र खाता" : "Signed-in student account"}
+              className="lms-surface border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 flex items-center gap-3 max-w-full"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-extrabold shrink-0"
+              >
+                {(cloudProfile.full_name || cloudProfile.email || "S")
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((p) => p.charAt(0).toUpperCase())
+                  .join("")}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[var(--ink-primary)] truncate">
+                  {cloudProfile.full_name || cloudProfile.email.split("@")[0]}
+                </p>
+                <p className="text-[11px] text-[var(--ink-secondary)] break-all">
+                  {cloudProfile.email}
+                </p>
+              </div>
+              {cloudProfile.email && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAccountEmail()}
+                  className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-bold inline-flex items-center gap-1 hover:border-[var(--accent)] shrink-0 cursor-pointer"
+                >
+                  {copiedAccountEmail ? (
+                    <Check className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  <span>
+                    {copiedAccountEmail
+                      ? isHi
+                        ? "कॉपी हुआ"
+                        : "Copied"
+                      : isHi
+                        ? "ईमेल कॉपी"
+                        : "Copy Email"}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
@@ -538,6 +616,14 @@ export function StudentHome({
                     placeholder={isHi ? "अपना नाम लिखें" : "Enter your name"}
                     className="w-full min-h-10 px-3.5 lms-control border border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] text-sm"
                   />
+                  {cloudProfile?.email && (
+                    <p className="text-[11px] text-[var(--ink-secondary)]">
+                      {isHi ? "साइन इन:" : "Signed in as"}{" "}
+                      <span className="font-semibold text-[var(--ink-primary)] break-all">
+                        {cloudProfile.email}
+                      </span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="pt-0.5">
@@ -734,7 +820,7 @@ export function StudentHome({
         <StudentAssignmentsPanel
           key={`work-${cloudRefreshTick}`}
           lang={lang}
-          studentName={studentName || "Student"}
+          studentName={studentName || cloudProfile?.full_name || "Student"}
           serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
           isEnrolled={Boolean(enrolledClass)}
         />
@@ -743,7 +829,7 @@ export function StudentHome({
       <AsyncDoubtDialog
         open={asyncDoubtOpen}
         lang={lang}
-        studentName={studentName || "Student"}
+        studentName={studentName || cloudProfile?.full_name || "Student"}
         serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
         onClose={() => setAsyncDoubtOpen(false)}
         onSubmitted={() => {

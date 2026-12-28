@@ -252,6 +252,64 @@ export async function getCurrentCloudProfile(): Promise<CloudUserProfile | null>
   };
 }
 
+function deriveNameFromEmail(email: string): string {
+  const local = (email || "").trim().split("@")[0] || "";
+  if (!local) return "Student";
+  const parts = local
+    .replace(/[._-]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return local;
+  return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(" ");
+}
+
+function isPlaceholderRosterName(storedName: string | null | undefined, email: string): boolean {
+  const cleanStored = (storedName || "").trim().toLowerCase();
+  if (!cleanStored) return true;
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail) return false;
+  const local = cleanEmail.split("@")[0] || "";
+  const derived = deriveNameFromEmail(cleanEmail).toLowerCase();
+  return cleanStored === cleanEmail || cleanStored === local || cleanStored === derived;
+}
+
+async function claimInvitedEnrollments(
+  userId: string,
+  email: string,
+  realFullName?: string | null
+): Promise<void> {
+  const client = getSupabaseClient();
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!client || !cleanEmail) return;
+  const cleanName = (realFullName || "").trim();
+
+  const { data: rows } = await client
+    .from("enrollments")
+    .select("id, student_name, email")
+    .eq("status", "invited")
+    .ilike("email", cleanEmail);
+
+  if (Array.isArray(rows) && rows.length > 0) {
+    for (const row of rows) {
+      const patch: Record<string, unknown> = { student_id: userId, status: "joined" };
+      if (cleanName && isPlaceholderRosterName(row.student_name, row.email || cleanEmail)) {
+        patch.student_name = cleanName;
+      }
+      await client.from("enrollments").update(patch).eq("id", row.id);
+    }
+    return;
+  }
+
+  // Fallback batch update if RLS hides invited rows from pre-update SELECT
+  const fallbackPatch: Record<string, unknown> = { student_id: userId, status: "joined" };
+  if (cleanName) fallbackPatch.student_name = cleanName;
+  await client
+    .from("enrollments")
+    .update(fallbackPatch)
+    .eq("status", "invited")
+    .ilike("email", cleanEmail);
+}
+
 export async function signUpCloudAccount(opts: {
   email: string;
   password: string;
@@ -274,12 +332,8 @@ export async function signUpCloudAccount(opts: {
       full_name: opts.fullName.trim(),
       role: opts.role,
     });
-    // Claim any pre-enrolled invites matching this email automatically
-    await client
-      .from("enrollments")
-      .update({ student_id: data.user.id, status: "joined" })
-      .eq("status", "invited")
-      .ilike("email", opts.email.trim());
+    // Claim any pre-enrolled invites matching this email automatically and apply real profile name
+    await claimInvitedEnrollments(data.user.id, opts.email, opts.fullName);
 
     void flushCloudSyncQueue();
     return {
@@ -310,20 +364,16 @@ export async function signInCloudAccount(
   if (error) throw error;
   if (!data.user) throw new Error("Sign in failed.");
 
-  // Automatically claim any class invites sent to this email
-  await client
-    .from("enrollments")
-    .update({ student_id: data.user.id, status: "joined" })
-    .eq("status", "invited")
-    .ilike("email", email.trim());
+  const profile = await getCurrentCloudProfile();
+  // Automatically claim any class invites sent to this email and fill real profile name
+  await claimInvitedEnrollments(data.user.id, data.user.email || email, profile?.full_name);
 
   void flushCloudSyncQueue();
-  const profile = await getCurrentCloudProfile();
   return (
     profile || {
       id: data.user.id,
       email: data.user.email || email.trim().toLowerCase(),
-      full_name: email.split("@")[0] || "User",
+      full_name: deriveNameFromEmail(email),
       role: "student",
     }
   );
@@ -344,11 +394,8 @@ export async function claimStudentInvitesAndListClasses(): Promise<
   const user = sessionData.session?.user;
   if (!user || !user.email) return [];
 
-  await client
-    .from("enrollments")
-    .update({ student_id: user.id, status: "joined" })
-    .eq("status", "invited")
-    .ilike("email", user.email);
+  const profile = await getCurrentCloudProfile();
+  await claimInvitedEnrollments(user.id, user.email, profile?.full_name);
 
   const { data } = await client
     .from("classes")

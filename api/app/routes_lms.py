@@ -159,18 +159,17 @@ class JoinClassRequest(BaseModel):
 
 
 class RosterStudentEntry(BaseModel):
-    """Single student entry for pre-enrollment."""
+    """Single student entry for pre-enrollment (email, name, or both)."""
 
-    full_name: str = Field(..., min_length=1, max_length=120)
+    full_name: str | None = Field(default="", max_length=120)
     email: str | None = Field(default="", max_length=200)
 
     @field_validator("full_name")
     @classmethod
-    def _clean_full_name(cls, value: str) -> str:
-        cleaned = _sanitize_room_text(value)
-        if not cleaned:
-            raise ValueError("full_name must not be empty.")
-        return cleaned
+    def _clean_full_name(cls, value: str | None) -> str:
+        if not value:
+            return ""
+        return _sanitize_room_text(value)
 
     @field_validator("email")
     @classmethod
@@ -178,6 +177,12 @@ class RosterStudentEntry(BaseModel):
         if not value:
             return ""
         return _sanitize_room_text(value).lower()
+
+    @model_validator(mode="after")
+    def _require_name_or_email(self) -> "RosterStudentEntry":
+        if not (self.full_name or "").strip() and not (self.email or "").strip():
+            raise ValueError("Provide at least a student email or full_name.")
+        return self
 
 
 class BulkRosterRequest(BaseModel):
@@ -281,7 +286,7 @@ def add_roster_student_endpoint(class_id: str, payload: RosterStudentEntry) -> d
     """Pre-enroll a student as 'invited' (idempotent by email or case-insensitive name)."""
     student = add_roster_student(
         class_id,
-        payload.full_name,
+        payload.full_name or "",
         payload.email or "",
     )
     if student is None:

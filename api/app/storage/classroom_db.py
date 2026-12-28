@@ -410,9 +410,15 @@ def join_class_by_code(
         if existing is not None:
             enrollment_id = existing["id"]
             next_email = clean_email or (existing["email"] or "")
+            existing_name = existing["student_name"] or ""
+            next_name = (
+                clean_name
+                if (clean_name and (_is_placeholder_roster_name(existing_name, next_email) or clean_name != existing_name))
+                else existing_name or clean_name
+            )
             conn.execute(
                 "UPDATE enrollments SET student_name = ?, email = ?, status = 'joined' WHERE id = ?",
-                (clean_name, next_email, enrollment_id),
+                (next_name, next_email, enrollment_id),
             )
         else:
             invited = None
@@ -437,13 +443,19 @@ def join_class_by_code(
             if invited is not None:
                 enrollment_id = invited["id"]
                 next_email = clean_email or (invited["email"] or "")
+                invited_name = invited["student_name"] or ""
+                next_name = (
+                    clean_name
+                    if (clean_name and (_is_placeholder_roster_name(invited_name, next_email) or not invited_name))
+                    else (clean_name or invited_name)
+                )
                 conn.execute(
                     """
                     UPDATE enrollments
                     SET student_id = ?, student_name = ?, email = ?, status = 'joined', joined_at = ?
                     WHERE id = ?
                     """,
-                    (student_id, clean_name, next_email, now, enrollment_id),
+                    (student_id, next_name, next_email, now, enrollment_id),
                 )
             else:
                 enrollment_id = uuid.uuid4().hex
@@ -452,7 +464,7 @@ def join_class_by_code(
                     INSERT INTO enrollments (id, class_id, student_id, student_name, email, status, joined_at)
                     VALUES (?, ?, ?, ?, ?, 'joined', ?)
                     """,
-                    (enrollment_id, class_id, student_id, clean_name, clean_email, now),
+                    (enrollment_id, class_id, student_id, clean_name or _derive_name_from_email(clean_email), clean_email, now),
                 )
         enrollment_row = conn.execute(
             "SELECT * FROM enrollments WHERE id = ?", (enrollment_id,)
@@ -524,16 +536,44 @@ def get_class_roster(
     }
 
 
+def _derive_name_from_email(email: str) -> str:
+    """Convert 'anandu.k@school.edu' -> 'Anandu K' for email-only roster invites."""
+    local = (email or "").strip().split("@", 1)[0]
+    if not local:
+        return "Student"
+    parts = [p for p in local.replace(".", " ").replace("_", " ").replace("-", " ").split() if p]
+    if not parts:
+        return local[:120]
+    return " ".join(p.capitalize() for p in parts)[:120]
+
+
+def _is_placeholder_roster_name(stored_name: str, email: str) -> bool:
+    """Return True when stored_name is blank or still the auto-derived email prefix."""
+    clean_stored = (stored_name or "").strip().lower()
+    if not clean_stored:
+        return True
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return False
+    local = clean_email.split("@", 1)[0]
+    derived = _derive_name_from_email(clean_email).lower()
+    return clean_stored in {clean_email, local, derived}
+
+
 def _upsert_invited_roster_row(
     conn: sqlite3.Connection,
     *,
     class_id: str,
-    full_name: str,
+    full_name: str = "",
     email: str = "",
 ) -> tuple[dict[str, Any], bool]:
     """Insert or return an idempotent roster row inside an open transaction. Returns (row_dict, created)."""
-    clean_name = full_name.strip()
+    raw_name = (full_name or "").strip()
     clean_email = (email or "").strip().lower()
+    if not raw_name and not clean_email:
+        raise ValueError("Either full_name or email is required.")
+    clean_name = raw_name or _derive_name_from_email(clean_email)
+
     existing = None
     if clean_email:
         existing = conn.execute(
@@ -544,22 +584,28 @@ def _upsert_invited_roster_row(
             """,
             (class_id, clean_email),
         ).fetchone()
-    if existing is None:
+    if existing is None and raw_name:
         existing = conn.execute(
             """
             SELECT * FROM enrollments
             WHERE class_id = ? AND LOWER(TRIM(student_name)) = ?
+              AND (TRIM(COALESCE(email, '')) = '' OR LOWER(TRIM(COALESCE(email, ''))) = ?)
             LIMIT 1
             """,
-            (class_id, clean_name.lower()),
+            (class_id, raw_name.lower(), clean_email),
         ).fetchone()
 
     created = False
     if existing is not None:
         enrollment_id = existing["id"]
-        next_email = existing["email"] or clean_email
-        next_name = clean_name or existing["student_name"]
-        if next_email != (existing["email"] or "") or next_name != existing["student_name"]:
+        existing_email = existing["email"] or ""
+        existing_name = existing["student_name"] or ""
+        next_email = existing_email or clean_email
+        if raw_name and _is_placeholder_roster_name(existing_name, next_email):
+            next_name = raw_name
+        else:
+            next_name = existing_name or clean_name
+        if next_email != existing_email or next_name != existing_name:
             conn.execute(
                 "UPDATE enrollments SET student_name = ?, email = ? WHERE id = ?",
                 (next_name, next_email, enrollment_id),
@@ -603,12 +649,12 @@ def _upsert_invited_roster_row(
 
 def add_roster_student(
     class_id: str,
-    full_name: str,
+    full_name: str = "",
     email: str = "",
     *,
     db_path: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Pre-enroll a student as 'invited' (idempotent by email or case-insensitive name)."""
+    """Pre-enroll a student as 'invited' (name, email, or both; idempotent)."""
     init_classroom_db(db_path)
     with _classroom_conn(db_path) as conn:
         cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
@@ -641,7 +687,7 @@ def bulk_add_roster_students(
         for entry in entries:
             raw_name = str(entry.get("full_name") or "").strip()
             raw_email = str(entry.get("email") or "").strip()
-            if not raw_name:
+            if not raw_name and not raw_email:
                 skipped_count += 1
                 continue
             student, created = _upsert_invited_roster_row(

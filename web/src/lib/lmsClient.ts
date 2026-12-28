@@ -67,7 +67,7 @@ export interface RosterStudent {
 }
 
 export interface RosterEntryInput {
-  full_name: string;
+  full_name?: string;
   email?: string;
 }
 

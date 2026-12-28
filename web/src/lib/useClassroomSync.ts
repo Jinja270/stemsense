@@ -33,6 +33,69 @@ const EMPTY_TALLY: RoomTally = {
   quiz_correct_count: 0,
 };
 
+const MAX_SYNCED_PAGES_CACHE = 20;
+
+export interface SyncedBlockNarration {
+  narration: string;
+  key_concept?: string;
+  glossary?: Array<{ term: string; simple_meaning: string }>;
+  tour_steps?: Array<{ title: string; narration: string; focus_label?: string | null }>;
+  lang?: string;
+  style?: string;
+  model?: string;
+  fallback?: boolean;
+  skipped?: boolean;
+}
+
+export interface SyncedPageBlock {
+  block_id: string;
+  page_number?: number;
+  order_index?: number;
+  block_type?: string;
+  text_en?: string | null;
+  text_hi?: string | null;
+  explanation?: string | null;
+  diagram_summary?: string | null;
+  diagram?: Record<string, unknown> | null;
+  equation?: Record<string, unknown> | null;
+  table?: Record<string, unknown> | null;
+  verification?: Record<string, unknown> | null;
+  source_crop?: Record<string, unknown> | null;
+}
+
+export interface SyncedPageContent {
+  doc_id: string;
+  page_number: number;
+  title?: string | null;
+  blocks: SyncedPageBlock[];
+  narrations?: Record<string, SyncedBlockNarration>;
+  updated_at?: string;
+}
+
+function makePageContentKey(docId: string, pageNumber: number): string {
+  return `${docId}::${pageNumber}`;
+}
+
+function stripBase64Deep(value: unknown, depth = 0): unknown {
+  if (depth > 6 || value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    return value.trimStart().toLowerCase().startsWith("data:image/") ? "" : value;
+  }
+  if (typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => stripBase64Deep(item, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const kl = k.toLowerCase();
+    if (kl === "image_base64" || kl === "base64" || kl === "png_base64" || kl.endsWith("_base64")) {
+      continue;
+    }
+    out[k] = stripBase64Deep(v, depth + 1);
+  }
+  return out;
+}
+
 interface UseClassroomSyncOptions {
   lang: LanguageCode;
   studyLang: StudyLanguageCode;
@@ -41,6 +104,7 @@ interface UseClassroomSyncOptions {
   teacherSnapshot: SyncStatePayload;
   onApplyTeacherState: (state: RoomState) => void;
   onOpenPushedQuiz: (quiz: PushedQuiz) => void;
+  onPageContentSynced?: (snapshot: SyncedPageContent) => void;
   onNotice?: (message: string) => void;
   onRoomEnded?: () => void;
 }
@@ -53,6 +117,7 @@ export function useClassroomSync({
   teacherSnapshot,
   onApplyTeacherState,
   onOpenPushedQuiz,
+  onPageContentSynced,
   onNotice,
   onRoomEnded,
 }: UseClassroomSyncOptions) {
@@ -81,6 +146,8 @@ export function useClassroomSync({
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
   const [activeSectionTitle, setActiveSectionTitle] = useState<string | null>(null);
   const [activeClassId, setActiveClassId] = useState<string | null>(null);
+  const [latestSyncedPageContent, setLatestSyncedPageContent] = useState<SyncedPageContent | null>(null);
+  const [syncedPagesByKey, setSyncedPagesByKey] = useState<Record<string, SyncedPageContent>>({});
 
   const signalListenerRef = useRef<((msg: ServerWsMessage) => void) | null>(null);
 
@@ -90,6 +157,9 @@ export function useClassroomSync({
   const studentFollowingRef = useRef(true);
   const teacherSnapshotRef = useRef<SyncStatePayload>(teacherSnapshot);
   const lastSentStateRef = useRef<SyncStatePayload | null>(null);
+  const lastPublishedPageRef = useRef<SyncedPageContent | null>(null);
+  const lastPublishedPageSigRef = useRef<string | null>(null);
+  const syncedPagesMapRef = useRef<Record<string, SyncedPageContent>>({});
   const lastAppliedStateRef = useRef<RoomState | null>(null);
   const bufferedStateRef = useRef<RoomState | null>(null);
   const bufferedQuizRef = useRef<PushedQuiz | null>(null);
@@ -103,6 +173,7 @@ export function useClassroomSync({
 
   const onApplyTeacherStateRef = useRef(onApplyTeacherState);
   const onOpenPushedQuizRef = useRef(onOpenPushedQuiz);
+  const onPageContentSyncedRef = useRef(onPageContentSynced);
   const onNoticeRef = useRef(onNotice);
   const onRoomEndedRef = useRef(onRoomEnded);
   const roomEndedNotifiedRef = useRef(false);
@@ -125,6 +196,9 @@ export function useClassroomSync({
   useEffect(() => {
     onOpenPushedQuizRef.current = onOpenPushedQuiz;
   }, [onOpenPushedQuiz]);
+  useEffect(() => {
+    onPageContentSyncedRef.current = onPageContentSynced;
+  }, [onPageContentSynced]);
   useEffect(() => {
     onNoticeRef.current = onNotice;
   }, [onNotice]);
@@ -167,6 +241,11 @@ export function useClassroomSync({
     setStudentHasBufferedUpdate(false);
     setStudentLiveAnnouncement("");
     lastSentStateRef.current = null;
+    lastPublishedPageRef.current = null;
+    lastPublishedPageSigRef.current = null;
+    syncedPagesMapRef.current = {};
+    setLatestSyncedPageContent(null);
+    setSyncedPagesByKey({});
     lastAppliedStateRef.current = null;
     bufferedStateRef.current = null;
     bufferedQuizRef.current = null;
@@ -189,11 +268,38 @@ export function useClassroomSync({
     };
   }, [disconnectSocket]);
 
+  const recordSyncedPageSnapshot = useCallback((snapshot: SyncedPageContent) => {
+    if (!snapshot || !snapshot.doc_id || !snapshot.page_number) return;
+    const key = makePageContentKey(snapshot.doc_id, snapshot.page_number);
+    const nextMap: Record<string, SyncedPageContent> = {
+      ...syncedPagesMapRef.current,
+      [key]: snapshot,
+    };
+    const keys = Object.keys(nextMap);
+    if (keys.length > MAX_SYNCED_PAGES_CACHE) {
+      delete nextMap[keys[0]];
+    }
+    syncedPagesMapRef.current = nextMap;
+    setSyncedPagesByKey(nextMap);
+    setLatestSyncedPageContent(snapshot);
+    onPageContentSyncedRef.current?.(snapshot);
+  }, []);
+
   const handleServerMessage = useCallback(
     (msg: ServerWsMessage) => {
       const curLang = langRef.current;
       const isHi = curLang === "hi";
       const rawType = (msg as { type: string }).type;
+      if (rawType === "page_snapshot") {
+        const snapshot = (msg as unknown as { snapshot?: SyncedPageContent }).snapshot;
+        if (snapshot && roleRef.current === "student") {
+          recordSyncedPageSnapshot(snapshot);
+        }
+        return;
+      }
+      if (rawType === "page_snapshot_ack") {
+        return;
+      }
       if (rawType === "room_closed" || rawType === "room_ended") {
         if (roomEndedNotifiedRef.current) return;
         roomEndedNotifiedRef.current = true;
@@ -212,6 +318,10 @@ export function useClassroomSync({
           if (msg.session_id) setSessionId(msg.session_id);
           if (Array.isArray(msg.participants)) setParticipants(msg.participants);
           if (Array.isArray(msg.live_doubts)) setLiveDoubts(msg.live_doubts);
+          const embeddedSnapshot = (msg as unknown as { page_snapshot?: SyncedPageContent }).page_snapshot;
+          if (embeddedSnapshot && roleRef.current === "student") {
+            recordSyncedPageSnapshot(embeddedSnapshot);
+          }
           if (roleRef.current !== "student") {
             return;
           }
@@ -341,7 +451,7 @@ export function useClassroomSync({
           break;
       }
     },
-    [resetRoomState]
+    [resetRoomState, recordSyncedPageSnapshot]
   );
 
   const openSocket = useCallback(
@@ -362,6 +472,13 @@ export function useClassroomSync({
             const snap = teacherSnapshotRef.current;
             lastSentStateRef.current = snap;
             socketRef.current?.send({ type: "sync_state", payload: snap });
+            const pageSnap = lastPublishedPageRef.current;
+            if (pageSnap) {
+              socketRef.current?.send({
+                type: "sync_page_content",
+                payload: pageSnap,
+              } as unknown as ClientWsMessage);
+            }
           }
         },
         onMessage: handleServerMessage,
@@ -854,6 +971,37 @@ export function useClassroomSync({
     return socketRef.current.send({ type: "sync_state", payload: patch });
   }, []);
 
+  const publishPageContent = useCallback((payload: SyncedPageContent): boolean => {
+    if (!payload || !payload.doc_id || !payload.page_number) return false;
+    const sanitized = stripBase64Deep({
+      doc_id: payload.doc_id,
+      page_number: payload.page_number,
+      ...(payload.title !== undefined ? { title: payload.title } : {}),
+      blocks: Array.isArray(payload.blocks) ? payload.blocks : [],
+      ...(payload.narrations ? { narrations: payload.narrations } : {}),
+    }) as SyncedPageContent;
+    const sig = JSON.stringify(sanitized);
+    lastPublishedPageRef.current = sanitized;
+    if (roleRef.current !== "teacher" || !socketRef.current) return false;
+    if (lastPublishedPageSigRef.current === sig) return true;
+    const sent = socketRef.current.send({
+      type: "sync_page_content",
+      payload: sanitized,
+    } as unknown as ClientWsMessage);
+    if (sent) {
+      lastPublishedPageSigRef.current = sig;
+    }
+    return sent;
+  }, []);
+
+  const getSyncedPageContent = useCallback(
+    (docId: string | null | undefined, pageNumber: number | null | undefined): SyncedPageContent | null => {
+      if (!docId || !pageNumber) return null;
+      return syncedPagesMapRef.current[makePageContentKey(docId, pageNumber)] ?? null;
+    },
+    []
+  );
+
   const openActivePushedQuiz = useCallback(() => {
     if (activePushedQuiz) {
       onOpenPushedQuizRef.current(activePushedQuiz);
@@ -876,6 +1024,8 @@ export function useClassroomSync({
     liveDoubts,
     activeBlockId,
     activeSectionTitle,
+    latestSyncedPageContent,
+    syncedPagesByKey,
     joinUrl,
     lanEnabled,
     connectionStatus,
@@ -908,6 +1058,8 @@ export function useClassroomSync({
     raiseLiveDoubt,
     resolveLiveDoubt,
     broadcastActiveSection,
+    publishPageContent,
+    getSyncedPageContent,
     clearError: () => setErrorMessage(null),
   };
 }

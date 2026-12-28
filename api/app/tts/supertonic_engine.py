@@ -29,6 +29,12 @@ SUPERTONIC_SAMPLE_RATE = 44100
 SUPERTONIC_DEFAULT_STEPS = 8
 SUPERTONIC_MIN_SPEED = 0.75
 SUPERTONIC_MAX_SPEED = 2.0
+# Raw Supertonic 3 output peaks around -8 to -11 dBFS (~0.30-0.41 linear) with a small DC offset,
+# which is ~6.5-7.8 dB quieter than Edge Neural (-19.5 to -20.7 dBFS RMS). Normalize gently to
+# -2.5 dBFS peak (~0.75 linear, max +9.5 dB gain) so playback matches Edge/Kokoro loudness safely.
+SUPERTONIC_TARGET_PEAK = 0.75
+SUPERTONIC_MAX_GAIN = 3.0
+SUPERTONIC_MIN_PEAK_TO_NORMALIZE = 1e-4
 SUPERTONIC_FEMALE_PRESETS: tuple[str, ...] = ("F1", "F2", "F3", "F4", "F5")
 SUPERTONIC_MALE_PRESETS: tuple[str, ...] = ("M1", "M2", "M3", "M4", "M5")
 SUPERTONIC_PRESETS: tuple[str, ...] = SUPERTONIC_FEMALE_PRESETS + SUPERTONIC_MALE_PRESETS
@@ -183,6 +189,26 @@ def _get_voice_style(tts: Any, preset: str) -> Any:
     return style
 
 
+def normalize_waveform(
+    waveform: np.ndarray,
+    *,
+    target_peak: float = SUPERTONIC_TARGET_PEAK,
+    max_gain: float = SUPERTONIC_MAX_GAIN,
+) -> np.ndarray:
+    """Remove DC offset and apply capped peak normalization for consistent playback loudness."""
+    arr = np.asarray(waveform, dtype=np.float32)
+    if arr.ndim == 2:
+        arr = arr[0]
+    if arr.size == 0:
+        return arr
+    arr = arr - np.float32(np.mean(arr))
+    peak = float(np.max(np.abs(arr)))
+    if peak >= SUPERTONIC_MIN_PEAK_TO_NORMALIZE and target_peak > 0.0:
+        gain = min(float(max_gain), float(target_peak) / peak)
+        arr = arr * np.float32(gain)
+    return np.clip(arr, -1.0, 1.0)
+
+
 def waveform_to_wav_bytes(waveform: np.ndarray, sample_rate: int = SUPERTONIC_SAMPLE_RATE) -> bytes:
     """Convert a float32 Supertonic waveform into in-memory 16-bit PCM mono WAV bytes."""
     import soundfile as sf
@@ -233,10 +259,7 @@ def synthesize_waveform_sync(
         )
         sample_rate = int(getattr(tts, "sample_rate", SUPERTONIC_SAMPLE_RATE))
 
-    arr = np.asarray(wav, dtype=np.float32)
-    if arr.ndim == 2:
-        arr = arr[0]
-    arr = np.clip(arr, -1.0, 1.0)
+    arr = normalize_waveform(wav)
     duration_ms = (len(arr) / float(sample_rate)) * 1000.0 if sample_rate > 0 else 0.0
     return arr, sample_rate, duration_ms, preset
 
@@ -332,12 +355,15 @@ __all__ = [
     "SUPERTONIC_DEFAULT_STEPS",
     "SUPERTONIC_FEMALE_PRESETS",
     "SUPERTONIC_MALE_PRESETS",
+    "SUPERTONIC_MAX_GAIN",
     "SUPERTONIC_MAX_SPEED",
+    "SUPERTONIC_MIN_PEAK_TO_NORMALIZE",
     "SUPERTONIC_MIN_SPEED",
     "SUPERTONIC_MODEL_NAME",
     "SUPERTONIC_PRESETS",
     "SUPERTONIC_SAMPLE_RATE",
     "SUPERTONIC_SUPPORTED_LANGS",
+    "SUPERTONIC_TARGET_PEAK",
     "clamp_speed",
     "get_executor",
     "get_model_cache_dir",
@@ -346,6 +372,7 @@ __all__ = [
     "is_supertonic_runtime_ready",
     "is_supertonic_voice_id",
     "map_lang_code",
+    "normalize_waveform",
     "parse_supertonic_voice_id",
     "reset_supertonic_cache",
     "schedule_supertonic_warm",

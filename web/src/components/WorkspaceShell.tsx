@@ -43,7 +43,12 @@ import {
   type RoomState,
   normalizeNodePath,
 } from "@/lib/classroomSync";
-import { useClassroomSync } from "@/lib/useClassroomSync";
+import {
+  type SyncedBlockNarration,
+  type SyncedPageBlock,
+  type SyncedPageContent,
+  useClassroomSync,
+} from "@/lib/useClassroomSync";
 import { useClassroomAudio } from "@/lib/useClassroomAudio";
 import {
   useClassNotesRecorder,
@@ -277,7 +282,217 @@ function getNumberKeyDigit(code: string, key?: string): number | null {
   return null;
 }
 
+function buildSyncedPageContent(
+  docId: string,
+  pageNumber: number,
+  title: string | null,
+  blocks: PageBlock[],
+  tutorNotes: Record<string, TutorNarrationResponse>
+): SyncedPageContent {
+  const serializedBlocks: SyncedPageBlock[] = blocks.map((blk) => {
+    const note = tutorNotes[blk.block_id];
+    const lightCrop = blk.source_crop
+      ? {
+          region_id: blk.source_crop.region_id,
+          page_number: blk.source_crop.page_number,
+          block_type: blk.source_crop.block_type,
+          bbox: blk.source_crop.bbox,
+          image_width: blk.source_crop.image_width,
+          image_height: blk.source_crop.image_height,
+          caption_text: blk.source_crop.caption_text,
+          crop_url: blk.source_crop.crop_url,
+          order_index: blk.source_crop.order_index,
+          text_hint: blk.source_crop.text_hint ?? null,
+        }
+      : null;
+    return {
+      block_id: blk.block_id,
+      page_number: blk.page_number,
+      order_index: blk.order_index,
+      block_type: blk.block_type,
+      text_en: blk.text_en ?? null,
+      text_hi: blk.text_hi ?? null,
+      explanation: note?.narration ?? null,
+      diagram_summary: blk.diagram
+        ? blk.diagram.summary_en || blk.diagram.summary_hi || null
+        : null,
+      diagram: blk.diagram
+        ? (blk.diagram as unknown as Record<string, unknown>)
+        : null,
+      equation: blk.equation
+        ? (blk.equation as unknown as Record<string, unknown>)
+        : null,
+      table: blk.table
+        ? (blk.table as unknown as Record<string, unknown>)
+        : null,
+      verification: blk.verification
+        ? (blk.verification as unknown as Record<string, unknown>)
+        : null,
+      source_crop: lightCrop,
+    };
+  });
+
+  const narrations: Record<string, SyncedBlockNarration> = {};
+  for (const [bid, note] of Object.entries(tutorNotes)) {
+    if (!note || !note.narration) continue;
+    narrations[bid] = {
+      narration: note.narration,
+      key_concept: note.key_concept || "",
+      glossary: Array.isArray(note.glossary) ? note.glossary : [],
+      tour_steps: Array.isArray(note.tour_steps)
+        ? note.tour_steps.map((s) => ({ title: s.title, narration: s.narration }))
+        : undefined,
+      lang: note.lang,
+      style: note.style,
+      model: note.model,
+      fallback: note.fallback,
+      skipped: note.skipped,
+    };
+  }
+
+  return {
+    doc_id: docId,
+    page_number: pageNumber,
+    title,
+    blocks: serializedBlocks,
+    narrations,
+  };
+}
+
+function applySyncedNarrationsToTutorNotes(
+  snapshot: SyncedPageContent,
+  fallbackLang: StudyLanguageCode
+): Record<string, TutorNarrationResponse> {
+  const out: Record<string, TutorNarrationResponse> = {};
+  const narrations = snapshot.narrations ?? {};
+  for (const [bid, n] of Object.entries(narrations)) {
+    if (!n || !n.narration) continue;
+    const style =
+      n.style === "brief" || n.style === "deep" ? n.style : "teach";
+    out[bid] = {
+      cache_key: `synced:${snapshot.doc_id}:${snapshot.page_number}:${bid}`,
+      narration: n.narration,
+      key_concept: n.key_concept ?? "",
+      glossary: Array.isArray(n.glossary) ? n.glossary : [],
+      tour_steps: Array.isArray(n.tour_steps)
+        ? n.tour_steps.map((s) => ({ title: s.title, narration: s.narration }))
+        : undefined,
+      model: n.model ?? "teacher-sync",
+      lang: (n.lang as StudyLanguageCode) || fallbackLang,
+      style,
+      cached: true,
+      fallback: Boolean(n.fallback),
+      skipped: Boolean(n.skipped),
+    };
+  }
+  // Ensure block-level explanation fallback also appears if narrations map omitted it
+  for (const blk of snapshot.blocks ?? []) {
+    if (!out[blk.block_id] && blk.explanation) {
+      out[blk.block_id] = {
+        cache_key: `synced:${snapshot.doc_id}:${snapshot.page_number}:${blk.block_id}`,
+        narration: blk.explanation,
+        key_concept: "",
+        glossary: [],
+        model: "teacher-sync",
+        lang: fallbackLang,
+        style: "teach",
+        cached: true,
+        fallback: false,
+        skipped: false,
+      };
+    }
+  }
+  return out;
+}
+
+function mergeSyncedPageBlocks(
+  localBlocks: PageBlock[],
+  syncedBlocks: SyncedPageBlock[],
+  pageNumber: number
+): PageBlock[] {
+  const localById = new Map(localBlocks.map((b) => [b.block_id, b]));
+  return syncedBlocks
+    .map((s, idx): PageBlock => {
+      const local = localById.get(s.block_id);
+      const blockTypeRaw = s.block_type ?? local?.block_type ?? "text";
+      const blockType =
+        blockTypeRaw === "equation" ||
+        blockTypeRaw === "diagram" ||
+        blockTypeRaw === "table"
+          ? blockTypeRaw
+          : "text";
+      const mergedDiagram = s.diagram
+        ? ({
+            ...(local?.diagram ?? {}),
+            ...s.diagram,
+            ...(s.diagram_summary && !(s.diagram as Record<string, unknown>).summary_en
+              ? { summary_en: s.diagram_summary }
+              : {}),
+          } as unknown as PageBlock["diagram"])
+        : (local?.diagram ?? null);
+      const mergedEquation = s.equation
+        ? ({ ...(local?.equation ?? {}), ...s.equation } as unknown as PageBlock["equation"])
+        : (local?.equation ?? null);
+      const mergedTable = s.table
+        ? ({ ...(local?.table ?? {}), ...s.table } as unknown as PageBlock["table"])
+        : (local?.table ?? null);
+      const mergedVerification = s.verification
+        ? ({
+            ...(local?.verification ?? {}),
+            ...s.verification,
+          } as unknown as PageBlock["verification"])
+        : (local?.verification ?? null);
+      const mergedCrop = local?.source_crop
+        ? local.source_crop
+        : s.source_crop
+          ? ({
+              image_path: "",
+              image_base64: null,
+              crop_url: null,
+              caption_text: null,
+              region_id: s.block_id,
+              page_number: s.page_number ?? pageNumber,
+              block_type: blockType,
+              bbox: { x1: 0, y1: 0, x2: 0, y2: 0 },
+              image_width: 0,
+              image_height: 0,
+              order_index: s.order_index ?? idx,
+              ...s.source_crop,
+            } as unknown as PageBlock["source_crop"])
+          : null;
+      return {
+        block_id: s.block_id,
+        page_number: s.page_number ?? local?.page_number ?? pageNumber,
+        order_index: s.order_index ?? local?.order_index ?? idx,
+        block_type: blockType,
+        source_crop: mergedCrop,
+        text_en: typeof s.text_en === "string" ? s.text_en : (local?.text_en ?? null),
+        text_hi: typeof s.text_hi === "string" ? s.text_hi : (local?.text_hi ?? null),
+        diagram: mergedDiagram,
+        table: mergedTable,
+        equation: mergedEquation,
+        verification: mergedVerification,
+      };
+    })
+    .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
+}
+
 export function WorkspaceShell() {
+  const editionInfo = useEdition();
+  const isTeacherEdition = editionInfo.edition === "teacher";
+  const isTeacherEditionRef = useRef(isTeacherEdition);
+  isTeacherEditionRef.current = isTeacherEdition;
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (editionInfo.edition === "teacher") {
+      document.title = "STEMSense Teacher — Classroom Console";
+    } else if (editionInfo.edition === "student") {
+      document.title = "STEMSense Student — Accessible STEM Reader";
+    } else {
+      document.title = "STEMSense — Interactive Textbook Reader & Diagram Explorer";
+    }
+  }, [editionInfo.edition]);
+
   const [doc, setDoc] = useState<DocumentAnalysisResponse>(SAMPLE_DOCUMENT);
   const [pageIdx, setPageIdx] = useState(0);
   const [viewMode, setViewMode] = useState<ReaderViewMode>("reading");
@@ -420,6 +635,9 @@ export function WorkspaceShell() {
   const prefetchedTutorNotesRef = useRef<Map<string, Record<string, TutorNarrationResponse>>>(
     new Map()
   );
+  const classroomRoleRef = useRef<RoomRole | null>(null);
+  const syncedPageSnapshotsRef = useRef<Map<string, SyncedPageContent>>(new Map());
+  const lastAppliedSyncedSigRef = useRef<string>("");
   const prefetchTimerRef = useRef<number | null>(null);
   const prefetchPollTimerRef = useRef<number | null>(null);
   const prefetchAbortRef = useRef<AbortController | null>(null);
@@ -837,7 +1055,23 @@ export function WorkspaceShell() {
       setIsPreparingTutorPage(false);
       return;
     }
-    const tutorKey = `${doc.session_id}:${currentPage?.page_number ?? 0}:${lang}`;
+    const activePageNum = currentPage?.page_number ?? 0;
+    const activeDocKey = syncDocKeyRef.current || doc.filename || "demo";
+    const syncedSnap =
+      classroomRoleRef.current === "student"
+        ? syncedPageSnapshotsRef.current.get(`${activeDocKey}::${activePageNum}`)
+        : undefined;
+    if (syncedSnap) {
+      const syncedNotes = applySyncedNarrationsToTutorNotes(syncedSnap, lang);
+      if (Object.keys(syncedNotes).length > 0) {
+        const tutorKey = `${doc.session_id}:${activePageNum}:${lang}`;
+        setBoundedMap(prefetchedTutorNotesRef.current, tutorKey, syncedNotes, TUTOR_CACHE_MAX);
+        setTutorNotes(syncedNotes);
+        setIsPreparingTutorPage(false);
+        return;
+      }
+    }
+    const tutorKey = `${doc.session_id}:${activePageNum}:${lang}`;
     const prefetched = prefetchedTutorNotesRef.current.get(tutorKey);
     if (prefetched && Object.keys(prefetched).length > 0) {
       setTutorNotes(prefetched);
@@ -861,10 +1095,11 @@ export function WorkspaceShell() {
     return () => {
       cancelled = true;
     };
-  }, [doc.session_id, currentPage?.page_number, lang, narrationMode, blocks]);
+  }, [doc.session_id, doc.filename, currentPage?.page_number, lang, narrationMode, blocks]);
 
   // Background TTS pre-warming split across up to 4 concurrent workers
   useEffect(() => {
+    if (!editionInfo.isResolved || isTeacherEdition) return;
     if (isAnalyzing || blocks.length === 0) return;
     if (narrationMode === "teach" && isPreparingTutorPage) return;
 
@@ -939,6 +1174,8 @@ export function WorkspaceShell() {
       }
     };
   }, [
+    editionInfo.isResolved,
+    isTeacherEdition,
     doc.session_id,
     currentPage?.page_number,
     lang,
@@ -1961,6 +2198,10 @@ export function WorkspaceShell() {
       if (isInspectableBlock(block)) {
         setInspectedBlockId(block.block_id);
       }
+      // Teacher is sighted: clicking selects & updates inspector/Teach target with zero auto-TTS.
+      if (isTeacherEditionRef.current) {
+        return;
+      }
       playBlock(block, wordIndex, true);
     },
     [playBlock]
@@ -2169,6 +2410,7 @@ export function WorkspaceShell() {
   const warmedAudioPagesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    if (!editionInfo.isResolved || isTeacherEdition) return;
     const activeVoice = selectedVoice;
     if (!isLocalOfflineVoice(activeVoice)) return;
     if (!bookSession || bookSession.totalPages < 1) return;
@@ -2299,9 +2541,9 @@ export function WorkspaceShell() {
       cancelled = true;
       abort.abort();
     };
-  }, [bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
+  }, [editionInfo.isResolved, isTeacherEdition, bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
 
-  const speakAnnouncement = useCallback((text: string, preserveStatus = false) => {
+  const speakAnnouncement = useCallback((text: string, preserveStatus = false, forceSpeak = false) => {
     const clean = text.trim();
     if (!clean) return;
     // Always expose status via the persistent NVDA/JAWS live announcer
@@ -2309,8 +2551,8 @@ export function WorkspaceShell() {
     if (!preserveStatus) {
       setStatusMessage(clean);
     }
-    // In Screen-Reader First mode, NEVER auto-play Kokoro over NVDA/JAWS speech
-    if (screenReaderModeRef.current) {
+    // In Screen-Reader First mode or Teacher Edition (unless explicitly previewing), NEVER auto-play TTS
+    if (screenReaderModeRef.current || (isTeacherEditionRef.current && !forceSpeak)) {
       return;
     }
     const controller = controllerRef.current;
@@ -2777,6 +3019,7 @@ export function WorkspaceShell() {
             });
             // Immediately prefetch Sentence-1 Kokoro audio for Block 1 so playback is ready
             if (
+              !isTeacherEditionRef.current &&
               block1PrefetchedSeqRef.current !== seq &&
               !isDecorativeBlock(evt.block)
             ) {
@@ -3042,6 +3285,7 @@ export function WorkspaceShell() {
   };
 
   const prefetchAnnouncement = useCallback((text: string) => {
+    if (isTeacherEditionRef.current) return;
     const clean = text.trim();
     if (!clean) return;
     void synthesizeSpeech({
@@ -4432,22 +4676,10 @@ export function WorkspaceShell() {
     [captureFocus, stopPlayback]
   );
 
-  const editionInfo = useEdition();
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    if (editionInfo.edition === "teacher") {
-      document.title = "STEMSense Teacher — Classroom Console";
-    } else if (editionInfo.edition === "student") {
-      document.title = "STEMSense Student — Accessible STEM Reader";
-    } else {
-      document.title = "STEMSense — Interactive Textbook Reader & Diagram Explorer";
-    }
-  }, [editionInfo.edition]);
   const [editionHomeDismissed, setEditionHomeDismissed] = useState(false);
   const CLASS_ENDED_NOTICE_KEY = "stemsense.class_ended_notice.v1";
   const [classEndedNotice, setClassEndedNotice] = useState<string | null>(null);
   const notesRecorderRef = useRef<UseClassNotesRecorderResult | null>(null);
-  const classroomRoleRef = useRef<RoomRole | null>(null);
   const [selfStudyDoubt, setSelfStudyDoubt] = useState<{
     open: boolean;
     question: string;
@@ -4492,6 +4724,53 @@ export function WorkspaceShell() {
     }
   }, [editionInfo.edition, stopPlayback]);
 
+  const applySyncedSnapshotToStudent = useCallback((snapshot: SyncedPageContent) => {
+    if (!snapshot || !snapshot.doc_id || typeof snapshot.page_number !== "number") return;
+    const key = `${snapshot.doc_id}::${snapshot.page_number}`;
+    syncedPageSnapshotsRef.current.set(key, snapshot);
+    if (classroomRoleRef.current !== "student") return;
+
+    const activeDocId = syncDocKeyRef.current || docRef.current.filename || "demo";
+    const curPageNum =
+      bookSessionRef.current?.currentPage ??
+      docRef.current.pages[pageIdxRef.current]?.page_number ??
+      pageIdxRef.current + 1;
+    if (snapshot.doc_id !== activeDocId || snapshot.page_number !== curPageNum) {
+      return;
+    }
+
+    const sig = JSON.stringify([
+      key,
+      snapshot.updated_at ?? "",
+      snapshot.blocks?.map((b) => [b.block_id, b.text_en, b.text_hi, b.explanation, b.diagram_summary]),
+      Object.entries(snapshot.narrations ?? {}).map(([id, n]) => [id, n.narration, n.key_concept]),
+    ]);
+    if (sig === lastAppliedSyncedSigRef.current) return;
+    lastAppliedSyncedSigRef.current = sig;
+
+    // Apply Teacher's exact AI explanation / tutor notes (preserving Student theme/font/lang/voice)
+    const syncedNotes = applySyncedNarrationsToTutorNotes(snapshot, langRef.current);
+    if (Object.keys(syncedNotes).length > 0) {
+      const tutorKey = `${docRef.current.session_id}:${snapshot.page_number}:${langRef.current}`;
+      setBoundedMap(prefetchedTutorNotesRef.current, tutorKey, syncedNotes, TUTOR_CACHE_MAX);
+      setTutorNotes(syncedNotes);
+      setIsPreparingTutorPage(false);
+    }
+
+    // Apply Teacher's exact extracted blocks (text_en / text_hi / diagram / equation / table)
+    if (Array.isArray(snapshot.blocks) && snapshot.blocks.length > 0) {
+      setDoc((prev) => {
+        const idx = prev.pages.findIndex((p) => p.page_number === snapshot.page_number);
+        if (idx < 0) return prev;
+        const page = prev.pages[idx];
+        const merged = mergeSyncedPageBlocks(page.blocks, snapshot.blocks, snapshot.page_number);
+        const nextPages = prev.pages.slice();
+        nextPages[idx] = { ...page, blocks: merged };
+        return { ...prev, pages: nextPages };
+      });
+    }
+  }, []);
+
   const classroom = useClassroomSync({
     lang,
     studyLang,
@@ -4500,6 +4779,7 @@ export function WorkspaceShell() {
     teacherSnapshot,
     onApplyTeacherState: applyTeacherStateToStudent,
     onOpenPushedQuiz: handleOpenPushedQuiz,
+    onPageContentSynced: applySyncedSnapshotToStudent,
     onRoomEnded: handleRoomEnded,
     onNotice: (msg) => {
       setStatusMessage(msg);
@@ -4507,6 +4787,61 @@ export function WorkspaceShell() {
     },
   });
   classroomRoleRef.current = classroom.role;
+  const { publishPageContent, getSyncedPageContent } = classroom;
+
+  // Teacher: publish exact extracted page blocks + AI explanation text to room whenever ready
+  const publishCurrentPageToRoom = useCallback(() => {
+    if (classroom.role !== "teacher" || !classroom.roomCode) return;
+    if (appScreen !== "reader" || blocksRef.current.length === 0) return;
+    const activeDocId = syncDocKeyRef.current || docRef.current.filename || "demo";
+    const pageNum =
+      bookSessionRef.current?.currentPage ??
+      docRef.current.pages[pageIdxRef.current]?.page_number ??
+      pageIdxRef.current + 1;
+    publishPageContent(
+      buildSyncedPageContent(
+        activeDocId,
+        pageNum,
+        docRef.current.filename || null,
+        blocksRef.current,
+        tutorNotesRef.current
+      )
+    );
+  }, [classroom.role, classroom.roomCode, publishPageContent, appScreen]);
+
+  useEffect(() => {
+    if (classroom.role !== "teacher" || !classroom.roomCode) return;
+    if (appScreen !== "reader" || blocks.length === 0) return;
+    publishCurrentPageToRoom();
+  }, [
+    classroom.role,
+    classroom.roomCode,
+    appScreen,
+    syncDocKey,
+    doc.filename,
+    currentPageNumberForSync,
+    blocks,
+    tutorNotes,
+    publishCurrentPageToRoom,
+  ]);
+
+  // Student: apply cached Teacher snapshot immediately when switching/loading the matching page
+  useEffect(() => {
+    if (classroom.role !== "student") return;
+    const activeDocId = syncDocKey || doc.filename || "demo";
+    const snap = getSyncedPageContent(activeDocId, currentPageNumberForSync);
+    if (snap) {
+      applySyncedSnapshotToStudent(snap);
+    }
+  }, [
+    classroom.role,
+    classroom.syncedPagesByKey,
+    getSyncedPageContent,
+    syncDocKey,
+    doc.filename,
+    currentPageNumberForSync,
+    applySyncedSnapshotToStudent,
+  ]);
 
   const handleEndRoomAndReturn = useCallback(() => {
     classroom.endRoom();
@@ -4614,7 +4949,6 @@ export function WorkspaceShell() {
     />
   ) : null;
 
-  const isTeacherEdition = editionInfo.edition === "teacher";
   const isTeacherLiveClass =
     isTeacherEdition && classroom.role === "teacher" && Boolean(classroom.roomCode);
   const isStudentLiveClass =
@@ -4993,7 +5327,7 @@ export function WorkspaceShell() {
             });
         }}
         onSpeak={(txt) => {
-          void speakAnnouncement(txt);
+          void speakAnnouncement(txt, false, true);
         }}
         showEditionPreview={editionInfo.edition === "both"}
         onBackToHome={
@@ -5078,7 +5412,7 @@ export function WorkspaceShell() {
           restoreFocus();
         }}
         onSpeakText={(txt) => {
-          void speakAnnouncement(txt);
+          void speakAnnouncement(txt, false, true);
         }}
         onJumpToPage={(pgNum) => {
           setAppScreen("reader");
@@ -5989,6 +6323,7 @@ export function WorkspaceShell() {
                 activeSectionBlockId={classroom.activeBlockId}
                 isStudentFollowing={classroom.role === "student" && classroom.studentFollowing}
                 onTeachBlock={(blockId, title, figureId) => {
+                  publishCurrentPageToRoom();
                   classroom.broadcastActiveSection(blockId, title, figureId);
                 }}
               />
@@ -6469,7 +6804,7 @@ export function WorkspaceShell() {
           restoreFocus();
         }}
         onSpeakText={(txt) => {
-          void speakAnnouncement(txt);
+          void speakAnnouncement(txt, false, true);
         }}
         onJumpToPage={(pgNum) => {
           if (bookSession) {

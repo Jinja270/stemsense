@@ -107,6 +107,11 @@ footer :focus-visible {
   outline-color: var(--footer-focus-ring);
 }
 
+main[data-no-focus-frame="true"]:focus,
+main[data-no-focus-frame="true"]:focus-visible {
+  outline: none;
+}
+
 .skip-link {
   position: absolute;
   left: -9999px;
