@@ -599,10 +599,23 @@ async def stream_session_page(
                     )
 
                 elapsed_ms = int(round((time.perf_counter() - started) * 1000.0))
+                safe_cached = cached_response.model_copy(
+                    update={
+                        "pages": [
+                            p.model_copy(
+                                update={
+                                    "clean_page_image_path": p.clean_page_url
+                                    or (Path(p.clean_page_image_path).name if p.clean_page_image_path else "")
+                                }
+                            )
+                            for p in cached_response.pages
+                        ]
+                    }
+                )
                 yield format_sse_event(
                     "done",
                     {
-                        "page": cached_response.model_dump(mode="json"),
+                        "page": safe_cached.model_dump(mode="json"),
                         "cached": True,
                         "elapsed_ms": elapsed_ms,
                     },
@@ -896,10 +909,23 @@ async def stream_session_page(
                 os.replace(tmp_cache, cache_path)
 
             elapsed_ms = int(round((time.perf_counter() - started) * 1000.0))
+            safe_resp = response.model_copy(
+                update={
+                    "pages": [
+                        p.model_copy(
+                            update={
+                                "clean_page_image_path": p.clean_page_url
+                                or (Path(p.clean_page_image_path).name if p.clean_page_image_path else "")
+                            }
+                        )
+                        for p in response.pages
+                    ]
+                }
+            )
             yield format_sse_event(
                 "done",
                 {
-                    "page": response.model_dump(mode="json"),
+                    "page": safe_resp.model_dump(mode="json"),
                     "cached": False,
                     "elapsed_ms": elapsed_ms,
                 },

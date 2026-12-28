@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
@@ -263,6 +264,16 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
     }
 
 
+def _sanitize_response_paths(doc: DocumentAnalysisResponse) -> DocumentAnalysisResponse:
+    """Strip absolute server filesystem paths from API responses while preserving URLs."""
+    sanitized_pages = []
+    for p in doc.pages:
+        raw_path = p.clean_page_image_path or ""
+        safe_path = p.clean_page_url or (Path(raw_path).name if raw_path else "")
+        sanitized_pages.append(p.model_copy(update={"clean_page_image_path": safe_path}))
+    return doc.model_copy(update={"pages": sanitized_pages})
+
+
 @app.post("/api/v1/analyze", response_model=DocumentAnalysisResponse)
 async def analyze_endpoint(
     file: UploadFile = File(...),
@@ -280,7 +291,7 @@ async def analyze_endpoint(
     filename = file.filename or "upload"
 
     try:
-        return await analyze_document(
+        result = await analyze_document(
             file_bytes=file_bytes,
             filename=filename,
             include_base64=embed_base64,
@@ -291,6 +302,7 @@ async def analyze_endpoint(
             verify_fn=deps.get("verify_fn"),
             groq_client=deps.get("groq_client"),
         )
+        return _sanitize_response_paths(result)
     except UnsupportedMediaTypeError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -364,7 +376,7 @@ async def get_session_page_endpoint(
             detail="page_number must be >= 1.",
         )
     try:
-        return await analyze_session_page(
+        result = await analyze_session_page(
             session_id=session_id,
             page_number=page_number,
             include_base64=include_base64,
@@ -374,6 +386,7 @@ async def get_session_page_endpoint(
             verify_fn=deps.get("verify_fn"),
             groq_client=deps.get("groq_client"),
         )
+        return _sanitize_response_paths(result)
     except SessionResourceNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -521,7 +534,7 @@ async def analyze_sample_endpoint(
             detail=str(exc),
         ) from exc
 
-    return await analyze_document(
+    result = await analyze_document(
         file_bytes=file_bytes,
         filename=filename,
         include_base64=include_base64,
@@ -531,6 +544,7 @@ async def analyze_sample_endpoint(
         verify_fn=deps.get("verify_fn"),
         groq_client=deps.get("groq_client"),
     )
+    return _sanitize_response_paths(result)
 
 
 @app.get("/api/v1/tts/voices")

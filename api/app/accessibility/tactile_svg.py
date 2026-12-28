@@ -136,6 +136,10 @@ def _trace_image_to_tactile_paths(
     box_h: float,
 ) -> tuple[list[str], int]:
     """Trace actual diagram strokes from a raster crop using OpenCV Canny contours + Hough lines."""
+    import io
+    import logging
+
+    logger = logging.getLogger(__name__)
     try:
         import cv2
         import numpy as np
@@ -144,30 +148,41 @@ def _trace_image_to_tactile_paths(
             return [], 0
         raw_b64 = image_data_url.split(",", 1)[1]
         img_bytes = base64.b64decode(raw_b64)
-        arr = np.frombuffer(img_bytes, dtype=np.uint8)
+        arr = np.frombuffer(img_bytes, dtype=np.uint8).copy()
         gray = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
         if gray is None or gray.size == 0:
+            # Fallback via Pillow for environments where OpenCV PNG codec fails
+            from PIL import Image
+
+            with Image.open(io.BytesIO(img_bytes)) as pil_img:
+                gray = np.array(pil_img.convert("L"), dtype=np.uint8, copy=True)
+        if gray is None or gray.size == 0:
             return [], 0
-        ih, iw = gray.shape[:2]
+
+        gray = np.ascontiguousarray(gray, dtype=np.uint8)
+        ih, iw = int(gray.shape[0]), int(gray.shape[1])
         scale = min(box_w / max(1, iw), box_h / max(1, ih))
         ox = box_x + (box_w - iw * scale) / 2.0
         oy = box_y + (box_h - ih * scale) / 2.0
 
         blurred = cv2.GaussianBlur(gray, (3, 3), 0)
         edges = cv2.Canny(blurred, 60, 160)
-        contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours_res = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours = contours_res[0] if len(contours_res) == 2 else contours_res[1]
         svg_paths: list[str] = []
         traced_count = 0
 
         # Primary outlines (solid thick tactile stroke for swell paper)
         for cnt in sorted(contours, key=cv2.contourArea, reverse=True)[:45]:
-            if cv2.arcLength(cnt, False) < 28:
+            arc_len = float(cv2.arcLength(cnt, False))
+            if arc_len < 28.0:
                 continue
-            eps = 0.008 * cv2.arcLength(cnt, False)
+            eps = 0.008 * arc_len
             approx = cv2.approxPolyDP(cnt, eps, False)
-            if len(approx) < 2:
+            coords = np.asarray(approx, dtype=np.float64).reshape(-1, 2)
+            if coords.shape[0] < 2:
                 continue
-            pts = [f"{ox + p[0][0] * scale:.1f},{oy + p[0][1] * scale:.1f}" for p in approx]
+            pts = [f"{ox + float(px) * scale:.1f},{oy + float(py) * scale:.1f}" for px, py in coords]
             d = "M " + " L ".join(pts)
             svg_paths.append(
                 f'  <path d="{d}" fill="none" stroke="#000000" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round" />'
@@ -184,15 +199,16 @@ def _trace_image_to_tactile_paths(
             maxLineGap=10,
         )
         if lines is not None:
-            for seg in lines[:24]:
-                x1, y1, x2, y2 = seg[0]
+            for seg in np.asarray(lines, dtype=np.float64).reshape(-1, 4)[:24]:
+                x1, y1, x2, y2 = float(seg[0]), float(seg[1]), float(seg[2]), float(seg[3])
                 svg_paths.append(
                     f'  <line x1="{ox + x1 * scale:.1f}" y1="{oy + y1 * scale:.1f}" x2="{ox + x2 * scale:.1f}" y2="{oy + y2 * scale:.1f}" stroke="#000000" stroke-width="2.2" stroke-dasharray="12,6" />'
                 )
                 traced_count += 1
 
         return svg_paths, traced_count
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Tactile SVG stroke tracing failed: %s", exc)
         return [], 0
 
 
