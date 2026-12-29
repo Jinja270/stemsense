@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertCircle,
   Check,
   Compass,
   Hand,
@@ -47,10 +48,19 @@ interface ClassroomStudentBarProps {
   autoRecordNotes?: boolean;
   isRecordingNotes?: boolean;
   notesSaving?: boolean;
+  recordingElapsedSec?: number;
   notesStatus?: string;
+  notesSaveResult?: { ok: boolean; message: string; at: number } | null;
   onToggleAutoRecordNotes?: () => void;
   onSaveNoteNow?: () => void;
   compactMode?: boolean;
+}
+
+function formatRecordingDuration(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
 export function ClassroomStudentBar({
@@ -82,7 +92,9 @@ export function ClassroomStudentBar({
   autoRecordNotes = false,
   isRecordingNotes = false,
   notesSaving = false,
+  recordingElapsedSec = 0,
   notesStatus = "",
+  notesSaveResult = null,
   onToggleAutoRecordNotes,
   onSaveNoteNow,
   compactMode = false,
@@ -330,17 +342,27 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleAutoRecordNotes}
               aria-pressed={autoRecordNotes}
-              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 autoRecordNotes
                   ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
                   : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
               }`}
             >
+              {isRecordingNotes && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-2 h-2 rounded-full bg-current motion-safe:animate-pulse shrink-0"
+                />
+              )}
               <span>
                 {autoRecordNotes
-                  ? isHi
-                    ? "रिकॉर्डिंग चालू"
-                    : "Recording Notes"
+                  ? isRecordingNotes
+                    ? isHi
+                      ? `रिकॉर्डिंग ${formatRecordingDuration(recordingElapsedSec)}`
+                      : `REC ${formatRecordingDuration(recordingElapsedSec)}`
+                    : isHi
+                      ? "रिकॉर्डिंग प्रतीक्षा"
+                      : "Recording Armed"
                   : isHi
                     ? "ऑटो-रिकॉर्ड नोट्स"
                     : "Auto-Record Notes"}
@@ -357,6 +379,24 @@ export function ClassroomStudentBar({
             >
               {notesSaving ? (isHi ? "सहेज रहे..." : "Saving...") : isHi ? "नोट सहेजें" : "Save Note"}
             </button>
+          )}
+
+          {notesSaveResult && (
+            <output
+              aria-live="polite"
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold inline-flex items-center gap-1.5 max-w-[260px] ${
+                notesSaveResult.ok
+                  ? "border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
+                  : "border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)]"
+              }`}
+            >
+              {notesSaveResult.ok ? (
+                <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="truncate">{notesSaveResult.message}</span>
+            </output>
           )}
 
           <button

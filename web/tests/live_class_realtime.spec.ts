@@ -239,7 +239,9 @@ test.describe("STEMSense Dual-Stack Realtime Live Class Detection", () => {
       ).toEqual([]);
 
       await expect(student.locator("#student-class-code")).toBeVisible({ timeout: 12_000 });
-      await expect(student.getByText(/Class ended — your notes and recording were saved/i)).toBeVisible({
+      await expect(
+        student.locator("#reader-main").getByText(/Class ended — your notes and recording were saved/i),
+      ).toBeVisible({
         timeout: 8_000,
       });
 

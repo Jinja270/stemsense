@@ -28,11 +28,19 @@ interface RecordingMeta {
   pageNumber: number | null;
 }
 
+export interface NotesSaveResult {
+  ok: boolean;
+  message: string;
+  at: number;
+}
+
 export interface UseClassNotesRecorderResult {
   autoRecordEnabled: boolean;
   isRecording: boolean;
   isSaving: boolean;
+  recordingElapsedSec: number;
   lastSavedStatus: string;
+  lastSaveResult: NotesSaveResult | null;
   setAutoRecordEnabled: (next: boolean) => void;
   saveNoteNow: () => Promise<void>;
   flushPendingNote: () => Promise<void>;
@@ -57,7 +65,46 @@ export function useClassNotesRecorder({
   const [autoRecordEnabled, setAutoRecordEnabledState] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
   const [lastSavedStatus, setLastSavedStatus] = useState("");
+  const [lastSaveResult, setLastSaveResult] = useState<NotesSaveResult | null>(null);
+  const saveFeedbackTimerRef = useRef<number | null>(null);
+
+  const reportSaveResult = useCallback((ok: boolean, message: string) => {
+    setLastSavedStatus(message);
+    setLastSaveResult({ ok, message, at: Date.now() });
+    if (saveFeedbackTimerRef.current !== null) {
+      window.clearTimeout(saveFeedbackTimerRef.current);
+    }
+    saveFeedbackTimerRef.current = window.setTimeout(() => {
+      setLastSaveResult(null);
+      saveFeedbackTimerRef.current = null;
+    }, 8000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (saveFeedbackTimerRef.current !== null) {
+        window.clearTimeout(saveFeedbackTimerRef.current);
+        saveFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordingElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setRecordingElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setRecordingElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isRecording]);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -101,7 +148,13 @@ export function useClassNotesRecorder({
 
   const flushChunk = useCallback(
     async (audioBlob: Blob | null, meta: RecordingMeta) => {
-      if (!meta.textbookContext.trim() && !audioBlob) return;
+      if (!meta.textbookContext.trim() && !audioBlob) {
+        reportSaveResult(
+          false,
+          isHi ? "सहेजने के लिए अभी कोई रिकॉर्डिंग या पाठ नहीं है।" : "Nothing to save yet."
+        );
+        return;
+      }
       setIsSaving(true);
       try {
         const label = meta.title || meta.docTitle || (isHi ? "कक्षा नोट" : "Class Section");
@@ -121,18 +174,20 @@ export function useClassNotesRecorder({
           },
           serverBaseUrl
         );
-        setLastSavedStatus(
-          isHi ? `अध्ययन नोट सहेजा गया: ${label}` : `Study note saved for ${label}`
+        reportSaveResult(
+          true,
+          isHi ? `नोट सहेजा गया: ${label}` : `Note saved: ${label}`
         );
       } catch {
-        setLastSavedStatus(
-          isHi ? "अध्ययन नोट सहेजा नहीं जा सका।" : "Could not save study note right now."
+        reportSaveResult(
+          false,
+          isHi ? "नोट सहेजा नहीं जा सका — पुनः प्रयास करें।" : "Could not save note — try again."
         );
       } finally {
         setIsSaving(false);
       }
     },
-    [classId, sessionId, lang, isHi, serverBaseUrl]
+    [classId, sessionId, lang, isHi, serverBaseUrl, reportSaveResult]
   );
 
   const stopRecorderAndCollect = useCallback((): Promise<Blob | null> => {
@@ -321,7 +376,9 @@ export function useClassNotesRecorder({
     autoRecordEnabled,
     isRecording,
     isSaving,
+    recordingElapsedSec,
     lastSavedStatus,
+    lastSaveResult,
     setAutoRecordEnabled,
     saveNoteNow,
     flushPendingNote,

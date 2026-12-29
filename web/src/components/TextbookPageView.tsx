@@ -106,7 +106,66 @@ export function TextbookPageView({
   const [invertPage, setInvertPage] = useState(false);
   const [flatTables, setFlatTables] = useState<Record<string, boolean>>({});
   const [exploringEqId, setExploringEqId] = useState<string | null>(null);
+  const [teachMenu, setTeachMenu] = useState<{
+    x: number;
+    y: number;
+    blockId: string;
+    title: string;
+    figureId: string | null;
+    isDiagram: boolean;
+  } | null>(null);
+  const teachMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const lastMathSyncTickRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!teachMenu) return;
+    const openedAt = Date.now();
+    teachMenuBtnRef.current?.focus({ preventScroll: true });
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest('[data-teach-context-menu="true"]')) return;
+      setTeachMenu(null);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        setTeachMenu(null);
+      }
+    };
+    const onScroll = () => {
+      if (Date.now() - openedAt < 300) return;
+      setTeachMenu(null);
+    };
+    window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [teachMenu]);
+
+  const openTeachContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLElement>, block: PageBlock, title: string) => {
+      if (!isTeacherHosting || !onTeachBlock) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const menuWidth = 220;
+      const menuHeight = 56;
+      const maxX = typeof window !== "undefined" ? Math.max(8, window.innerWidth - menuWidth - 8) : e.clientX;
+      const maxY = typeof window !== "undefined" ? Math.max(8, window.innerHeight - menuHeight - 8) : e.clientY;
+      setTeachMenu({
+        x: Math.min(Math.max(8, e.clientX), maxX),
+        y: Math.min(Math.max(8, e.clientY), maxY),
+        blockId: block.block_id,
+        title: title.slice(0, 100),
+        figureId: block.block_type === "diagram" ? block.block_id : null,
+        isDiagram: block.block_type === "diagram",
+      });
+    },
+    [isTeacherHosting, onTeachBlock]
+  );
 
   useEffect(() => {
     if (!externalMathSyncTick || externalMathSyncTick === lastMathSyncTickRef.current) {
@@ -155,7 +214,8 @@ export function TextbookPageView({
 
   // Scroll active diagram/equation/table block gently into view when reader lands on it
   useEffect(() => {
-    if (!activeBlockId || viewMode !== "reading") return;
+    const targetBlockId = isStudentFollowing && activeSectionBlockId ? activeSectionBlockId : activeBlockId;
+    if (!targetBlockId || viewMode !== "reading") return;
     if (
       typeof document !== "undefined" &&
       document.documentElement.dataset.magnifierOpen === "true" &&
@@ -163,16 +223,16 @@ export function TextbookPageView({
     ) {
       return;
     }
-    const el = blockRefs.current.get(activeBlockId);
+    const el = blockRefs.current.get(targetBlockId);
     if (!el) return;
     const prefersReduced =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     el.scrollIntoView({
-      block: "nearest",
+      block: isStudentFollowing && activeSectionBlockId ? "center" : "nearest",
       behavior: prefersReduced ? "auto" : "smooth",
     });
-  }, [activeBlockId, viewMode]);
+  }, [activeBlockId, activeSectionBlockId, isStudentFollowing, viewMode]);
 
   const makeBlockKeyHandler =
     (block: PageBlock, alsoInspect = false, focusTree = false) =>
@@ -461,9 +521,10 @@ export function TextbookPageView({
                   ref={setBlockRef(block.block_id)}
                   tabIndex={0}
                   onClick={() => onSelectBlock(block, 0)}
+                  onContextMenu={(e) => openTeachContextMenu(e, block, rawDisplayText)}
                   onKeyDown={makeBlockKeyHandler(block)}
                   className={`border-b-2 pb-2.5 cursor-pointer transition-colors ${
-                    isActive
+                    isActive || activeSectionBlockId === block.block_id
                       ? "border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-2 -mx-3"
                       : "border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] px-1 -mx-1"
                   }`}
@@ -517,9 +578,10 @@ export function TextbookPageView({
                   ref={setBlockRef(block.block_id)}
                   tabIndex={0}
                   onClick={() => onSelectBlock(block, 0)}
+                  onContextMenu={(e) => openTeachContextMenu(e, block, actTitle)}
                   onKeyDown={makeBlockKeyHandler(block)}
                   className={`border-[1.5px] border-l-[4px] bg-[var(--activity-bg)] px-5 py-4 cursor-pointer transition-colors ${
-                    isActive
+                    isActive || activeSectionBlockId === block.block_id
                       ? "border-[var(--accent)] border-l-[var(--accent)]"
                       : "border-[var(--border-strong)] border-l-[var(--accent)] hover:bg-[var(--bg-subtle)]"
                   }`}
@@ -587,9 +649,10 @@ export function TextbookPageView({
                     onSelectBlock(block, 0);
                     onInspectBlock(block, true);
                   }}
+                  onContextMenu={(e) => openTeachContextMenu(e, block, headline)}
                   onKeyDown={makeBlockKeyHandler(block, true, true)}
                   className={`border-2 p-4 cursor-pointer transition-colors ${
-                    isActive || isInspected
+                    isActive || isInspected || activeSectionBlockId === block.block_id
                       ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                       : "border-[var(--border-strong)] bg-[var(--bg-plate)] hover:bg-[var(--bg-subtle)]"
                   }`}
@@ -734,9 +797,10 @@ export function TextbookPageView({
                     onSelectBlock(block, 0);
                     onInspectBlock(block, false);
                   }}
+                  onContextMenu={(e) => openTeachContextMenu(e, block, headline)}
                   onKeyDown={makeBlockKeyHandler(block, true, false)}
                   className={`border-2 p-4 cursor-pointer transition-colors ${
-                    isActive || isInspected
+                    isActive || isInspected || activeSectionBlockId === block.block_id
                       ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                       : "border-[var(--border-strong)] bg-[var(--bg-plate)] hover:bg-[var(--bg-subtle)]"
                   }`}
@@ -925,6 +989,13 @@ export function TextbookPageView({
                     onSelectBlock(block, 0);
                     onInspectBlock(block, false);
                   }}
+                  onContextMenu={(e) =>
+                    openTeachContextMenu(
+                      e,
+                      block,
+                      block.source_crop?.caption_text || (lang === "hi" ? "समीकरण" : "Equation")
+                    )
+                  }
                   onKeyDown={(e) => {
                     const isExploreShortcut = screenReaderMode
                       ? e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === "e" || e.key === "E")
@@ -1039,19 +1110,38 @@ export function TextbookPageView({
             }
 
             // Standard textbook paragraph or caption (teacher text in Teach: AI mode, raw text in Verbatim mode)
+            const isTeachingThisBlock = activeSectionBlockId === block.block_id;
             return (
               <section
                 key={block.block_id}
                 ref={setBlockRef(block.block_id)}
                 tabIndex={0}
                 onClick={() => onSelectBlock(block, 0)}
+                onContextMenu={(e) =>
+                  openTeachContextMenu(
+                    e,
+                    block,
+                    getBlockHeadline(block, lang) || rawDisplayText.slice(0, 80)
+                  )
+                }
                 onKeyDown={makeBlockKeyHandler(block)}
                 className={`cursor-pointer transition-colors ${
-                  isActive
-                    ? "border-l-[4px] border-l-[var(--accent)] pl-3 -ml-3"
+                  isActive || isTeachingThisBlock
+                    ? "border-l-[4px] border-l-[var(--accent)] bg-[var(--accent-soft)]/50 pl-3 py-1 -ml-3"
                     : "hover:bg-[var(--bg-subtle)]/60 px-1 -mx-1"
                 }`}
               >
+                {isTeachingThisBlock && (isTeacherHosting || isStudentFollowing) && (
+                  <span className="inline-block mb-1 lms-pill px-2 py-0.5 text-[11px] font-bold bg-[var(--accent)] text-[var(--accent-ink)]">
+                    {isTeacherHosting
+                      ? lang === "hi"
+                        ? "छात्रों को दिखा रहे हैं"
+                        : "Teaching this"
+                      : lang === "hi"
+                        ? "शिक्षक यह पढ़ा रहे हैं"
+                        : "Teacher is explaining this"}
+                  </span>
+                )}
                 <p
                   lang={effectiveLang}
                   className={`leading-[1.7] ${
@@ -1074,6 +1164,35 @@ export function TextbookPageView({
           })
         )}
       </div>
+
+      {teachMenu && isTeacherHosting && onTeachBlock && (
+        <div
+          data-teach-context-menu="true"
+          role="menu"
+          aria-label={lang === "hi" ? "शिक्षण विकल्प" : "Teaching options"}
+          style={{ left: `${teachMenu.x}px`, top: `${teachMenu.y}px` }}
+          className="fixed z-[120] min-w-[200px] lms-surface border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl p-1"
+        >
+          <button
+            ref={teachMenuBtnRef}
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onTeachBlock(teachMenu.blockId, teachMenu.title, teachMenu.figureId);
+              setTeachMenu(null);
+            }}
+            className="w-full min-h-9 px-3 py-1.5 text-left text-xs font-bold lms-control bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] focus:bg-[var(--accent)] focus:text-[var(--accent-ink)] cursor-pointer"
+          >
+            {teachMenu.isDiagram
+              ? lang === "hi"
+                ? "यह चित्र पढ़ाएँ"
+                : "Teach this image"
+              : lang === "hi"
+                ? "यह पढ़ाएँ"
+                : "Teach this"}
+          </button>
+        </div>
+      )}
 
       {exploringEquationBlock?.equation && (
         <MathTreeExplorer

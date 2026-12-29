@@ -260,6 +260,8 @@ export function AskPageDialog({
       setLastQuestion(null);
       setAnswer(null);
       setFollowUp(null);
+      setEscalated(false);
+      setEscalating(false);
       setShowHistory(false);
       setError(null);
       setIsLoading(false);
@@ -299,6 +301,8 @@ export function AskPageDialog({
       setIsRecording(false);
       setIsTranscribing(false);
       setIsLoading(false);
+      setEscalated(false);
+      setEscalating(false);
     };
   }, [open, abortInFlight, stopActiveMedia, onClose]);
 
@@ -321,6 +325,8 @@ export function AskPageDialog({
       setError(null);
       setAnswer(null);
       setFollowUp(null);
+      setEscalated(false);
+      setEscalating(false);
       try {
         const res = await fetch("/api/v1/tutor/ask", {
           method: "POST",
