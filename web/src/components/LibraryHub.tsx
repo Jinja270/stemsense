@@ -3,9 +3,11 @@
 import {
   ArrowRight,
   BookOpen,
+  Command,
   Eye,
   FileUp,
   Headphones,
+  HelpCircle,
   Mic,
   MicOff,
   Play,
@@ -78,6 +80,10 @@ interface LibraryHubProps {
   onOpenLibraryPdf: (docId: string, pageNumber: number) => void;
   onSpeak: (text: string) => void;
   shortcutsDisabled?: boolean;
+  voiceCmdsOn?: boolean;
+  onToggleVoiceCmds?: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenHelpMenu?: () => void;
   showEditionPreview?: boolean;
   onBackToHome?: () => void;
   backToHomeLabel?: string;
@@ -260,6 +266,10 @@ export function LibraryHub({
   onOpenLibraryPdf,
   onSpeak,
   shortcutsDisabled = false,
+  voiceCmdsOn = false,
+  onToggleVoiceCmds,
+  onOpenCommandPalette,
+  onOpenHelpMenu,
   showEditionPreview = false,
   onBackToHome,
   backToHomeLabel,
@@ -577,7 +587,18 @@ export function LibraryHub({
         } else if (lower === "s") {
           e.preventDefault();
           onOpenParitySuite();
-        } else if (lower === "0" || lower === "i") {
+        } else if (lower === "0") {
+          if (onOpenHelpMenu) {
+            e.preventDefault();
+            onOpenHelpMenu();
+          } else {
+            e.preventDefault();
+            const help = isHi
+              ? `पुस्तकालय में ${items.length} आइटम हैं। स्क्रीन-रीडर प्रथम मोड चालू है। शॉर्टकट के लिए Alt+Shift के साथ स्लैश (खोज), U (अपलोड), S (सुइट), या 1–9 दबाएँ।`
+              : `STEMSense Library. ${items.length} items. Screen-Reader First mode is ON. Use Alt+Shift+Slash to search, Alt+Shift+U to upload, Alt+Shift+S for Parity Suite, or Alt+Shift+1 through 9 to open a book.`;
+            reportStatus(help, "polite", false);
+          }
+        } else if (lower === "i") {
           e.preventDefault();
           const help = isHi
             ? `पुस्तकालय में ${items.length} आइटम हैं। स्क्रीन-रीडर प्रथम मोड चालू है। शॉर्टकट के लिए Alt+Shift के साथ स्लैश (खोज), U (अपलोड), S (सुइट), या 1–9 दबाएँ।`
@@ -628,7 +649,18 @@ export function LibraryHub({
       } else if (e.key.toLowerCase() === "s") {
         e.preventDefault();
         onOpenParitySuite();
-      } else if (e.key.toLowerCase() === "i" || e.key === "0") {
+      } else if (e.key === "0") {
+        if (onOpenHelpMenu) {
+          e.preventDefault();
+          onOpenHelpMenu();
+        } else {
+          e.preventDefault();
+          const help = isHi
+            ? `पुस्तकालय में ${items.length} आइटम हैं। वर्तमान चयन: ${items[focusedIdx]?.label || ""}। ऊपर/नीचे तीर से बदलें, एंटर से खोलें, स्लैश से खोजें, यू से फ़ाइल अपलोड करें।`
+            : `STEMSense Library. ${items.length} items. Currently on ${focusedIdx + 1}: ${items[focusedIdx]?.label || ""}. Keys: Up/Down browse, Enter open, 1 to ${Math.min(9, items.length)} quick open, Slash search all chapters, U upload PDF or EPUB or DOCX, S Parity Suite.`;
+          reportStatus(help, "polite", true);
+        }
+      } else if (e.key.toLowerCase() === "i") {
         e.preventDefault();
         const help = isHi
           ? `पुस्तकालय में ${items.length} आइटम हैं। वर्तमान चयन: ${items[focusedIdx]?.label || ""}। ऊपर/नीचे तीर से बदलें, एंटर से खोलें, स्लैश से खोजें, यू से फ़ाइल अपलोड करें।`
@@ -648,6 +680,7 @@ export function LibraryHub({
       isHi,
       items,
       moveFocus,
+      onOpenHelpMenu,
       onOpenParitySuite,
       reportStatus,
       screenReaderMode,
@@ -688,37 +721,87 @@ export function LibraryHub({
         {/* Persistent Screen-Reader First toggle reachable immediately after the Skip Link */}
         {onToggleScreenReaderMode && (
           <div className="max-w-7xl mx-auto mb-2 flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-muted)]">
-            <button
-              type="button"
-              onClick={() => {
-                const nextState = !screenReaderMode;
-                onToggleScreenReaderMode();
-                reportStatus(
-                  nextState
-                    ? isHi
-                      ? "स्क्रीन-रीडर प्रथम मोड (NVDA / JAWS) चालू। शॉर्टकट अब Alt+Shift के साथ काम करेंगे।"
-                      : "Screen-Reader First mode (NVDA / JAWS) ON. Shortcuts now use Alt+Shift."
-                    : isHi
-                      ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
-                      : "Screen-Reader First mode OFF. Single-key shortcuts enabled.",
-                  "polite",
-                  false,
-                );
-              }}
-              aria-pressed={screenReaderMode}
-              className={`min-h-8 px-3 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors ${
-                screenReaderMode
-                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-              }`}
-            >
-              <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>
-                {isHi
-                  ? `स्क्रीन-रीडर प्रथम (NVDA / JAWS): ${screenReaderMode ? "चालू" : "बंद"}`
-                  : `Screen-Reader First (NVDA / JAWS): ${screenReaderMode ? "ON" : "OFF"}`}
-              </span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextState = !screenReaderMode;
+                  onToggleScreenReaderMode();
+                  reportStatus(
+                    nextState
+                      ? isHi
+                        ? "स्क्रीन-रीडर प्रथम मोड (NVDA / JAWS) चालू। शॉर्टकट अब Alt+Shift के साथ काम करेंगे।"
+                        : "Screen-Reader First mode (NVDA / JAWS) ON. Shortcuts now use Alt+Shift."
+                      : isHi
+                        ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
+                        : "Screen-Reader First mode OFF. Single-key shortcuts enabled.",
+                    "polite",
+                    false,
+                  );
+                }}
+                aria-pressed={screenReaderMode}
+                className={`min-h-8 px-3 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors ${
+                  screenReaderMode
+                    ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                }`}
+              >
+                <Headphones className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {isHi
+                    ? `स्क्रीन-रीडर प्रथम (NVDA / JAWS): ${screenReaderMode ? "चालू" : "बंद"}`
+                    : `Screen-Reader First (NVDA / JAWS): ${screenReaderMode ? "ON" : "OFF"}`}
+                </span>
+              </button>
+              {onToggleVoiceCmds && (
+                <button
+                  type="button"
+                  onClick={onToggleVoiceCmds}
+                  aria-pressed={voiceCmdsOn}
+                  aria-keyshortcuts={screenReaderMode ? "Alt+Shift+V" : "V"}
+                  className={`min-h-8 px-2.5 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    voiceCmdsOn
+                      ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                  }`}
+                >
+                  {voiceCmdsOn ? (
+                    <Mic className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <MicOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isHi
+                      ? `वॉइस (V): ${voiceCmdsOn ? "चालू" : "बंद"}`
+                      : `Voice (V): ${voiceCmdsOn ? "ON" : "OFF"}`}
+                  </span>
+                </button>
+              )}
+              {onOpenCommandPalette && (
+                <button
+                  type="button"
+                  onClick={onOpenCommandPalette}
+                  aria-haspopup="dialog"
+                  aria-keyshortcuts={screenReaderMode ? "Alt+Shift+K" : "Control+K"}
+                  className="min-h-8 px-2.5 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Command className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{isHi ? "कमांड" : "Commands"}</span>
+                </button>
+              )}
+              {onOpenHelpMenu && (
+                <button
+                  type="button"
+                  onClick={onOpenHelpMenu}
+                  aria-haspopup="dialog"
+                  aria-keyshortcuts={screenReaderMode ? "Alt+Shift+0" : "0"}
+                  className="min-h-8 px-2.5 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <HelpCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{isHi ? "शॉर्टकट (0)" : "Shortcuts (0)"}</span>
+                </button>
+              )}
+            </div>
             <span className="hidden sm:inline text-[11px] mono-data text-[var(--ink-secondary)]">
               {screenReaderMode
                 ? isHi

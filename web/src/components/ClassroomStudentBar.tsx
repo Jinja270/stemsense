@@ -228,6 +228,12 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleTeacherMute}
               aria-pressed={teacherMutedLocally}
+              aria-keyshortcuts="Control+Shift+M"
+              title={
+                isHi
+                  ? "शिक्षक ऑडियो म्यूट/अनम्यूट करें (Ctrl+Shift+M)"
+                  : "Mute or unmute teacher locally (Ctrl+Shift+M)"
+              }
               className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               {teacherMutedLocally ? (
@@ -244,6 +250,12 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleRaiseHand}
               aria-pressed={handRaised}
+              aria-keyshortcuts="Alt+H"
+              title={
+                isHi
+                  ? "हाथ उठाएँ या नीचे करें (Alt+H)"
+                  : "Raise or lower hand (Alt+H)"
+              }
               className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 handRaised
                   ? "border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)]"
@@ -260,6 +272,12 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleMic}
               aria-pressed={micOn}
+              aria-keyshortcuts="Alt+M"
+              title={
+                isHi
+                  ? "अपना माइक चालू या बंद करें (Alt+M)"
+                  : "Toggle your microphone (Alt+M)"
+              }
               className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 micOn
                   ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
@@ -274,6 +292,12 @@ export function ClassroomStudentBar({
             <button
               type="button"
               onClick={onToggleFollowing}
+              aria-keyshortcuts="Alt+F"
+              title={
+                isHi
+                  ? "शिक्षक से फिर सिंक करें (Alt+F)"
+                  : "Re-sync to teacher (Alt+F)"
+              }
               className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -286,6 +310,12 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleFollowing}
               aria-pressed={!following}
+              aria-keyshortcuts="Alt+F"
+              title={
+                isHi
+                  ? "शिक्षक का अनुसरण या स्वतंत्र अन्वेषण बदलें (Alt+F)"
+                  : "Toggle following teacher or exploring independently (Alt+F)"
+              }
               className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] text-xs font-bold mono-data inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                 following
                   ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
@@ -321,6 +351,12 @@ export function ClassroomStudentBar({
             <button
               type="button"
               onClick={onOpenPushedQuiz}
+              aria-keyshortcuts="Alt+Q"
+              title={
+                isHi
+                  ? "लाइव शिक्षक क्विज़ खोलें (Alt+Q)"
+                  : "Open live teacher quiz (Alt+Q)"
+              }
               className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -365,6 +401,12 @@ export function ClassroomStudentBar({
               type="button"
               onClick={onToggleAutoRecordNotes}
               aria-pressed={autoRecordNotes}
+              aria-keyshortcuts="Alt+N"
+              title={
+                isHi
+                  ? "ऑटो-रिकॉर्ड कक्षा नोट्स चालू/बंद करें (Alt+N)"
+                  : "Toggle auto-record class notes (Alt+N)"
+              }
               className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 autoRecordNotes
                   ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
@@ -398,6 +440,12 @@ export function ClassroomStudentBar({
               type="button"
               disabled={notesSaving}
               onClick={onSaveNoteNow}
+              aria-keyshortcuts="Alt+S"
+              title={
+                isHi
+                  ? "वर्तमान कक्षा नोट तुरंत सहेजें (Alt+S)"
+                  : "Save current class note now (Alt+S)"
+              }
               className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               {notesSaving ? (isHi ? "सहेज रहे..." : "Saving...") : isHi ? "नोट सहेजें" : "Save Note"}
@@ -443,6 +491,12 @@ export function ClassroomStudentBar({
           <button
             type="button"
             onClick={onLeaveRoom}
+            aria-keyshortcuts="Alt+L"
+            title={
+              isHi
+                ? "लाइव कक्षा छोड़ें (Alt+L)"
+                : "Leave live class (Alt+L)"
+            }
             className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--danger-bg)] hover:text-[var(--danger-ink)] hover:border-[var(--danger-border)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

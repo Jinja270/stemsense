@@ -34,7 +34,7 @@ import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnou
 import { AskPageDialog, JumpPageDialog, QuizDialog } from "@/components/StudyDialogs";
 import { LibraryHub } from "@/components/LibraryHub";
 import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
-import { StudentHome } from "@/components/classroom/StudentHome";
+import { StudentHome, type StudentHomeHandle } from "@/components/classroom/StudentHome";
 import { ClassroomMeetBar } from "@/components/classroom/ClassroomMeetBar";
 import { TeacherDashboard } from "@/components/classroom/TeacherDashboard";
 import { ParitySuiteModal, type ParityTab } from "@/components/ParitySuiteModal";
@@ -123,6 +123,7 @@ import {
   createVoiceCommandListener,
   isVoiceCommandsSupported,
   type VoiceCommandAction,
+  type VoiceCommandListener,
 } from "@/lib/voiceCommands";
 import {
   buildPageContext,
@@ -546,7 +547,32 @@ export function WorkspaceShell() {
   const [studyToolsTab, setStudyToolsTab] = useState<StudyToolsTab>("bookmarks");
   const [isExportingAudio, setIsExportingAudio] = useState(false);
   const [voiceCmdsOn, setVoiceCmdsOn] = useState(false);
-  const voiceListenerRef = useRef<{ start: () => void; stop: () => void } | null>(null);
+  const voiceCmdsHydratedRef = useRef(false);
+  const shouldPauseVoiceRef = useRef(false);
+  const studentHomeRef = useRef<StudentHomeHandle | null>(null);
+  const voiceListenerRef = useRef<VoiceCommandListener | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("stemsense.voice_cmds.v1");
+      if (raw === "true" || raw === "1") {
+        setVoiceCmdsOn(true);
+      }
+    } catch {
+      // ignore storage errors
+    } finally {
+      voiceCmdsHydratedRef.current = true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!voiceCmdsHydratedRef.current) return;
+    try {
+      window.localStorage.setItem("stemsense.voice_cmds.v1", voiceCmdsOn ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, [voiceCmdsOn]);
 
   // Audio & TTS state
   const [studyLang, setStudyLang] = useState<StudyLanguageCode>("en");
@@ -760,6 +786,10 @@ export function WorkspaceShell() {
   numberShortcutsOnRef.current = numberShortcutsOn;
   const screenReaderModeRef = useRef(visionSettings.screenReaderMode);
   screenReaderModeRef.current = visionSettings.screenReaderMode;
+  const visionSettingsRef = useRef(visionSettings);
+  visionSettingsRef.current = visionSettings;
+  const appScreenRef = useRef(appScreen);
+  appScreenRef.current = appScreen;
 
   // Contain NVDA Browse Mode & JAWS Virtual Cursor inside any open modal dialog
   const anyModalOpen =
@@ -807,20 +837,28 @@ export function WorkspaceShell() {
     }
   }, []);
 
-  const restoreFocus = useCallback((fallback?: HTMLElement | null) => {
-    const target = lastFocusRef.current;
-    lastFocusRef.current = null;
-    if (target && document.body.contains(target)) {
-      target.focus({ preventScroll: true });
-      return;
-    }
-    if (fallback && document.body.contains(fallback)) {
-      fallback.focus({ preventScroll: true });
-      return;
-    }
-    const main = document.getElementById("reader-main") as HTMLElement | null;
-    main?.focus({ preventScroll: true });
-  }, []);
+  const restoreFocus = useCallback(
+    (fallback?: HTMLElement | null) => {
+      const target = lastFocusRef.current;
+      lastFocusRef.current = null;
+      const applyFocus = (attempt: number) => {
+        const candidate =
+          target && document.body.contains(target)
+            ? target
+            : fallback && document.body.contains(fallback)
+              ? fallback
+              : (document.getElementById("reader-main") as HTMLElement | null);
+        if (!candidate) return;
+        if (candidate.closest("[inert]") && attempt < 4) {
+          scheduleTimer(() => applyFocus(attempt + 1), 16);
+          return;
+        }
+        candidate.focus({ preventScroll: true });
+      };
+      scheduleTimer(() => applyFocus(0), 0);
+    },
+    [scheduleTimer]
+  );
 
   // Initialize speech controller once and focus #reader-main only if focus is still on document.body
   useEffect(() => {
@@ -2735,9 +2773,138 @@ export function WorkspaceShell() {
     setStudyToolsOpen(true);
   }, [captureFocus]);
 
+  const studentActionsRef = useRef<{
+    isStudentHome: () => boolean;
+    isInLiveRoom: () => boolean;
+    goToStudentHome: () => void;
+    goToLibrary: () => void;
+    openCommandPalette: () => void;
+    toggleVoiceCmds: () => void;
+    toggleScreenReaderMode: () => void;
+    cycleQuickVisionProfile: () => void;
+    focusJoinCode: () => void;
+    joinLiveClass: () => void;
+    toggleGuides: () => void;
+    toggleDoubts: () => void;
+    openAskTeacher: () => void;
+    focusAssignments: () => void;
+    refreshClasses: () => void;
+    announceHomeStatus: () => void;
+    raiseHand: () => void;
+    toggleMic: () => void;
+    toggleTeacherMute: () => void;
+    toggleFollow: () => void;
+    toggleAutoNotes: () => void;
+    saveNoteNow: () => void;
+    requestRepeat: () => void;
+    openPushedQuiz: () => void;
+    leaveClass: () => void;
+  }>({
+    isStudentHome: () => false,
+    isInLiveRoom: () => false,
+    goToStudentHome: () => {},
+    goToLibrary: () => {},
+    openCommandPalette: () => {},
+    toggleVoiceCmds: () => {},
+    toggleScreenReaderMode: () => {},
+    cycleQuickVisionProfile: () => {},
+    focusJoinCode: () => {},
+    joinLiveClass: () => {},
+    toggleGuides: () => {},
+    toggleDoubts: () => {},
+    openAskTeacher: () => {},
+    focusAssignments: () => {},
+    refreshClasses: () => {},
+    announceHomeStatus: () => {},
+    raiseHand: () => {},
+    toggleMic: () => {},
+    toggleTeacherMute: () => {},
+    toggleFollow: () => {},
+    toggleAutoNotes: () => {},
+    saveNoteNow: () => {},
+    requestRepeat: () => {},
+    openPushedQuiz: () => {},
+    leaveClass: () => {},
+  });
+
   const dispatchVoiceActionRef = useRef<(cmd: VoiceCommandAction) => void>(() => {});
   dispatchVoiceActionRef.current = (cmd: VoiceCommandAction) => {
+    const acts = studentActionsRef.current;
     switch (cmd.type) {
+      case "go_home":
+        acts.goToStudentHome();
+        break;
+      case "go_library":
+        acts.goToLibrary();
+        break;
+      case "open_palette":
+        acts.openCommandPalette();
+        break;
+      case "voice_off":
+        setVoiceCmdsOn(false);
+        {
+          const offMsg =
+            langRef.current === "hi"
+              ? "हैंड्स-फ़्री वॉइस कमांड बंद।"
+              : "Hands-free voice commands turned off.";
+          setStatusMessage(offMsg);
+          speakAnnouncement(offMsg);
+        }
+        break;
+      case "focus_join_code":
+        acts.focusJoinCode();
+        break;
+      case "join_live_class":
+        acts.joinLiveClass();
+        break;
+      case "open_study_guides":
+        acts.toggleGuides();
+        break;
+      case "open_doubts":
+        acts.toggleDoubts();
+        break;
+      case "ask_teacher":
+        acts.openAskTeacher();
+        break;
+      case "open_assignments":
+        acts.focusAssignments();
+        break;
+      case "refresh_classes":
+        acts.refreshClasses();
+        break;
+      case "raise_hand":
+        acts.raiseHand();
+        break;
+      case "toggle_mic":
+        acts.toggleMic();
+        break;
+      case "toggle_teacher_mute":
+        acts.toggleTeacherMute();
+        break;
+      case "toggle_follow":
+        acts.toggleFollow();
+        break;
+      case "toggle_auto_notes":
+        acts.toggleAutoNotes();
+        break;
+      case "save_note_now":
+        acts.saveNoteNow();
+        break;
+      case "request_repeat":
+        acts.requestRepeat();
+        break;
+      case "open_pushed_quiz":
+        acts.openPushedQuiz();
+        break;
+      case "leave_class":
+        acts.leaveClass();
+        break;
+      case "toggle_sr_mode":
+        acts.toggleScreenReaderMode();
+        break;
+      case "cycle_profile":
+        acts.cycleQuickVisionProfile();
+        break;
       case "play_pause":
         if (pausedAtDiagramRef.current) handleContinueAfterDiagram();
         else handleTogglePlay();
@@ -2786,7 +2953,17 @@ export function WorkspaceShell() {
         openQuizDialog();
         break;
       case "where_am_i":
-        announceWhereAmI();
+        if (acts.isStudentHome()) {
+          acts.announceHomeStatus();
+        } else if (appScreenRef.current === "library") {
+          speakAnnouncement(
+            langRef.current === "hi"
+              ? "STEMSense पुस्तकालय। नेविगेट करने के लिए तीर कुंजियाँ, खोलने के लिए एंटर, और सहायता के लिए 0 दबाएँ।"
+              : "STEMSense Self-Study Library. Use arrow keys to browse, Enter to open, Shift+H for Student Home, or 0 for help."
+          );
+        } else {
+          announceWhereAmI();
+        }
         break;
       case "bookmark":
         handleQuickBookmark("");
@@ -2798,7 +2975,7 @@ export function WorkspaceShell() {
   };
 
   useEffect(() => {
-    if (!voiceCmdsOn) {
+    if (!voiceCmdsOn || isTeacherEdition) {
       voiceListenerRef.current?.stop();
       voiceListenerRef.current = null;
       return;
@@ -2815,12 +2992,12 @@ export function WorkspaceShell() {
     }
     const onMsg =
       langRef.current === "hi"
-        ? "हैंड्स-फ़्री वॉइस कमांड चालू। बोलें: अगला, दोहराओ, आरेख, पूछो, या पृष्ठ 5।"
-        : "Hands-free voice commands ON. Say next, repeat, diagram, ask, quiz, or page 5.";
+        ? "हैंड्स-फ़्री वॉइस कमांड चालू। बोलें: होम, लाइब्रेरी, अगला, दोहराओ, हाथ उठाएँ, या मदद।"
+        : "Hands-free voice commands ON. Say home, library, next, repeat, raise hand, ask teacher, or help.";
     setStatusMessage(onMsg);
     speakAnnouncement(onMsg);
     const listener = createVoiceCommandListener(
-      studyLangRef.current,
+      studyLang,
       (action, raw) => {
         setStatusMessage(
           langRef.current === "hi" ? `कमांड सुना: ${raw}` : `Voice command: "${raw}"`
@@ -2831,11 +3008,14 @@ export function WorkspaceShell() {
     );
     voiceListenerRef.current = listener;
     listener.start();
+    if (shouldPauseVoiceRef.current) {
+      listener.pause?.();
+    }
     return () => {
       listener.stop();
       if (voiceListenerRef.current === listener) voiceListenerRef.current = null;
     };
-  }, [voiceCmdsOn, lang, speakAnnouncement]);
+  }, [voiceCmdsOn, isTeacherEdition, lang, studyLang, speakAnnouncement]);
 
   const handleQuickBookmark = useCallback(
     (note = "") => {
@@ -3664,6 +3844,8 @@ export function WorkspaceShell() {
     () => [
       {
         id: "play",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "पढ़ो" : "play",
         label: lang === "hi" ? "पढ़ें / रोकें" : "Read / Pause Page",
         shortcut: "Space / 5",
         description:
@@ -3674,6 +3856,8 @@ export function WorkspaceShell() {
       },
       {
         id: "prev-block",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "पिछला" : "previous",
         label: lang === "hi" ? "पिछला अनुभाग / चरण" : "Previous Section or Step",
         shortcut: "1",
         description:
@@ -3684,6 +3868,8 @@ export function WorkspaceShell() {
       },
       {
         id: "repeat",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "दोहराओ" : "repeat",
         label: lang === "hi" ? "दोहराएँ" : "Repeat Current Section or Step",
         shortcut: "2",
         description:
@@ -3694,6 +3880,8 @@ export function WorkspaceShell() {
       },
       {
         id: "next-block",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "अगला" : "next",
         label: lang === "hi" ? "अगला अनुभाग / चरण" : "Next Section or Step",
         shortcut: "3",
         description:
@@ -3704,6 +3892,8 @@ export function WorkspaceShell() {
       },
       {
         id: "ask",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "पूछो" : "ask",
         label: lang === "hi" ? "इस पृष्ठ से प्रश्न पूछें" : "Ask This Page",
         shortcut: "4",
         description:
@@ -3714,6 +3904,8 @@ export function WorkspaceShell() {
       },
       {
         id: "quiz",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "क्विज़" : "quiz",
         label: lang === "hi" ? "त्वरित जाँच प्रश्नोत्तरी" : "Quick Check Quiz",
         shortcut: "6",
         description:
@@ -3724,6 +3916,8 @@ export function WorkspaceShell() {
       },
       {
         id: "jump-diagram",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "आरेख" : "diagram",
         label: lang === "hi" ? "अगला आरेख" : "Jump to Next Diagram",
         shortcut: "7",
         description:
@@ -3734,6 +3928,8 @@ export function WorkspaceShell() {
       },
       {
         id: "lang",
+        group: lang === "hi" ? "सुलभता व दृश्य" : "Accessibility & Appearance",
+        voicePhrase: lang === "hi" ? "अंग्रेज़ी" : "switch to hindi",
         label: lang === "hi" ? "अंग्रेज़ी / हिंदी बदलें" : "Switch English / Hindi",
         shortcut: "8",
         description:
@@ -3780,6 +3976,8 @@ export function WorkspaceShell() {
       },
       {
         id: "help",
+        group: lang === "hi" ? "नेविगेशन" : "Navigation",
+        voicePhrase: lang === "hi" ? "मदद" : "help",
         label: lang === "hi" ? "सहायता व सभी कुंजियाँ सुनें" : "Help & Spoken Key Guide",
         shortcut: "0",
         description:
@@ -3804,6 +4002,8 @@ export function WorkspaceShell() {
       },
       {
         id: "where-am-i",
+        group: lang === "hi" ? "नेविगेशन" : "Navigation",
+        voicePhrase: lang === "hi" ? "मैं कहाँ हूँ" : "where am i",
         label: lang === "hi" ? "मैं कहाँ हूँ? (स्थिति सुनें)" : "Where Am I? (Spoken Status)",
         shortcut: "I",
         description:
@@ -3814,6 +4014,8 @@ export function WorkspaceShell() {
       },
       {
         id: "toggle-voice-commands",
+        group: lang === "hi" ? "सुलभता व दृश्य" : "Accessibility & Appearance",
+        voicePhrase: lang === "hi" ? "वॉइस बंद" : "voice off",
         label:
           lang === "hi"
             ? `हैंड्स-फ़्री वॉइस कमांड: ${voiceCmdsOn ? "चालू" : "बंद"}`
@@ -3821,9 +4023,9 @@ export function WorkspaceShell() {
         shortcut: "V",
         description:
           lang === "hi"
-            ? "बोलकर चलाएँ: 'अगला', 'दोहराओ', 'आरेख', 'पृष्ठ 5', 'हिंदी', 'पूछो'"
-            : "Control with voice: 'next', 'repeat', 'diagram', 'page 5', 'Hindi', 'ask', 'quiz'",
-        run: () => setVoiceCmdsOn((v) => !v),
+            ? "बोलकर चलाएँ: 'होम', 'लाइब्रेरी', 'हाथ उठाओ', 'डाउट', 'अगला', 'दोहराओ'"
+            : "Control with voice: 'home', 'library', 'raise hand', 'my doubts', 'next', 'quiz'",
+        run: () => studentActionsRef.current.toggleVoiceCmds(),
       },
       {
         id: "study-tools-bookmarks",
@@ -3947,6 +4149,8 @@ export function WorkspaceShell() {
       },
       ...VISION_PROFILES.map((prof) => ({
         id: `vision-${prof.id}`,
+        group: lang === "hi" ? "सुलभता व दृश्य" : "Accessibility & Appearance",
+        voicePhrase: prof.id === "antiglare" ? "cycle profile" : undefined,
         label:
           lang === "hi"
             ? `दृष्टि प्रोफ़ाइल: ${prof.labelHi}${visionSettings.profile === prof.id ? " ✓" : ""}`
@@ -4015,6 +4219,8 @@ export function WorkspaceShell() {
       },
       {
         id: "toggle-screen-reader-mode",
+        group: lang === "hi" ? "सुलभता व दृश्य" : "Accessibility & Appearance",
+        voicePhrase: lang === "hi" ? "स्क्रीन रीडर मोड" : "screen reader mode",
         label:
           lang === "hi"
             ? `स्क्रीन-रीडर प्रथम मोड: ${visionSettings.screenReaderMode ? "चालू" : "बंद"}`
@@ -4024,14 +4230,7 @@ export function WorkspaceShell() {
           lang === "hi"
             ? "पूर्ण दृष्टिहीन उपयोगकर्ताओं के लिए बिना दृश्य लेंस व न्यूनतम शोर"
             : "Disables visual lens overlays and reduces duplicate live-region chatter for NVDA/JAWS",
-        run: () => {
-          const next = !visionSettings.screenReaderMode;
-          updateVisionSetting({ screenReaderMode: next, lensStyle: next ? "off" : visionSettings.lensStyle, reducedMotion: next ? true : visionSettings.reducedMotion });
-          if (next) {
-            setMagnifierOpen(false);
-            magnifierOpenRef.current = false;
-          }
-        },
+        run: () => studentActionsRef.current.toggleScreenReaderMode(),
       },
       {
         id: "export-study-pack",
@@ -4244,6 +4443,9 @@ export function WorkspaceShell() {
       earconsOn,
       magnifierOpen,
       numberShortcutsOn,
+      voiceCmdsOn,
+      visionSettings.profile,
+      visionSettings.screenReaderMode,
       captureFocus,
       cycleTextScale,
       handleContinueAfterDiagram,
@@ -4272,6 +4474,7 @@ export function WorkspaceShell() {
   // Unified Numpad / Top-Row 0–9 + Space + Esc controls
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (appScreen === "library" || parityOpen || studyToolsOpen) return;
       if (paletteMode !== "closed" || askOpen || quizOpen || jumpPageOpen) return;
       if (uploadOpen || samplesOpen) return;
@@ -4379,7 +4582,7 @@ export function WorkspaceShell() {
       if (digit === null) {
         if (!e.ctrlKey && !e.metaKey && (!e.altKey || (visionSettings.screenReaderMode && e.shiftKey))) {
           const lower = e.key.toLowerCase();
-          if (lower === "h") {
+          if (lower === "h" && !e.shiftKey) {
             e.preventDefault();
             stopPlayback();
             setAppScreen("library");
@@ -5414,6 +5617,678 @@ export function WorkspaceShell() {
     editionInfo.edition === "student" &&
     classroom.role === "student" &&
     Boolean(classroom.roomCode);
+  const isAnyStudentLiveRoom =
+    classroom.role === "student" && Boolean(classroom.roomCode);
+  const isStudentHomeActive =
+    editionInfo.edition === "student" &&
+    !editionHomeDismissed &&
+    appScreen === "library";
+
+  const focusMainLandmark = useCallback(() => {
+    window.setTimeout(() => {
+      const main = document.getElementById("reader-main") as HTMLElement | null;
+      if (main) main.focus({ preventScroll: true });
+    }, 60);
+  }, []);
+
+  const handleToggleScreenReaderModeShared = useCallback(() => {
+    const next = !visionSettingsRef.current.screenReaderMode;
+    updateVisionSetting({
+      screenReaderMode: next,
+      lensStyle: next ? "off" : visionSettingsRef.current.lensStyle,
+      reducedMotion: next ? true : visionSettingsRef.current.reducedMotion,
+    });
+    if (next) {
+      setMagnifierOpen(false);
+      magnifierOpenRef.current = false;
+    }
+    const msg = next
+      ? langRef.current === "hi"
+        ? "स्क्रीन-रीडर प्रथम मोड (NVDA / JAWS) चालू। शॉर्टकट अब Alt+Shift के साथ काम करेंगे और ऑटो-स्पीच बंद है।"
+        : "Screen-Reader First mode (NVDA / JAWS) ON. Shortcuts now require Alt+Shift and auto-speech is off."
+      : langRef.current === "hi"
+        ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
+        : "Screen-Reader First mode OFF. Single-key shortcuts enabled.";
+    setStatusMessage(msg);
+    announceToScreenReader(msg, "polite");
+  }, [updateVisionSetting]);
+
+  const handleToggleVoiceCmdsShared = useCallback(() => {
+    setVoiceCmdsOn((prev) => {
+      const next = !prev;
+      if (!next) {
+        const msg =
+          langRef.current === "hi"
+            ? "हैंड्स-फ़्री वॉइस कमांड बंद।"
+            : "Hands-free voice commands OFF.";
+        setStatusMessage(msg);
+        announceToScreenReader(msg, "polite");
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenCommandPaletteShared = useCallback(() => {
+    captureFocus();
+    setPaletteMode("commands");
+  }, [captureFocus]);
+
+  const cycleQuickVisionProfile = useCallback(() => {
+    const order: VisionProfileId[] = ["standard", "antiglare", "dyslexia", "steady"];
+    const idx = order.indexOf(visionSettingsRef.current.profile);
+    const next = order[(idx + 1) % order.length];
+    applyVisionProfile(next);
+    const found = VISION_PROFILES.find((p) => p.id === next);
+    if (found) {
+      const label = langRef.current === "hi" ? found.labelHi : found.labelEn;
+      announceToScreenReader(
+        langRef.current === "hi"
+          ? `दृष्टि प्रोफ़ाइल बदली गई: ${label}`
+          : `Vision profile changed to ${label}`,
+        "polite"
+      );
+    }
+  }, [applyVisionProfile]);
+
+  const goToStudentHome = useCallback(() => {
+    stopPlayback();
+    setEditionHomeDismissed(false);
+    setAppScreen("library");
+    const msg =
+      editionInfo.edition === "student"
+        ? langRef.current === "hi"
+          ? "छात्र गृह खुल गया।"
+          : "Opened Student Home."
+        : langRef.current === "hi"
+          ? "पुस्तकालय खुल गया।"
+          : "Opened Library.";
+    speakAnnouncement(msg);
+    focusMainLandmark();
+  }, [editionInfo.edition, focusMainLandmark, speakAnnouncement, stopPlayback]);
+
+  const goToLibraryScreen = useCallback(() => {
+    stopPlayback();
+    setEditionHomeDismissed(true);
+    setAppScreen("library");
+    speakAnnouncement(
+      langRef.current === "hi"
+        ? "स्व-अध्ययन पुस्तकालय खुल गया।"
+        : "Opened Self-Study Library."
+    );
+  }, [speakAnnouncement, stopPlayback]);
+
+  const ensureStudentHomeThen = useCallback(
+    (action: () => void) => {
+      if (isStudentHomeActive) {
+        action();
+        return;
+      }
+      stopPlayback();
+      setEditionHomeDismissed(false);
+      setAppScreen("library");
+      window.setTimeout(() => {
+        action();
+      }, 120);
+    },
+    [isStudentHomeActive, stopPlayback]
+  );
+
+  // Auto-pause hands-free voice command listener while TTS plays or Student mic is live
+  const shouldPauseVoice = isPlaying || isSynthesizing || (isAnyStudentLiveRoom && classroomAudio.micOn);
+  shouldPauseVoiceRef.current = shouldPauseVoice;
+  useEffect(() => {
+    if (!voiceCmdsOn || !voiceListenerRef.current) return;
+    if (shouldPauseVoice) {
+      voiceListenerRef.current.pause?.();
+    } else {
+      voiceListenerRef.current.resume?.();
+    }
+  }, [voiceCmdsOn, shouldPauseVoice]);
+
+  studentActionsRef.current = {
+    isStudentHome: () => isStudentHomeActive,
+    isInLiveRoom: () => isAnyStudentLiveRoom,
+    goToStudentHome,
+    goToLibrary: goToLibraryScreen,
+    openCommandPalette: handleOpenCommandPaletteShared,
+    toggleVoiceCmds: handleToggleVoiceCmdsShared,
+    toggleScreenReaderMode: handleToggleScreenReaderModeShared,
+    cycleQuickVisionProfile,
+    focusJoinCode: () => ensureStudentHomeThen(() => studentHomeRef.current?.focusJoinCode()),
+    joinLiveClass: () => ensureStudentHomeThen(() => { studentHomeRef.current?.joinLiveClass(); }),
+    toggleGuides: () => ensureStudentHomeThen(() => studentHomeRef.current?.toggleGuides()),
+    toggleDoubts: () => ensureStudentHomeThen(() => studentHomeRef.current?.toggleDoubts()),
+    openAskTeacher: () => {
+      if (isStudentHomeActive && studentHomeRef.current) {
+        studentHomeRef.current.openAskTeacher();
+      } else {
+        captureFocus();
+        setSelfStudyDoubt({ open: true, question: "", aiAnswer: "" });
+        announceToScreenReader(
+          langRef.current === "hi" ? "शिक्षक से पूछें संवाद खोला गया।" : "Ask Teacher dialog opened.",
+          "polite"
+        );
+      }
+    },
+    focusAssignments: () => ensureStudentHomeThen(() => studentHomeRef.current?.focusAssignments()),
+    refreshClasses: () => ensureStudentHomeThen(() => studentHomeRef.current?.refreshClasses()),
+    announceHomeStatus: () => ensureStudentHomeThen(() => studentHomeRef.current?.announceHomeStatus()),
+    raiseHand: () => {
+      if (!isAnyStudentLiveRoom) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      classroom.toggleRaiseHand();
+    },
+    toggleMic: () => {
+      if (!isAnyStudentLiveRoom) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      if (!classroomAudio.micAllowed) {
+        announceToScreenReader(
+          langRef.current === "hi"
+            ? "शिक्षक ने अभी माइक की अनुमति नहीं दी है।"
+            : "Teacher has not enabled your microphone yet.",
+          "polite"
+        );
+        return;
+      }
+      void classroomAudio.toggleMic();
+    },
+    toggleTeacherMute: () => {
+      if (!isAnyStudentLiveRoom) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      classroomAudio.setTeacherMutedLocally(!classroomAudio.teacherMutedLocally);
+    },
+    toggleFollow: () => {
+      if (!isAnyStudentLiveRoom) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      classroom.toggleStudentFollowing();
+    },
+    toggleAutoNotes: () => {
+      if (!isAnyStudentLiveRoom) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      notesRecorder.setAutoRecordEnabled(!notesRecorder.autoRecordEnabled);
+    },
+    saveNoteNow: () => {
+      if (!isAnyStudentLiveRoom) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      void notesRecorder.saveNoteNow();
+    },
+    requestRepeat: () => {
+      if (!isAnyStudentLiveRoom) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      classroom.requestRepeat();
+    },
+    openPushedQuiz: () => {
+      if (!isAnyStudentLiveRoom || !classroom.activePushedQuiz) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव क्विज़ सक्रिय नहीं है।" : "No active pushed quiz right now.",
+          "polite"
+        );
+        return;
+      }
+      classroom.openActivePushedQuiz();
+    },
+    leaveClass: () => {
+      if (!isAnyStudentLiveRoom) {
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      handleLeaveRoomAndReturn();
+    },
+  };
+
+  // Global screen-aware Student keyboard handler (StudentHome, LibraryHub, Reader, Live Class Bar)
+  useEffect(() => {
+    if (isTeacherEdition) return;
+    const onGlobalStudentKey = (e: KeyboardEvent) => {
+      if (
+        paletteMode !== "closed" ||
+        askOpen ||
+        quizOpen ||
+        jumpPageOpen ||
+        parityOpen ||
+        studyToolsOpen ||
+        uploadOpen ||
+        samplesOpen ||
+        selfStudyDoubt.open ||
+        classroom.modalOpen
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase() ?? "";
+      const inputType = tag === "input" ? (target as HTMLInputElement).type.toLowerCase() : "";
+      const isTextTyping =
+        tag === "textarea" ||
+        tag === "select" ||
+        Boolean(target?.isContentEditable) ||
+        (tag === "input" && !["range", "button", "checkbox", "radio", "submit"].includes(inputType));
+      const inDialog = Boolean(target?.closest('[role="dialog"]') || document.querySelector('[role="dialog"]'));
+      if (inDialog) return;
+
+      const sr = visionSettings.screenReaderMode;
+      const lower = e.key.toLowerCase();
+
+      // Command Palette: Ctrl+K on StudentHome & Reader (LibraryHub keeps Ctrl+K for search); Alt+Shift+K everywhere in SR mode
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && lower === "k") {
+        const isLibView = appScreen === "library" && !isStudentHomeActive;
+        if (!isLibView) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleOpenCommandPaletteShared();
+        }
+        return;
+      }
+      if (sr && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && lower === "k") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleOpenCommandPaletteShared();
+        return;
+      }
+
+      // Live Classroom shortcuts (active whenever Student is inside a live room)
+      if (isAnyStudentLiveRoom && !isTextTyping) {
+        if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && lower === "m") {
+          e.preventDefault();
+          e.stopPropagation();
+          studentActionsRef.current.toggleTeacherMute();
+          return;
+        }
+        if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+          if (lower === "h") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.raiseHand();
+            return;
+          }
+          if (lower === "m") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.toggleMic();
+            return;
+          }
+          if (lower === "f") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.toggleFollow();
+            return;
+          }
+          if (lower === "n") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.toggleAutoNotes();
+            return;
+          }
+          if (lower === "s") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.saveNoteNow();
+            return;
+          }
+          if (lower === "q") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.openPushedQuiz();
+            return;
+          }
+          if (lower === "l") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.leaveClass();
+            return;
+          }
+        }
+      }
+
+      if (isTextTyping) return;
+
+      const modMatch = sr
+        ? e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey
+        : !e.altKey && !e.ctrlKey && !e.metaKey;
+      if (!modMatch) return;
+
+      // Global across StudentHome, LibraryHub, and Reader
+      const digit = getNumberKeyDigit(e.code, e.key);
+      if (digit === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        openHelpMenu();
+        return;
+      }
+      if (lower === "v") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleToggleVoiceCmdsShared();
+        return;
+      }
+      if (e.shiftKey && lower === "h" && !isStudentHomeActive) {
+        e.preventDefault();
+        e.stopPropagation();
+        goToStudentHome();
+        return;
+      }
+
+      // StudentHome single-key shortcuts (or Alt+Shift+<key> in SR-First mode)
+      if (!isStudentHomeActive) return;
+      if (!sr && e.shiftKey) return;
+      if (lower === "j") {
+        e.preventDefault();
+        e.stopPropagation();
+        studentActionsRef.current.joinLiveClass();
+      } else if (lower === "l") {
+        e.preventDefault();
+        e.stopPropagation();
+        goToLibraryScreen();
+      } else if (lower === "n") {
+        e.preventDefault();
+        e.stopPropagation();
+        studentActionsRef.current.toggleGuides();
+      } else if (lower === "d") {
+        e.preventDefault();
+        e.stopPropagation();
+        studentActionsRef.current.toggleDoubts();
+      } else if (lower === "a") {
+        e.preventDefault();
+        e.stopPropagation();
+        studentActionsRef.current.openAskTeacher();
+      } else if (lower === "q") {
+        e.preventDefault();
+        e.stopPropagation();
+        studentActionsRef.current.focusAssignments();
+      } else if (lower === "r") {
+        e.preventDefault();
+        e.stopPropagation();
+        studentActionsRef.current.refreshClasses();
+      } else if (lower === "p") {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleQuickVisionProfile();
+      } else if (lower === "i") {
+        e.preventDefault();
+        e.stopPropagation();
+        studentActionsRef.current.announceHomeStatus();
+      }
+    };
+
+    window.addEventListener("keydown", onGlobalStudentKey, true);
+    return () => window.removeEventListener("keydown", onGlobalStudentKey, true);
+  }, [
+    isTeacherEdition,
+    paletteMode,
+    askOpen,
+    quizOpen,
+    jumpPageOpen,
+    parityOpen,
+    studyToolsOpen,
+    uploadOpen,
+    samplesOpen,
+    selfStudyDoubt.open,
+    classroom.modalOpen,
+    visionSettings.screenReaderMode,
+    appScreen,
+    isStudentHomeActive,
+    isAnyStudentLiveRoom,
+    handleOpenCommandPaletteShared,
+    handleToggleVoiceCmdsShared,
+    openHelpMenu,
+    goToStudentHome,
+    goToLibraryScreen,
+    cycleQuickVisionProfile,
+  ]);
+
+  const studentCommands: PaletteCommand[] = useMemo(() => {
+    const isHi = lang === "hi";
+    const sr = visionSettings.screenReaderMode;
+    const sc = (bare: string) => (sr ? `Alt+Shift+${bare}` : bare);
+    const list: PaletteCommand[] = [
+      {
+        id: "student-go-home",
+        group: isHi ? "नेविगेशन" : "Navigation",
+        label: isHi ? "छात्र गृह खोलें" : "Go to Student Home",
+        shortcut: sr ? "Alt+Shift+H" : "Shift+H",
+        voicePhrase: isHi ? "होम" : "go home",
+        description: isHi
+          ? "लाइव कक्षाओं, असाइनमेंट और सहेजे गए गाइड पर लौटें"
+          : "Return to Student Home with live classes, assignments, and saved guides",
+        run: () => studentActionsRef.current.goToStudentHome(),
+      },
+      {
+        id: "student-go-library",
+        group: isHi ? "नेविगेशन" : "Navigation",
+        label: isHi ? "स्व-अध्ययन पुस्तकालय खोलें" : "Open Self-Study Library",
+        shortcut: sc("L"),
+        voicePhrase: isHi ? "लाइब्रेरी" : "open library",
+        description: isHi
+          ? "NCERT और OpenStax अध्यायों का पुस्तकालय खोलें"
+          : "Browse and search NCERT and OpenStax textbook chapters",
+        run: () => studentActionsRef.current.goToLibrary(),
+      },
+      {
+        id: "student-join-live",
+        group: isHi ? "छात्र गृह व LMS" : "Student Home & LMS",
+        label: isHi ? "लाइव कक्षा से जुड़ें / कोड बॉक्स" : "Join Live Class / Focus Class Code",
+        shortcut: sc("J"),
+        voicePhrase: isHi ? "लाइव क्लास" : "join live class",
+        description: isHi
+          ? "चल रही लाइव कक्षा से जुड़ें या कक्षा कोड बॉक्स पर जाएँ"
+          : "Join an active live class or focus the Class/Room Code input",
+        run: () => studentActionsRef.current.joinLiveClass(),
+      },
+      {
+        id: "student-study-guides",
+        group: isHi ? "छात्र गृह व LMS" : "Student Home & LMS",
+        label: isHi ? "मेरे सहेजे गए अध्ययन गाइड / नोट्स" : "My Saved Study Guides & Notes",
+        shortcut: sc("N"),
+        voicePhrase: isHi ? "नोट्स" : "study guides",
+        description: isHi
+          ? "ऑफ़लाइन रिवीज़न पैक और सहेजे गए कक्षा नोट्स देखें"
+          : "Toggle saved offline revision packs and recorded class notes",
+        run: () => studentActionsRef.current.toggleGuides(),
+      },
+      {
+        id: "student-my-doubts",
+        group: isHi ? "छात्र गृह व LMS" : "Student Home & LMS",
+        label: isHi ? "मेरे प्रश्न (Doubts) देखें" : "My Doubts & Teacher Replies",
+        shortcut: sc("D"),
+        voicePhrase: isHi ? "डाउट" : "my doubts",
+        description: isHi
+          ? "शिक्षक को भेजे गए प्रश्न और उत्तर खोलें"
+          : "Open the My Doubts panel to read teacher replies",
+        run: () => studentActionsRef.current.toggleDoubts(),
+      },
+      {
+        id: "student-ask-teacher",
+        group: isHi ? "छात्र गृह व LMS" : "Student Home & LMS",
+        label: isHi ? "शिक्षक से प्रश्न पूछें" : "Ask Teacher a Doubt",
+        shortcut: sc("A"),
+        voicePhrase: isHi ? "शिक्षक से पूछें" : "ask teacher",
+        description: isHi
+          ? "शिक्षक को लिखकर या बोलकर नया प्रश्न भेजें"
+          : "Send an asynchronous question directly to your teacher",
+        run: () => studentActionsRef.current.openAskTeacher(),
+      },
+      {
+        id: "student-assignments",
+        group: isHi ? "छात्र गृह व LMS" : "Student Home & LMS",
+        label: isHi ? "असाइनमेंट और क्विज़ देखें" : "Assignments & Quizzes",
+        shortcut: sc("Q"),
+        voicePhrase: isHi ? "असाइनमेंट" : "assignments",
+        description: isHi
+          ? "कक्षा के असाइनमेंट और क्विज़ अनुभाग पर जाएँ"
+          : "Focus the Assignments and Quizzes section on Student Home",
+        run: () => studentActionsRef.current.focusAssignments(),
+      },
+      {
+        id: "student-refresh-classes",
+        group: isHi ? "छात्र गृह व LMS" : "Student Home & LMS",
+        label: isHi ? "कक्षाएँ रीफ्रेश करें" : "Refresh Classes & Assignments",
+        shortcut: sc("R"),
+        voicePhrase: isHi ? "रीफ्रेश" : "refresh classes",
+        description: isHi
+          ? "नई लाइव कक्षाओं और कार्यों की जाँच करें"
+          : "Check for newly live classes, quizzes, and replies",
+        run: () => studentActionsRef.current.refreshClasses(),
+      },
+      {
+        id: "student-cycle-profile",
+        group: isHi ? "सुलभता व दृश्य" : "Accessibility & Appearance",
+        label: isHi ? "दृष्टि प्रोफ़ाइल बदलें (Dark / Dyslexia / Steady)" : "Cycle Vision Profile (Paper / Dark / Dyslexia / Steady)",
+        shortcut: sc("P"),
+        voicePhrase: isHi ? "थीम बदलो" : "cycle profile",
+        description: isHi
+          ? "Standard, Dark Anti-Glare, Dyslexia और Steady Reader में बदलें"
+          : "Cycle through Standard, Dark Anti-Glare, Dyslexia & Focus, and Steady Reader",
+        run: () => studentActionsRef.current.cycleQuickVisionProfile(),
+      },
+    ];
+
+    if (isAnyStudentLiveRoom) {
+      list.push(
+        {
+          id: "live-raise-hand",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "हाथ उठाएँ / नीचे करें" : "Raise / Lower Hand",
+          shortcut: "Alt+H",
+          voicePhrase: isHi ? "हाथ उठाओ" : "raise hand",
+          description: isHi ? "लाइव कक्षा में शिक्षक को संकेत दें" : "Raise or lower your hand in the live class",
+          run: () => studentActionsRef.current.raiseHand(),
+        },
+        {
+          id: "live-toggle-mic",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "छात्र माइक चालू / बंद करें" : "Toggle Student Microphone",
+          shortcut: "Alt+M",
+          voicePhrase: isHi ? "माइक" : "toggle mic",
+          description: isHi ? "अनुमति मिलने पर अपना माइक चालू या बंद करें" : "Mute or unmute your microphone when allowed by teacher",
+          run: () => studentActionsRef.current.toggleMic(),
+        },
+        {
+          id: "live-mute-teacher",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "शिक्षक ऑडियो म्यूट / अनम्यूट करें" : "Mute / Unmute Teacher Locally",
+          shortcut: "Ctrl+Shift+M",
+          voicePhrase: isHi ? "टीचर म्यूट" : "mute teacher",
+          description: isHi ? "केवल अपने डिवाइस पर शिक्षक की आवाज़ बंद या चालू करें" : "Locally mute or unmute teacher audio",
+          run: () => studentActionsRef.current.toggleTeacherMute(),
+        },
+        {
+          id: "live-follow-toggle",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "शिक्षक का अनुसरण / स्वतंत्र अन्वेषण" : "Follow Teacher / Explore Independently",
+          shortcut: "Alt+F",
+          voicePhrase: isHi ? "फॉलो" : "follow teacher",
+          description: isHi ? "शिक्षक के पृष्ठ से सिंक रहें या स्वतंत्र पढ़ें" : "Switch between following teacher and exploring independently",
+          run: () => studentActionsRef.current.toggleFollow(),
+        },
+        {
+          id: "live-auto-notes",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "ऑटो-रिकॉर्ड कक्षा नोट्स चालू / बंद" : "Toggle Auto-Record Class Notes",
+          shortcut: "Alt+N",
+          voicePhrase: isHi ? "ऑटो नोट्स" : "auto notes",
+          description: isHi ? "लाइव कक्षा ऑडियो से अपने-आप नोट्स सहेजें" : "Automatically record and summarize live class notes",
+          run: () => studentActionsRef.current.toggleAutoNotes(),
+        },
+        {
+          id: "live-save-note",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "कक्षा नोट अभी सहेजें" : "Save Class Note Now",
+          shortcut: "Alt+S",
+          voicePhrase: isHi ? "नोट सेव करो" : "save note",
+          description: isHi ? "वर्तमान रिकॉर्डेड कक्षा नोट तुरंत सहेजें" : "Save the current live class note immediately",
+          run: () => studentActionsRef.current.saveNoteNow(),
+        },
+        {
+          id: "live-open-quiz",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "लाइव शिक्षक क्विज़ खोलें" : "Open Pushed Live Quiz",
+          shortcut: "Alt+Q",
+          voicePhrase: isHi ? "लाइव क्विज़" : "open quiz",
+          description: isHi ? "शिक्षक द्वारा भेजा गया सक्रिय क्विज़ खोलें" : "Open the quiz pushed by your teacher",
+          run: () => studentActionsRef.current.openPushedQuiz(),
+        },
+        {
+          id: "live-leave-class",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "लाइव कक्षा छोड़ें" : "Leave Live Class",
+          shortcut: "Alt+L",
+          voicePhrase: isHi ? "क्लास छोड़ो" : "leave class",
+          description: isHi ? "नोट्स सहेजकर लाइव कक्षा से बाहर निकलें" : "Save notes and leave the live classroom",
+          run: () => studentActionsRef.current.leaveClass(),
+        }
+      );
+    } else {
+      // Keep core live-class keywords discoverable from anywhere
+      list.push({
+        id: "live-raise-hand-hint",
+        group: isHi ? "लाइव कक्षा" : "Live Classroom",
+        label: isHi ? "हाथ उठाएँ (लाइव कक्षा में उपलब्ध)" : "Raise / Lower Hand (Live Class)",
+        shortcut: "Alt+H",
+        voicePhrase: isHi ? "हाथ उठाओ" : "raise hand",
+        description: isHi ? "लाइव कक्षा में शामिल होने के बाद सक्रिय" : "Active while joined in a live class",
+        run: () => studentActionsRef.current.raiseHand(),
+      });
+    }
+
+    return list;
+  }, [isAnyStudentLiveRoom, lang, visionSettings.screenReaderMode]);
+
+  const allCommands: PaletteCommand[] = useMemo(
+    () => [...studentCommands, ...commands],
+    [studentCommands, commands]
+  );
+
+  const commandPaletteEl = (
+    <CommandPalette
+      open={paletteMode !== "closed"}
+      mode={paletteMode === "help" ? "help" : "commands"}
+      lang={lang}
+      commands={allCommands}
+      screenReaderMode={visionSettings.screenReaderMode}
+      onClose={() => {
+        setPaletteMode("closed");
+        restoreFocus(menuBtnRef.current);
+      }}
+      onAnnounce={setStatusMessage}
+    />
+  );
 
   const classroomMeetBarEl =
     classroom.role === "teacher" && classroom.roomCode ? (
@@ -5651,9 +6526,15 @@ export function WorkspaceShell() {
       <>
         {persistentRemoteAudioEl}
         <StudentHome
+          ref={studentHomeRef}
           lang={lang}
           activeVisionProfile={visionSettings.profile}
           screenReaderMode={visionSettings.screenReaderMode}
+          voiceCmdsOn={voiceCmdsOn}
+          onToggleVoiceCmds={handleToggleVoiceCmdsShared}
+          onOpenCommandPalette={handleOpenCommandPaletteShared}
+          onOpenHelpMenu={openHelpMenu}
+          shortcutsDisabled={!numberShortcutsOn}
           onChangeLang={(next) => {
             setLang(next);
             langRef.current = next;
@@ -5666,18 +6547,7 @@ export function WorkspaceShell() {
             }
           }}
           onSelectVisionProfile={(id) => applyVisionProfile(id)}
-          onToggleScreenReaderMode={() => {
-            const next = !visionSettings.screenReaderMode;
-            updateVisionSetting({
-              screenReaderMode: next,
-              lensStyle: next ? "off" : visionSettings.lensStyle,
-              reducedMotion: next ? true : visionSettings.reducedMotion,
-            });
-            if (next) {
-              setMagnifierOpen(false);
-              magnifierOpenRef.current = false;
-            }
-          }}
+          onToggleScreenReaderMode={handleToggleScreenReaderModeShared}
           onTeacherServerUrlChange={(url) => {
             setActiveTeacherServerUrl(normalizeServerBaseUrl(url));
           }}
@@ -5689,6 +6559,13 @@ export function WorkspaceShell() {
             if (ok) {
               setEditionHomeDismissed(true);
               setAppScreen("reader");
+              announceToScreenReader(
+                langRef.current === "hi"
+                  ? `लाइव कक्षा ${code} खुल गई।`
+                  : `Joined live classroom ${code}.`,
+                "polite"
+              );
+              focusMainLandmark();
             }
             return ok;
           }}
@@ -5699,13 +6576,13 @@ export function WorkspaceShell() {
             setEditionHomeDismissed(true);
             if (info.activeRoomCode) {
               setAppScreen("reader");
+              focusMainLandmark();
             } else {
               setAppScreen("library");
             }
           }}
           onOpenSelfStudy={() => {
-            setEditionHomeDismissed(true);
-            setAppScreen("library");
+            goToLibraryScreen();
           }}
           classEndedNotice={classEndedNotice}
           onDismissClassEndedNotice={() => {
@@ -5717,6 +6594,7 @@ export function WorkspaceShell() {
             }
           }}
         />
+        {commandPaletteEl}
         {classroomModalEl}
         {classEndingModalEl}
       <AsyncDoubtDialog
@@ -5761,19 +6639,12 @@ export function WorkspaceShell() {
         lastTotalPages={bookSession?.totalPages || doc.page_count || doc.pages.length || 1}
         activeVisionProfile={visionSettings.profile}
         screenReaderMode={visionSettings.screenReaderMode}
-        onToggleScreenReaderMode={() => {
-          const next = !visionSettings.screenReaderMode;
-          updateVisionSetting({
-            screenReaderMode: next,
-            lensStyle: next ? "off" : visionSettings.lensStyle,
-            reducedMotion: next ? true : visionSettings.reducedMotion,
-          });
-          if (next) {
-            setMagnifierOpen(false);
-            magnifierOpenRef.current = false;
-          }
-        }}
+        onToggleScreenReaderMode={handleToggleScreenReaderModeShared}
         shortcutsDisabled={!numberShortcutsOn}
+        voiceCmdsOn={voiceCmdsOn}
+        onToggleVoiceCmds={handleToggleVoiceCmdsShared}
+        onOpenCommandPalette={handleOpenCommandPaletteShared}
+        onOpenHelpMenu={openHelpMenu}
         onChangeLang={(next) => {
           setLang(next);
           langRef.current = next;
@@ -5948,6 +6819,7 @@ export function WorkspaceShell() {
           }
         }}
       />
+      {commandPaletteEl}
       {classroomModalEl}
       {classEndingModalEl}
       <AsyncDoubtDialog
@@ -7108,17 +7980,7 @@ export function WorkspaceShell() {
       />
 
       {/* Menu & Number-Key Guide (0) */}
-      <CommandPalette
-        open={paletteMode !== "closed"}
-        mode={paletteMode === "help" ? "help" : "commands"}
-        lang={lang}
-        commands={commands}
-        onClose={() => {
-          setPaletteMode("closed");
-          restoreFocus(menuBtnRef.current);
-        }}
-        onAnnounce={setStatusMessage}
-      />
+      {commandPaletteEl}
 
       {/* Ask This Page (4) — Voice or Text */}
       <AskPageDialog
