@@ -101,23 +101,6 @@ export function useEdition(): UseEditionResult {
         dbReady: false,
         isUrlOverride: false,
       });
-      void fetchEdition()
-        .then((meta: EditionResponse) => {
-          hydrateSupabaseFromEdition(meta);
-          if (!active) return;
-          setState((prev) => ({
-            ...prev,
-            lanEnabled: meta.lan_enabled,
-            lanIp: meta.lan_ip,
-            dbReady: meta.db_ready,
-          }));
-        })
-        .catch(() => {
-          // ignore
-        });
-      return () => {
-        active = false;
-      };
     }
 
     void fetchEdition()
@@ -125,7 +108,7 @@ export function useEdition(): UseEditionResult {
         hydrateSupabaseFromEdition(meta);
         if (!active) return;
         setState({
-          edition: meta.edition || "both",
+          edition: parseEdition(meta.edition) || envEdition || "both",
           isResolved: true,
           lanEnabled: meta.lan_enabled,
           lanIp: meta.lan_ip,
@@ -136,7 +119,7 @@ export function useEdition(): UseEditionResult {
       .catch(() => {
         if (!active) return;
         setState({
-          edition: "both",
+          edition: envEdition || "both",
           isResolved: true,
           lanEnabled: false,
           lanIp: null,

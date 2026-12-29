@@ -107,6 +107,7 @@ export function useClassNotesRecorder({
   }, [isRecording]);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const activeRecordedStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const flushingRef = useRef(false);
   const activeStopPromiseRef = useRef<Promise<Blob | null> | null>(null);
@@ -201,8 +202,10 @@ export function useClassNotesRecorder({
         chunksRef.current = [];
         const mime = rec?.mimeType || "audio/webm";
         recorderRef.current = null;
+        activeRecordedStreamRef.current = null;
         return Promise.resolve(new Blob(collected, { type: mime }));
       }
+      activeRecordedStreamRef.current = null;
       return Promise.resolve(null);
     }
     const stopPromise = new Promise<Blob | null>((resolve) => {
@@ -216,6 +219,7 @@ export function useClassNotesRecorder({
         setIsRecording(false);
         if (recorderRef.current === rec) {
           recorderRef.current = null;
+          activeRecordedStreamRef.current = null;
         }
         activeStopPromiseRef.current = null;
         if (collected.length > 0) {
@@ -248,7 +252,8 @@ export function useClassNotesRecorder({
     if (recorderRef.current && recorderRef.current.state !== "inactive") return;
 
     try {
-      const rec = new MediaRecorder(remoteAudioStreamRef.current);
+      const stream = remoteAudioStreamRef.current;
+      const rec = new MediaRecorder(stream);
       chunksRef.current = [];
       recordingMetaRef.current = { ...latestMetaRef.current };
       rec.ondataavailable = (ev) => {
@@ -256,8 +261,10 @@ export function useClassNotesRecorder({
       };
       rec.start(1000);
       recorderRef.current = rec;
+      activeRecordedStreamRef.current = stream;
       setIsRecording(true);
     } catch {
+      activeRecordedStreamRef.current = null;
       setIsRecording(false);
     }
   }, []);
@@ -295,11 +302,42 @@ export function useClassNotesRecorder({
   useEffect(() => {
     autoRecordEnabledRef.current = autoRecordEnabled;
     if (enabledInRoom && autoRecordEnabled && remoteAudioStream) {
-      startRecorder();
+      const activeRec = recorderRef.current;
+      const recordedStream = activeRecordedStreamRef.current;
+      if (
+        activeRec &&
+        activeRec.state !== "inactive" &&
+        recordedStream &&
+        recordedStream !== remoteAudioStream
+      ) {
+        if (activeStopPromiseRef.current) {
+          return;
+        }
+        const metaSnapshot: RecordingMeta = recordingMetaRef.current ?? { ...latestMetaRef.current };
+        void (async () => {
+          const blob = await stopRecorderAndCollect();
+          const stoppedCurrent = !recorderRef.current || recorderRef.current.state === "inactive";
+          if (stoppedCurrent) {
+            recordingMetaRef.current = null;
+            if (
+              enabledInRoomRef.current &&
+              autoRecordEnabledRef.current &&
+              remoteAudioStreamRef.current
+            ) {
+              startRecorder();
+            }
+          }
+          if (blob) {
+            await flushChunk(blob, metaSnapshot);
+          }
+        })();
+      } else {
+        startRecorder();
+      }
     } else if (!autoRecordEnabled || !enabledInRoom) {
       void flushPendingNote();
     }
-  }, [enabledInRoom, autoRecordEnabled, remoteAudioStream, startRecorder, flushPendingNote]);
+  }, [enabledInRoom, autoRecordEnabled, remoteAudioStream, startRecorder, flushPendingNote, stopRecorderAndCollect, flushChunk]);
 
   // Best-effort cleanup on unmount only (does not disrupt active flushes on re-renders)
   useEffect(() => {

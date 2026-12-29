@@ -36,6 +36,7 @@ export interface SupabaseRoomTransportHandle extends ClassroomSocketHandle {
   peerId: string;
   getParticipants: () => ParticipantInfo[];
   sendMessage: (msg: ClientWsMessage | Record<string, unknown>) => boolean;
+  closeAfterFlush: (finalMessage?: Record<string, unknown>, flushMs?: number) => Promise<void>;
 }
 
 interface BroadcastEnvelope {
@@ -86,6 +87,83 @@ function stripBase64Safe(value: unknown, depth = 0): unknown {
   return out;
 }
 
+const MAX_BROADCAST_SNAPSHOT_BYTES = 90_000;
+const textEncoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+
+function utf8ByteLength(str: string): number {
+  if (textEncoder) return textEncoder.encode(str).byteLength;
+  return str.length * 2;
+}
+
+function capText(value: unknown, maxLen: number): unknown {
+  if (typeof value !== "string") return value;
+  if (value.length <= maxLen) return value;
+  return `${value.slice(0, Math.max(0, maxLen - 1))}…`;
+}
+
+function capSnapshotPayload(snapshot: unknown, maxBytes = MAX_BROADCAST_SNAPSHOT_BYTES): unknown {
+  const cleaned = stripBase64Safe(snapshot);
+  if (!cleaned || typeof cleaned !== "object" || Array.isArray(cleaned)) return cleaned;
+  if (utf8ByteLength(JSON.stringify(cleaned)) <= maxBytes) return cleaned;
+
+  const copy = { ...(cleaned as Record<string, unknown>) };
+  const rawBlocks = Array.isArray(copy.blocks) ? copy.blocks : [];
+
+  // Stage 1: drop heavy optional crop blobs from blocks.
+  let blocks = rawBlocks.map((b) => {
+    if (!b || typeof b !== "object" || Array.isArray(b)) return b;
+    const rec = { ...(b as Record<string, unknown>) };
+    delete rec.source_crop;
+    return rec;
+  });
+  copy.blocks = blocks;
+  if (utf8ByteLength(JSON.stringify(copy)) <= maxBytes) return copy;
+
+  // Stage 2: progressively truncate block text fields and narrations.
+  for (const limit of [1200, 600, 300, 160]) {
+    blocks = blocks.map((b) => {
+      if (!b || typeof b !== "object" || Array.isArray(b)) return b;
+      const rec = { ...(b as Record<string, unknown>) };
+      rec.text_en = capText(rec.text_en, limit);
+      rec.text_hi = capText(rec.text_hi, limit);
+      rec.explanation = capText(rec.explanation, Math.floor(limit / 2));
+      rec.diagram_summary = capText(rec.diagram_summary, Math.floor(limit / 2));
+      if (limit <= 300) {
+        delete rec.diagram;
+        delete rec.verification;
+      }
+      return rec;
+    });
+    copy.blocks = blocks;
+    if (copy.narrations && typeof copy.narrations === "object" && !Array.isArray(copy.narrations)) {
+      if (limit <= 300) {
+        delete copy.narrations;
+      } else {
+        const nextNarr: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(copy.narrations as Record<string, unknown>)) {
+          if (v && typeof v === "object" && !Array.isArray(v)) {
+            const nr = v as Record<string, unknown>;
+            nextNarr[k] = {
+              narration: capText(nr.narration, Math.floor(limit / 2)),
+              ...(nr.key_concept ? { key_concept: capText(nr.key_concept, 200) } : {}),
+            };
+          }
+        }
+        copy.narrations = nextNarr;
+      }
+    }
+    if (utf8ByteLength(JSON.stringify(copy)) <= maxBytes) return copy;
+  }
+
+  // Stage 3: trim trailing blocks until serialized frame fits within maxBytes.
+  delete copy.narrations;
+  while (blocks.length > 0 && utf8ByteLength(JSON.stringify({ ...copy, blocks })) > maxBytes) {
+    blocks = blocks.slice(0, blocks.length - 1);
+  }
+  copy.blocks = blocks;
+  return copy;
+}
+
 /**
  * Connect to a live classroom room over Supabase Realtime Broadcast + Presence.
  * Enables cross-network Teacher ↔ Student classrooms when direct localhost/LAN
@@ -111,6 +189,9 @@ export function connectSupabaseRoomTransport(
       },
       sendMessage: () => false,
       close: () => {
+        handlers.onStatusChange?.("closed");
+      },
+      closeAfterFlush: async () => {
         handlers.onStatusChange?.("closed");
       },
     };
@@ -160,11 +241,13 @@ export function connectSupabaseRoomTransport(
 
   const buildParticipantsFromPresence = (ch: RealtimeChannel): ParticipantInfo[] => {
     const raw = ch.presenceState<Record<string, unknown>>();
+    const activePeerIds = new Set<string>([peerId]);
     const byId = new Map<string, ParticipantInfo>();
     for (const [key, metas] of Object.entries(raw)) {
       const meta = Array.isArray(metas) && metas.length > 0 ? metas[metas.length - 1] : null;
       if (!meta || typeof meta !== "object") continue;
       const pid = String(meta.peer_id || key);
+      activePeerIds.add(pid);
       const override = participantOverrides.get(pid);
       byId.set(pid, {
         peer_id: pid,
@@ -177,6 +260,11 @@ export function connectSupabaseRoomTransport(
         speaking: override?.speaking ?? Boolean(meta.speaking),
         joined_at: typeof meta.joined_at === "string" ? meta.joined_at : nowIso,
       });
+    }
+    for (const overridePeerId of Array.from(participantOverrides.keys())) {
+      if (!activePeerIds.has(overridePeerId)) {
+        participantOverrides.delete(overridePeerId);
+      }
     }
     if (!byId.has(peerId)) {
       byId.set(peerId, myPresence);
@@ -224,10 +312,10 @@ export function connectSupabaseRoomTransport(
     },
   });
 
-  const sendEnvelope = (
+  const sendEnvelopeAsync = async (
     message: Record<string, unknown>,
     targetPeerId?: string | null
-  ): boolean => {
+  ): Promise<boolean> => {
     if (disposed || !subscribed) return false;
     const envelope: BroadcastEnvelope = {
       from_peer_id: peerId,
@@ -235,15 +323,24 @@ export function connectSupabaseRoomTransport(
       ...(targetPeerId ? { target_peer_id: targetPeerId } : {}),
       message,
     };
-    void channel
-      .send({
+    try {
+      await channel.send({
         type: "broadcast",
         event: "room_msg",
         payload: envelope,
-      })
-      .catch(() => {
-        // ignore transient broadcast errors
       });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const sendEnvelope = (
+    message: Record<string, unknown>,
+    targetPeerId?: string | null
+  ): boolean => {
+    if (disposed || !subscribed) return false;
+    void sendEnvelopeAsync(message, targetPeerId);
     return true;
   };
 
@@ -357,6 +454,7 @@ export function connectSupabaseRoomTransport(
       case "end_room":
       case "room_ended":
       case "room_closed": {
+        if (env.from_role !== "teacher") return;
         if (role === "student") {
           handlers.onMessage({
             type: "room_ended",
@@ -375,6 +473,7 @@ export function connectSupabaseRoomTransport(
         break;
       }
       case "clear_repeat_pings": {
+        if (env.from_role !== "teacher") return;
         repeatPeers.clear();
         repeatRequests = 0;
         emitTally();
@@ -455,7 +554,20 @@ export function connectSupabaseRoomTransport(
           created_at: updatedAt,
           replied_at: null,
         };
+        if (role === "teacher") {
+          sendEnvelope({ type: "live_doubt_ack", doubt }, env.from_peer_id);
+        }
         handlers.onMessage({ type: "live_doubt_raised", doubt });
+        break;
+      }
+      case "live_doubt_ack": {
+        if (env.from_role !== "teacher") return;
+        if (msg.doubt && typeof msg.doubt === "object") {
+          handlers.onMessage({
+            type: "live_doubt_ack",
+            doubt: msg.doubt as LiveDoubtItem,
+          });
+        }
         break;
       }
       case "resolve_live_doubt": {
@@ -571,11 +683,16 @@ export function connectSupabaseRoomTransport(
     }
 
     if (msgType === "sync_page_content" || msgType === "page_snapshot") {
-      const sanitizedPayload = stripBase64Safe(msg.snapshot ?? msg.payload);
+      const cappedPayload = capSnapshotPayload(msg.snapshot ?? msg.payload);
       return sendEnvelope(
-        { type: "page_snapshot", snapshot: sanitizedPayload },
+        { type: "page_snapshot", snapshot: cappedPayload },
         targetPeerId
       );
+    }
+
+    if (msgType === "state_sync" && msg.page_snapshot) {
+      const cappedSnapshot = capSnapshotPayload(msg.page_snapshot);
+      return sendEnvelope({ ...msg, page_snapshot: cappedSnapshot }, targetPeerId);
     }
 
     if (msgType === "end_room") {
@@ -587,6 +704,19 @@ export function connectSupabaseRoomTransport(
     return sendEnvelope(msg, targetPeerId);
   };
 
+  const teardownChannel = () => {
+    if (disposed) return;
+    disposed = true;
+    subscribed = false;
+    void channel.untrack().catch(() => {
+      // ignore cleanup errors
+    });
+    void client.removeChannel(channel).catch(() => {
+      // ignore cleanup errors
+    });
+    handlers.onStatusChange?.("closed");
+  };
+
   return {
     peerId,
     getParticipants: () => currentParticipants,
@@ -594,17 +724,23 @@ export function connectSupabaseRoomTransport(
       void sendMessage(msg);
     },
     sendMessage,
-    close() {
+    close: teardownChannel,
+    async closeAfterFlush(finalMessage?: Record<string, unknown>, flushMs = 150) {
       if (disposed) return;
-      disposed = true;
-      subscribed = false;
-      void channel.untrack().catch(() => {
-        // ignore cleanup errors
-      });
-      void client.removeChannel(channel).catch(() => {
-        // ignore cleanup errors
-      });
-      handlers.onStatusChange?.("closed");
+      if (finalMessage && subscribed) {
+        if (finalMessage.type === "end_room") {
+          await Promise.all([
+            sendEnvelopeAsync({ type: "room_closed", code }),
+            sendEnvelopeAsync({ type: "room_ended", code }),
+          ]);
+        } else {
+          await sendEnvelopeAsync(finalMessage);
+        }
+        if (flushMs > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, flushMs));
+        }
+      }
+      teardownChannel();
     },
   };
 }

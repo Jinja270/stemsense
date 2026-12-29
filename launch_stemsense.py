@@ -118,11 +118,20 @@ def _detect_local_lan_ip() -> str:
     return candidates[0] if candidates else "127.0.0.1"
 
 
-def _setup_logging(quiet: bool) -> object | None:
-    """Redirect stdout/stderr to data/launcher.log when running under pythonw.exe."""
+def _get_log_path(edition: str) -> Path:
+    """Return per-edition launcher log path so dual-launched editions do not collide."""
+    safe_ed = edition.strip().lower()
+    if safe_ed not in DEFAULT_PORTS:
+        safe_ed = "both"
+    return ROOT_DIR / "data" / f"launcher_{safe_ed}.log"
+
+
+def _setup_logging(quiet: bool, log_path: Path | None = None) -> object | None:
+    """Redirect stdout/stderr to data/launcher_{edition}.log when running under pythonw.exe."""
+    target = log_path or LOG_PATH
     if sys.stdout is None or sys.stderr is None or quiet:
-        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        log_file = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        log_file = open(target, "a", encoding="utf-8", buffering=1)
         if sys.stdout is None:
             sys.stdout = log_file
         if sys.stderr is None:
@@ -541,7 +550,8 @@ def main(argv: list[str] | None = None) -> int:
     headless = args.no_console_wait or (
         (sys.stdout is None or sys.stderr is None) and not args.console
     )
-    log_file = _setup_logging(headless)
+    log_path = _get_log_path(edition)
+    log_file = _setup_logging(headless, log_path=log_path)
 
     py = _venv_python(prefer_windowless=False)
     npm_cmd, node_env = _resolve_node_and_npm()
@@ -624,7 +634,7 @@ def main(argv: list[str] | None = None) -> int:
                     "STEMSense failed to start in time.\n\n"
                     f"API ({api_url}): {'OK' if api_ok else 'FAILED'}\n"
                     f"Web ({frontend_url}): {'OK' if web_ok else 'FAILED'}\n\n"
-                    f"See {LOG_PATH} for details."
+                    f"See {log_path} for details."
                 )
                 print(msg, flush=True)
                 if headless:
@@ -665,7 +675,7 @@ def main(argv: list[str] | None = None) -> int:
             if api_proc is not None:
                 _terminate_tree(api_proc)
     except Exception as exc:
-        msg = f"STEMSense encountered a fatal error:\n\n{exc}\n\nSee {LOG_PATH} for details."
+        msg = f"STEMSense encountered a fatal error:\n\n{exc}\n\nSee {log_path} for details."
         print(msg, flush=True)
         if headless:
             _show_error_dialog("STEMSense Launch Error", msg)

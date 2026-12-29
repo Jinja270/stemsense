@@ -46,6 +46,11 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
 
 $RuntimeDir = Join-Path $InstallDir "runtime"
 $PythonRuntimeDir = Join-Path $RuntimeDir "python"
+$SharedPythonDir = if ($env:LOCALAPPDATA) {
+    Join-Path $env:LOCALAPPDATA "Programs\STEMSense-Shared\python312"
+} else {
+    $PythonRuntimeDir
+}
 $NodeRuntimeDir = Join-Path $RuntimeDir "node"
 $ChromeRuntimeDir = Join-Path $RuntimeDir "chrome"
 $ChromeExePath = Join-Path $ChromeRuntimeDir "chrome-win64\chrome.exe"
@@ -106,6 +111,21 @@ function Find-SystemPython {
     $localPy = Join-Path $PythonRuntimeDir "python.exe"
     if (Test-Path $localPy) {
         $candidates += $localPy
+    }
+    if ($SharedPythonDir) {
+        $sharedPy = Join-Path $SharedPythonDir "python.exe"
+        if (Test-Path $sharedPy) {
+            $candidates += $sharedPy
+        }
+    }
+    $installParent = Split-Path -Parent $InstallDir
+    if ($installParent) {
+        foreach ($siblingName in @("STEMSense Teacher", "STEMSense Student")) {
+            $siblingPy = Join-Path $installParent "$siblingName\runtime\python\python.exe"
+            if (Test-Path $siblingPy) {
+                $candidates += $siblingPy
+            }
+        }
     }
     foreach ($cmd in @("python.exe", "python", "py.exe")) {
         $found = Get-Command $cmd -ErrorAction SilentlyContinue
@@ -461,15 +481,15 @@ Write-Status "STEP 1/6" "Checking Python 3.11/3.12 runtime..."
 if ($detectedPython) {
     Write-Status "OK" "Found compatible Python: $detectedPython"
 } else {
-    Write-Status "INFO" "No compatible system Python found. Preparing standalone runtime in $PythonRuntimeDir..."
+    Write-Status "INFO" "No compatible system Python found. Preparing standalone runtime in $SharedPythonDir..."
     if ($DryRun) {
-        Write-Status "DRY-RUN" "Would download official Python 3.12.8 installer to $RuntimeDir and install silently into $PythonRuntimeDir (with venv and pip)."
+        Write-Status "DRY-RUN" "Would download official Python 3.12.8 installer to $RuntimeDir and install silently into $SharedPythonDir (with venv and pip)."
     } else {
         New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
-        New-Item -ItemType Directory -Path $PythonRuntimeDir -Force | Out-Null
+        New-Item -ItemType Directory -Path $SharedPythonDir -Force | Out-Null
         $pyInstaller = Join-Path $RuntimeDir "python-3.12.8-amd64.exe"
         Download-FileWithFallback -Url $PythonInstallerUrl -Destination $pyInstaller -Label "Python 3.12.8 installer" -MinBytes 15000000 | Out-Null
-        Write-Status "INFO" "Running silent Python 3.12.8 installation into $PythonRuntimeDir..."
+        Write-Status "INFO" "Running silent Python 3.12.8 installation into $SharedPythonDir..."
         $pyArgs = @(
             "/quiet",
             "InstallAllUsers=0",
@@ -478,16 +498,16 @@ if ($detectedPython) {
             "Include_test=0",
             "Include_doc=0",
             "Include_tcltk=0",
-            "TargetDir=`"$PythonRuntimeDir`""
+            "TargetDir=`"$SharedPythonDir`""
         )
         $pyProc = Start-Process -FilePath $pyInstaller -ArgumentList $pyArgs -Wait -PassThru
         Remove-Item -Path $pyInstaller -Force -ErrorAction SilentlyContinue
         if ($pyProc.ExitCode -ne 0) {
             throw "Python 3.12.8 silent installer failed with exit code $($pyProc.ExitCode)."
         }
-        $detectedPython = Join-Path $PythonRuntimeDir "python.exe"
+        $detectedPython = Join-Path $SharedPythonDir "python.exe"
         if (-not (Test-Path $detectedPython)) {
-            throw "Failed to install Python 3.12.8 runtime into $PythonRuntimeDir."
+            throw "Failed to install Python 3.12.8 runtime into $SharedPythonDir."
         }
         Write-Status "OK" "Standalone Python runtime ready at $detectedPython."
     }
@@ -685,16 +705,16 @@ $supertonicTier = if ($probeObj.supertonic_tier) { $probeObj.supertonic_tier } e
 Write-Status "INFO" "Hardware probe result: supertonic_tier=$supertonicTier, supertonic_supported=$supertonicSupported, tier=$($probeObj.kokoro_tier), kokoro_supported=$($probeObj.kokoro_supported)."
 Write-Status "INFO" $probeObj.reason
 
+$supertonicReady = $false
 if ($SkipSupertonic) {
     Write-Status "SKIP" "Skipping Supertonic 3 pre-cache because -SkipSupertonic was specified."
-    Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "false" -Path $EnvFile
 } elseif ($supertonicSupported -or $ForceSupertonic) {
     if ($ForceSupertonic -and -not $supertonicSupported) {
         Write-Status "WARN" "Proceeding with Supertonic 3 pre-cache despite hardware check because -ForceSupertonic was specified."
     }
     if ($DryRun) {
         Write-Status "DRY-RUN" "Would ensure supertonic, onnxruntime, soundfile packages are installed."
-        Write-Status "DRY-RUN" "Would pre-cache Supertonic 3 ONNX weights into the user cache and set SUPERTONIC_ENABLED=true in $EnvFile."
+        Write-Status "DRY-RUN" "Would pre-cache Supertonic 3 ONNX weights into the user cache and set TTS_PREFERRED_PROVIDER=supertonic in $EnvFile."
     } else {
         try {
             & $detectedPython -m pip install supertonic onnxruntime soundfile
@@ -705,16 +725,15 @@ if ($SkipSupertonic) {
             if ($LASTEXITCODE -ne 0) {
                 throw "Supertonic 3 weight pre-cache failed."
             }
-            Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "true" -Path $EnvFile
-            Write-Status "OK" "Supertonic 3 offline TTS weights cached."
+            $supertonicReady = $true
+            Update-EnvKey -Key "TTS_PREFERRED_PROVIDER" -Value "supertonic" -Path $EnvFile
+            Write-Status "OK" "Supertonic 3 offline TTS weights cached (TTS_PREFERRED_PROVIDER=supertonic)."
         } catch {
             Write-Status "WARN" "Supertonic 3 setup failed ($($_.Exception.Message)). Falling back to Kokoro / cloud / Web Speech TTS."
-            Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "false" -Path $EnvFile
         }
     }
 } else {
     Write-Status "SKIP" "Skipping Supertonic 3 pre-cache: $($probeObj.reason)"
-    Update-EnvKey -Key "SUPERTONIC_ENABLED" -Value "false" -Path $EnvFile
 }
 
 if ($SkipLayoutModel) {
@@ -722,6 +741,7 @@ if ($SkipLayoutModel) {
 } elseif ($ForceLayoutModel) {
     Write-Status "INFO" "Layout model option: -ForceLayoutModel enabled."
 }
+$kokoroReady = $false
 if ($SkipKokoro) {
     Write-Status "SKIP" "Skipping Kokoro-82M download because -SkipKokoro was specified."
     Update-EnvKey -Key "KOKORO_ENABLED" -Value "false" -Path $EnvFile
@@ -749,6 +769,7 @@ if ($SkipKokoro) {
             if ($selfCheck.benchmark -and $selfCheck.benchmark.ran) {
                 Write-Status "INFO" "Kokoro self-check RTF: $($selfCheck.benchmark.rtf) (passed=$($selfCheck.benchmark.passed))"
             }
+            $kokoroReady = $true
             Update-EnvKey -Key "KOKORO_ENABLED" -Value "true" -Path $EnvFile
             Write-Status "OK" "Kokoro offline TTS configured."
         } catch {
@@ -761,6 +782,14 @@ if ($SkipKokoro) {
     Write-Status "SKIP" "Skipping Kokoro-82M download: $($probeObj.reason)"
     Update-EnvKey -Key "KOKORO_ENABLED" -Value "false" -Path $EnvFile
     Update-EnvKey -Key "TTS_FALLBACK" -Value "web_speech" -Path $EnvFile
+}
+
+if (-not $DryRun -and -not $supertonicReady) {
+    if ($kokoroReady) {
+        Update-EnvKey -Key "TTS_PREFERRED_PROVIDER" -Value "kokoro" -Path $EnvFile
+    } else {
+        Update-EnvKey -Key "TTS_PREFERRED_PROVIDER" -Value "auto" -Path $EnvFile
+    }
 }
 
 # --- Step 6: Desktop & Start Menu shortcuts ---

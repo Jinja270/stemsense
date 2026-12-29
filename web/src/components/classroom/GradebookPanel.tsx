@@ -10,6 +10,7 @@ import {
   type SubmissionRecord,
   getClassGradebook,
   getGradebookCsvUrl,
+  gradeAssignmentSubmission,
   gradeSubmission,
 } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
@@ -70,9 +71,18 @@ export function GradebookPanel({ lang, classes }: GradebookPanelProps) {
   }, [selectedClassId, loadGradebook]);
 
   const openSubmissionReview = (sub: SubmissionRecord) => {
+    const isTextAssignment =
+      sub.submission_kind === "assignment_text" ||
+      (Boolean(sub.assignment_id) && !sub.quiz_id);
     setActiveSub(sub);
     setEditScore(sub.score !== null && sub.score !== undefined ? String(sub.score) : "0");
-    setEditMaxScore(sub.max_score !== null && sub.max_score !== undefined ? String(sub.max_score) : "1");
+    setEditMaxScore(
+      sub.max_score !== null && sub.max_score !== undefined
+        ? String(sub.max_score)
+        : isTextAssignment
+          ? "100"
+          : "1"
+    );
     setEditFeedback(sub.teacher_feedback || "");
   };
 
@@ -84,11 +94,21 @@ export function GradebookPanel({ lang, classes }: GradebookPanelProps) {
     try {
       const scoreNum = Math.max(0, Number(editScore) || 0);
       const maxNum = Math.max(0.01, Number(editMaxScore) || 1);
-      await gradeSubmission(activeSub.id, {
-        score: scoreNum,
-        max_score: maxNum,
-        teacher_feedback: editFeedback.trim(),
-      });
+      const isTextAssignment =
+        activeSub.submission_kind === "assignment_text" ||
+        (Boolean(activeSub.assignment_id) && !activeSub.quiz_id);
+      if (isTextAssignment && activeSub.assignment_id) {
+        await gradeAssignmentSubmission(activeSub.assignment_id, activeSub.id, {
+          score: scoreNum,
+          feedback: editFeedback.trim(),
+        });
+      } else {
+        await gradeSubmission(activeSub.id, {
+          score: scoreNum,
+          max_score: maxNum,
+          teacher_feedback: editFeedback.trim(),
+        });
+      }
       await loadGradebook(selectedClassId);
       setActiveSub(null);
       const msg = isHi ? "ग्रेड अपडेट किया गया।" : "Grade override saved.";

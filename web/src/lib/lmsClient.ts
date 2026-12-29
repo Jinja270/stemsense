@@ -4,8 +4,10 @@ import { normalizeServerBaseUrl } from "@/lib/classroomSync";
 import {
   deleteClassFromCloud,
   enqueueCloudSync,
+  registerTeacherTokenGetter,
   uploadDoubtAudioToCloud,
 } from "@/lib/cloudSync";
+import { getSupabaseClient } from "@/lib/supabaseClient";
 export {
   joinCloudClassByCode,
   listJoinedCloudClasses,
@@ -72,6 +74,7 @@ export interface ClassRecord {
 
 export interface RosterStudent {
   student_id: string;
+  student_local_id?: string | null;
   student_name: string;
   email: string;
   status: "invited" | "joined";
@@ -188,6 +191,7 @@ export interface SubmissionRecord {
   submitted_at: string;
   graded_at: string | null;
   question_breakdown?: QuestionBreakdownItem[];
+  submission_kind?: "quiz" | "assignment_text";
 }
 
 export interface SubmitWorkPayload {
@@ -399,6 +403,120 @@ export function setTeacherApiToken(token: string | null): void {
 
 export function getTeacherApiToken(): string | null {
   return teacherApiToken;
+}
+
+registerTeacherTokenGetter(getTeacherApiToken);
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string | null | undefined): value is string {
+  return typeof value === "string" && UUID_REGEX.test(value);
+}
+
+function generateCloudId(prefix: string): string {
+  const rand =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "")
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${rand}`;
+}
+
+function shouldFallbackToCloudWrite(err: unknown): boolean {
+  if (err instanceof LmsApiError) {
+    return err.status === 404;
+  }
+  return true;
+}
+
+async function getSignedInCloudUser(): Promise<{
+  id: string;
+  email: string;
+  name: string;
+} | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  try {
+    const { data } = await client.auth.getSession();
+    const user = data.session?.user;
+    if (!user?.id) return null;
+    const email = (user.email || "").trim().toLowerCase();
+    const metaName =
+      typeof user.user_metadata?.full_name === "string"
+        ? user.user_metadata.full_name.trim()
+        : "";
+    return {
+      id: user.id,
+      email,
+      name: metaName || (email ? email.split("@")[0] : "Student"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveSignedCloudAudioUrl(
+  raw: string | null | undefined
+): Promise<string | null> {
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw) || raw.startsWith("/")) return raw;
+  const client = getSupabaseClient();
+  if (!client) return null;
+  try {
+    const { data, error } = await client.storage
+      .from("doubt-audio")
+      .createSignedUrl(raw, 3600);
+    if (error || !data?.signedUrl) return null;
+    return data.signedUrl;
+  } catch {
+    return null;
+  }
+}
+
+function computeQuizResultsLocally(
+  questionsRaw: unknown,
+  answers: (number | null)[] | Record<string, number | null> | undefined
+): { score: number; totalPoints: number; results: QuestionBreakdownItem[] } {
+  const questions = Array.isArray(questionsRaw) ? questionsRaw : [];
+  let score = 0;
+  let totalPoints = 0;
+  const results: QuestionBreakdownItem[] = [];
+
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i] as Record<string, unknown>;
+    if (!q || typeof q !== "object") continue;
+    const qid = String(q.id || `q-${i + 1}`);
+    const correctIndex =
+      typeof q.correct_index === "number" ? q.correct_index : Number(q.correct_index ?? 0);
+    const points =
+      typeof q.points === "number" && Number.isFinite(q.points) && q.points > 0
+        ? q.points
+        : 1;
+    let chosen: number | null = null;
+    if (Array.isArray(answers)) {
+      const val = answers[i];
+      chosen = typeof val === "number" ? val : null;
+    } else if (answers && typeof answers === "object") {
+      const byId = answers[qid];
+      const byIdx = answers[String(i)];
+      const val = byId !== undefined ? byId : byIdx;
+      chosen = typeof val === "number" ? val : null;
+    }
+    const isCorrect = chosen !== null && chosen === correctIndex;
+    const earned = isCorrect ? points : 0;
+    totalPoints += points;
+    score += earned;
+    results.push({
+      question_id: qid,
+      chosen_index: chosen,
+      correct_index: correctIndex,
+      is_correct: isCorrect,
+      earned,
+      points,
+    });
+  }
+
+  return { score, totalPoints, results };
 }
 
 function withTeacherHeaders(
@@ -763,32 +881,74 @@ export async function bulkAddRosterStudents(
 export async function removeRosterStudent(
   classId: string,
   studentId: string,
-  serverBaseUrl?: string | null
+  serverBaseUrl?: string | null,
+  email?: string | null
 ): Promise<{ deleted: boolean; class_id: string; student_id: string }> {
-  const res = await fetch(
-    buildApiUrl(
-      `/api/v1/classes/${encodeURIComponent(classId)}/roster/${encodeURIComponent(studentId)}`,
-      serverBaseUrl
-    ),
-    {
-      method: "DELETE",
-      headers: withTeacherHeaders(undefined, serverBaseUrl),
-    }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to remove student from roster (HTTP ${res.status})`)
+  const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  try {
+    const res = await fetch(
+      buildApiUrl(
+        `/api/v1/classes/${encodeURIComponent(classId)}/roster/${encodeURIComponent(studentId)}`,
+        serverBaseUrl
+      ),
+      {
+        method: "DELETE",
+        headers: withTeacherHeaders(undefined, serverBaseUrl),
+      }
     );
+    if (!res.ok) {
+      throw new LmsApiError(
+        res.status,
+        await parseErrorDetail(res, `Failed to remove student from roster (HTTP ${res.status})`)
+      );
+    }
+    const removed = (await res.json()) as { deleted: boolean; class_id: string; student_id: string };
+    if (removed.deleted) {
+      enqueueCloudSync("delete_enrollment", {
+        class_id: classId,
+        student_local_id: studentId,
+        ...(cleanEmail ? { email: cleanEmail } : {}),
+      });
+    }
+    return removed;
+  } catch (err) {
+    if (err instanceof LmsApiError && err.status === 404) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        const safeSid = studentId.replace(/[^a-zA-Z0-9_-]/g, "");
+        const orParts: string[] = [];
+        if (safeSid) {
+          orParts.push(`id.eq.${safeSid}`);
+          orParts.push(`student_local_id.eq.${safeSid}`);
+          if (isUuid(safeSid)) {
+            orParts.push(`student_id.eq.${safeSid}`);
+          }
+        }
+        let deletedCloud = false;
+        if (orParts.length > 0) {
+          const { error } = await client
+            .from("enrollments")
+            .delete()
+            .eq("class_id", classId)
+            .or(orParts.join(","));
+          if (!error) deletedCloud = true;
+        }
+        if (cleanEmail) {
+          const { error } = await client
+            .from("enrollments")
+            .delete()
+            .eq("class_id", classId)
+            .eq("email", cleanEmail);
+          if (!error) deletedCloud = true;
+        }
+        if (deletedCloud) {
+          return { deleted: true, class_id: classId, student_id: studentId };
+        }
+      }
+    }
+    throw err;
   }
-  const removed = (await res.json()) as { deleted: boolean; class_id: string; student_id: string };
-  if (removed.deleted) {
-    enqueueCloudSync("delete_enrollment", {
-      class_id: classId,
-      student_local_id: studentId,
-    });
-  }
-  return removed;
 }
 
 export async function deleteClass(
@@ -1043,33 +1203,91 @@ export async function submitQuizAnswers(
   },
   serverBaseUrl?: string | null
 ): Promise<QuizSubmitResponse> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/quizzes/${encodeURIComponent(quizId)}/submit`, serverBaseUrl),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to submit quiz (HTTP ${res.status})`)
+  try {
+    const res = await fetch(
+      buildApiUrl(`/api/v1/quizzes/${encodeURIComponent(quizId)}/submit`, serverBaseUrl),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
     );
+    if (!res.ok) {
+      throw new LmsApiError(
+        res.status,
+        await parseErrorDetail(res, `Failed to submit quiz (HTTP ${res.status})`)
+      );
+    }
+    const saved = (await res.json()) as QuizSubmitResponse;
+    enqueueCloudSync("upsert_submission", {
+      id: saved.id,
+      class_id: saved.class_id,
+      quiz_id: saved.quiz_id ?? quizId,
+      assignment_id: saved.assignment_id ?? payload.assignment_id ?? null,
+      student_name: saved.student_name || payload.student_name || "Student",
+      answers_json: payload.answers,
+      score: saved.score ?? null,
+      max_score: saved.total_points ?? saved.max_score ?? null,
+      submitted_at: saved.submitted_at || new Date().toISOString(),
+    });
+    return saved;
+  } catch (err) {
+    if (shouldFallbackToCloudWrite(err)) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        const { data: quizRow, error: qErr } = await client
+          .from("custom_quizzes")
+          .select("id, class_id, questions_json")
+          .eq("id", quizId)
+          .maybeSingle();
+        if (!qErr && quizRow) {
+          const { score, totalPoints, results } = computeQuizResultsLocally(
+            quizRow.questions_json,
+            payload.answers
+          );
+          const id = generateCloudId("sub");
+          const nowIso = new Date().toISOString();
+          const studentName = payload.student_name || cloudUser.name;
+          const maxScore = totalPoints > 0 ? totalPoints : null;
+          const { error: insErr } = await client.from("submissions").upsert({
+            id,
+            class_id: quizRow.class_id,
+            quiz_id: quizId,
+            assignment_id: payload.assignment_id ?? null,
+            student_id: cloudUser.id,
+            student_name: studentName,
+            answers_json: payload.answers,
+            score,
+            max_score: maxScore,
+            submitted_at: nowIso,
+          });
+          if (insErr) {
+            throw new LmsApiError(500, insErr.message || "Failed to submit quiz to cloud.");
+          }
+          return {
+            id,
+            class_id: quizRow.class_id,
+            quiz_id: quizId,
+            assignment_id: payload.assignment_id ?? null,
+            student_id: cloudUser.id,
+            student_name: studentName,
+            answers: Array.isArray(payload.answers) ? payload.answers : undefined,
+            score,
+            max_score: maxScore,
+            total_points: totalPoints,
+            teacher_feedback: "",
+            submitted_at: nowIso,
+            graded_at: null,
+            question_breakdown: results,
+            results,
+            submission_kind: "quiz",
+          };
+        }
+      }
+    }
+    throw err;
   }
-  const saved = (await res.json()) as QuizSubmitResponse;
-  enqueueCloudSync("upsert_submission", {
-    id: saved.id,
-    class_id: saved.class_id,
-    quiz_id: saved.quiz_id ?? quizId,
-    assignment_id: saved.assignment_id ?? payload.assignment_id ?? null,
-    student_name: saved.student_name || payload.student_name || "Student",
-    answers_json: payload.answers,
-    score: saved.score ?? null,
-    max_score: saved.total_points ?? saved.max_score ?? null,
-    submitted_at: saved.submitted_at || new Date().toISOString(),
-  });
-  return saved;
 }
 
 export async function submitAssignmentText(
@@ -1077,34 +1295,101 @@ export async function submitAssignmentText(
   payload: { student_id: string; student_name?: string; text_content: string },
   serverBaseUrl?: string | null
 ): Promise<AssignmentSubmissionRecord> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/assignments/${encodeURIComponent(assignmentId)}/submit`, serverBaseUrl),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to submit assignment (HTTP ${res.status})`)
+  try {
+    const res = await fetch(
+      buildApiUrl(`/api/v1/assignments/${encodeURIComponent(assignmentId)}/submit`, serverBaseUrl),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
     );
+    if (!res.ok) {
+      throw new LmsApiError(
+        res.status,
+        await parseErrorDetail(res, `Failed to submit assignment (HTTP ${res.status})`)
+      );
+    }
+    const saved = (await res.json()) as AssignmentSubmissionRecord;
+    enqueueCloudSync("upsert_assignment_submission", {
+      id: saved.id,
+      assignment_id: saved.assignment_id,
+      class_id: saved.class_id,
+      student_name: saved.student_name || payload.student_name || "Student",
+      text_content: saved.text_content,
+      status: saved.status || "submitted",
+      score: saved.score ?? null,
+      feedback: saved.feedback || "",
+      submitted_at: saved.submitted_at,
+      graded_at: saved.graded_at ?? null,
+    });
+    return saved;
+  } catch (err) {
+    if (shouldFallbackToCloudWrite(err)) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        const { data: asgRow, error: aErr } = await client
+          .from("assignments")
+          .select("id, class_id")
+          .eq("id", assignmentId)
+          .maybeSingle();
+        if (!aErr && asgRow) {
+          const { data: existing } = await client
+            .from("assignment_submissions")
+            .select("id")
+            .eq("assignment_id", assignmentId)
+            .eq("student_id", cloudUser.id)
+            .maybeSingle();
+          const id = existing?.id || generateCloudId("asub");
+          const nowIso = new Date().toISOString();
+          const studentName = payload.student_name || cloudUser.name;
+          const { data: savedRow, error: insErr } = await client
+            .from("assignment_submissions")
+            .upsert(
+              {
+                id,
+                assignment_id: assignmentId,
+                class_id: asgRow.class_id,
+                student_id: cloudUser.id,
+                student_name: studentName,
+                text_content: payload.text_content,
+                status: "submitted",
+                score: null,
+                feedback: "",
+                submitted_at: nowIso,
+                graded_at: null,
+              },
+              { onConflict: "assignment_id,student_id" }
+            )
+            .select(
+              "id, assignment_id, class_id, student_id, student_name, text_content, status, score, feedback, submitted_at, graded_at"
+            )
+            .single();
+          if (insErr || !savedRow) {
+            throw new LmsApiError(
+              500,
+              insErr?.message || "Failed to submit assignment to cloud."
+            );
+          }
+          return {
+            id: savedRow.id,
+            assignment_id: savedRow.assignment_id,
+            class_id: savedRow.class_id,
+            student_id: savedRow.student_id,
+            student_name: savedRow.student_name,
+            text_content: savedRow.text_content,
+            status: savedRow.status === "graded" ? "graded" : "submitted",
+            score: savedRow.score === null ? null : Number(savedRow.score),
+            feedback: savedRow.feedback || "",
+            submitted_at: savedRow.submitted_at,
+            graded_at: savedRow.graded_at ?? null,
+          };
+        }
+      }
+    }
+    throw err;
   }
-  const saved = (await res.json()) as AssignmentSubmissionRecord;
-  enqueueCloudSync("upsert_assignment_submission", {
-    id: saved.id,
-    assignment_id: saved.assignment_id,
-    class_id: saved.class_id,
-    student_name: saved.student_name || payload.student_name || "Student",
-    text_content: saved.text_content,
-    status: saved.status || "submitted",
-    score: saved.score ?? null,
-    feedback: saved.feedback || "",
-    submitted_at: saved.submitted_at,
-    graded_at: saved.graded_at ?? null,
-  });
-  return saved;
 }
 
 export async function listAssignmentSubmissions(
@@ -1165,6 +1450,41 @@ export async function gradeAssignmentSubmission(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        const nowIso = new Date().toISOString();
+        const { data, error } = await client
+          .from("assignment_submissions")
+          .update({
+            status: "graded",
+            score: payload.score,
+            feedback: payload.feedback ?? "",
+            graded_at: nowIso,
+          })
+          .eq("id", submissionId)
+          .select(
+            "id, assignment_id, class_id, student_id, student_name, text_content, status, score, feedback, submitted_at, graded_at"
+          )
+          .maybeSingle();
+        if (!error && data) {
+          return {
+            id: data.id,
+            assignment_id: data.assignment_id,
+            class_id: data.class_id,
+            student_id: data.student_id,
+            student_name: data.student_name,
+            text_content: data.text_content,
+            status: "graded",
+            score: data.score === null ? null : Number(data.score),
+            feedback: data.feedback || "",
+            submitted_at: data.submitted_at,
+            graded_at: data.graded_at ?? nowIso,
+          };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to grade assignment submission (HTTP ${res.status})`)
@@ -1186,33 +1506,96 @@ export async function submitClassWork(
   payload: SubmitWorkPayload,
   serverBaseUrl?: string | null
 ): Promise<SubmissionRecord> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/submissions`, serverBaseUrl),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to submit work (HTTP ${res.status})`)
+  try {
+    const res = await fetch(
+      buildApiUrl(`/api/v1/classes/${encodeURIComponent(classId)}/submissions`, serverBaseUrl),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
     );
+    if (!res.ok) {
+      throw new LmsApiError(
+        res.status,
+        await parseErrorDetail(res, `Failed to submit work (HTTP ${res.status})`)
+      );
+    }
+    const saved = (await res.json()) as SubmissionRecord;
+    enqueueCloudSync("upsert_submission", {
+      id: saved.id,
+      class_id: saved.class_id ?? classId,
+      quiz_id: saved.quiz_id ?? payload.quiz_id ?? null,
+      assignment_id: saved.assignment_id ?? payload.assignment_id ?? null,
+      student_name: saved.student_name || payload.student_name || "Student",
+      answers_json: saved.answers ?? payload.answers ?? [],
+      score: saved.score ?? null,
+      max_score: saved.max_score ?? null,
+      submitted_at: saved.submitted_at || new Date().toISOString(),
+    });
+    return saved;
+  } catch (err) {
+    if (shouldFallbackToCloudWrite(err)) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        let score: number | null = null;
+        let maxScore: number | null = null;
+        let breakdown: QuestionBreakdownItem[] | undefined;
+        if (payload.quiz_id) {
+          const { data: qRow } = await client
+            .from("custom_quizzes")
+            .select("questions_json")
+            .eq("id", payload.quiz_id)
+            .maybeSingle();
+          if (qRow?.questions_json) {
+            const computed = computeQuizResultsLocally(
+              qRow.questions_json,
+              payload.answers
+            );
+            score = computed.score;
+            maxScore = computed.totalPoints > 0 ? computed.totalPoints : null;
+            breakdown = computed.results;
+          }
+        }
+        const id = generateCloudId("sub");
+        const nowIso = new Date().toISOString();
+        const studentName = payload.student_name || cloudUser.name;
+        const { error: insErr } = await client.from("submissions").upsert({
+          id,
+          class_id: classId,
+          quiz_id: payload.quiz_id ?? null,
+          assignment_id: payload.assignment_id ?? null,
+          student_id: cloudUser.id,
+          student_name: studentName,
+          answers_json: payload.answers ?? [],
+          score,
+          max_score: maxScore,
+          submitted_at: nowIso,
+        });
+        if (insErr) {
+          throw new LmsApiError(500, insErr.message || "Failed to submit work to cloud.");
+        }
+        return {
+          id,
+          class_id: classId,
+          quiz_id: payload.quiz_id ?? null,
+          assignment_id: payload.assignment_id ?? null,
+          student_id: cloudUser.id,
+          student_name: studentName,
+          answers: payload.answers,
+          score,
+          max_score: maxScore,
+          teacher_feedback: "",
+          submitted_at: nowIso,
+          graded_at: null,
+          ...(breakdown ? { question_breakdown: breakdown } : {}),
+          submission_kind: "quiz",
+        };
+      }
+    }
+    throw err;
   }
-  const saved = (await res.json()) as SubmissionRecord;
-  enqueueCloudSync("upsert_submission", {
-    id: saved.id,
-    class_id: saved.class_id ?? classId,
-    quiz_id: saved.quiz_id ?? payload.quiz_id ?? null,
-    assignment_id: saved.assignment_id ?? payload.assignment_id ?? null,
-    student_name: saved.student_name || payload.student_name || "Student",
-    answers_json: saved.answers ?? payload.answers ?? [],
-    score: saved.score ?? null,
-    max_score: saved.max_score ?? null,
-    submitted_at: saved.submitted_at || new Date().toISOString(),
-  });
-  return saved;
 }
 
 export async function listClassSubmissions(
@@ -1253,6 +1636,43 @@ export async function gradeSubmission(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        const nowIso = new Date().toISOString();
+        const { data, error } = await client
+          .from("submissions")
+          .update({
+            score: payload.score,
+            max_score: payload.max_score,
+            teacher_feedback: payload.teacher_feedback ?? "",
+            graded_at: nowIso,
+          })
+          .eq("id", submissionId)
+          .select(
+            "id, class_id, quiz_id, assignment_id, student_id, student_name, answers_json, score, max_score, teacher_feedback, graded_at, submitted_at"
+          )
+          .maybeSingle();
+        if (!error && data) {
+          return {
+            id: data.id,
+            class_id: data.class_id,
+            quiz_id: data.quiz_id,
+            assignment_id: data.assignment_id,
+            student_id: data.student_id,
+            student_name: data.student_name,
+            answers: Array.isArray(data.answers_json) ? data.answers_json : undefined,
+            score: data.score === null ? null : Number(data.score),
+            max_score: data.max_score === null ? null : Number(data.max_score),
+            teacher_feedback: data.teacher_feedback || "",
+            graded_at: data.graded_at ?? nowIso,
+            submitted_at: data.submitted_at,
+            submission_kind: "quiz",
+          };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to save grade (HTTP ${res.status})`)
@@ -1301,14 +1721,163 @@ export async function getClassGradebook(
   }
   const local = localRes.value;
   if (!remote) return local;
+
+  // 1. Deep-merge gradebook items by key (preserving both local & cloud items).
+  const itemMap = new Map<string, GradebookItem>();
+  for (const it of remote.items || []) itemMap.set(it.key, it);
+  for (const it of local.items || []) {
+    const prev = itemMap.get(it.key);
+    itemMap.set(it.key, prev ? { ...prev, ...it } : it);
+  }
+  const items = Array.from(itemMap.values());
+
+  // 2. Deduplicate students across local clientUuid vs Supabase auth.uid()
+  //    by normalized email, student_local_id, or student_id, tracking canonical ID aliases.
+  const aliasToCanonical = new Map<string, string>();
+  const studentByKey = new Map<string, RosterStudent>();
+  const studentKeyByEmail = new Map<string, string>();
+  const studentKeyById = new Map<string, string>();
+
+  const registerStudent = (s: RosterStudent) => {
+    const normEmail = (s.email || "").trim().toLowerCase();
+    const localId = s.student_local_id || "";
+    const existingKey =
+      (normEmail && studentKeyByEmail.get(normEmail)) ||
+      studentKeyById.get(s.student_id) ||
+      (localId && studentKeyById.get(localId)) ||
+      null;
+
+    if (!existingKey) {
+      const canonical = s.student_id;
+      studentByKey.set(canonical, { ...s });
+      studentKeyById.set(canonical, canonical);
+      if (localId) studentKeyById.set(localId, canonical);
+      if (normEmail) studentKeyByEmail.set(normEmail, canonical);
+      aliasToCanonical.set(canonical, canonical);
+      if (localId) aliasToCanonical.set(localId, canonical);
+      return;
+    }
+
+    const prev = studentByKey.get(existingKey)!;
+    const merged: RosterStudent = {
+      ...prev,
+      ...s,
+      student_id: prev.student_id,
+      student_local_id: prev.student_local_id || s.student_local_id || null,
+      email: prev.email || s.email || "",
+      status: prev.status === "joined" || s.status === "joined" ? "joined" : "invited",
+      attendance_count: Math.max(prev.attendance_count || 0, s.attendance_count || 0),
+      submission_count: Math.max(prev.submission_count || 0, s.submission_count || 0),
+    };
+    studentByKey.set(existingKey, merged);
+    studentKeyById.set(s.student_id, existingKey);
+    aliasToCanonical.set(s.student_id, existingKey);
+    if (localId) {
+      studentKeyById.set(localId, existingKey);
+      aliasToCanonical.set(localId, existingKey);
+    }
+    if (normEmail) studentKeyByEmail.set(normEmail, existingKey);
+  };
+
+  for (const s of local.students || []) registerStudent(s);
+  for (const s of remote.students || []) registerStudent(s);
+  const students = Array.from(studentByKey.values());
+
+  const canonicalOf = (sid: string) => aliasToCanonical.get(sid) || sid;
+
+  // 3. Merge submissions by id, preferring graded/local records when duplicated.
+  const subMap = new Map<string, SubmissionRecord>();
+  for (const s of remote.submissions || []) subMap.set(s.id, s);
+  for (const s of local.submissions || []) {
+    const prev = subMap.get(s.id);
+    if (!prev) {
+      subMap.set(s.id, s);
+    } else if (prev.graded_at && !s.graded_at) {
+      subMap.set(s.id, { ...s, ...prev });
+    } else {
+      subMap.set(s.id, { ...prev, ...s });
+    }
+  }
+  const submissions = Array.from(subMap.values());
+
+  // 4. Deep-merge matrix cells under canonical student IDs (never shallow-overwrite a row).
+  const pickBetterCell = (
+    a: SubmissionRecord | null | undefined,
+    b: SubmissionRecord | null | undefined
+  ): SubmissionRecord | null => {
+    if (!a) return b ?? null;
+    if (!b) return a;
+    if (a.graded_at && !b.graded_at) return a;
+    if (b.graded_at && !a.graded_at) return b;
+    const aTime = Date.parse(a.graded_at || a.submitted_at || "") || 0;
+    const bTime = Date.parse(b.graded_at || b.submitted_at || "") || 0;
+    return bTime > aTime ? b : a;
+  };
+
+  const mergedMatrix: Record<string, Record<string, SubmissionRecord | null>> = {};
+  const ingestMatrix = (src?: Record<string, Record<string, SubmissionRecord | null>>) => {
+    for (const [rawSid, row] of Object.entries(src || {})) {
+      const sid = canonicalOf(rawSid);
+      if (!mergedMatrix[sid]) mergedMatrix[sid] = {};
+      for (const [itemKey, cell] of Object.entries(row || {})) {
+        mergedMatrix[sid][itemKey] = pickBetterCell(mergedMatrix[sid][itemKey], cell);
+      }
+    }
+  };
+  ingestMatrix(remote.matrix);
+  ingestMatrix(local.matrix);
+
+  for (const st of students) {
+    if (!mergedMatrix[st.student_id]) mergedMatrix[st.student_id] = {};
+    for (const it of items) {
+      if (!(it.key in mergedMatrix[st.student_id])) {
+        mergedMatrix[st.student_id][it.key] = null;
+      }
+    }
+  }
+
+  // 5. Recompute student averages & summary counts over the merged matrix.
+  const studentAverages: Record<string, number | null> = {};
+  const allPcts: number[] = [];
+  let gradedCount = 0;
+  let cellSubmissionCount = 0;
+
+  for (const st of students) {
+    const row = mergedMatrix[st.student_id] || {};
+    const pcts: number[] = [];
+    for (const it of items) {
+      const cell = row[it.key];
+      if (!cell) continue;
+      cellSubmissionCount += 1;
+      if (cell.score !== null && cell.max_score && cell.max_score > 0) {
+        gradedCount += 1;
+        const pct = (cell.score / cell.max_score) * 100;
+        pcts.push(pct);
+        allPcts.push(pct);
+      }
+    }
+    studentAverages[st.student_id] =
+      pcts.length > 0
+        ? Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10
+        : null;
+  }
+
   return {
     ...local,
-    students: mergeRoster(local.students || [], remote.students || []),
-    items: local.items?.length ? local.items : remote.items,
-    submissions: mergeById(local.submissions || [], remote.submissions || []),
-    matrix: { ...remote.matrix, ...local.matrix },
-    student_averages: { ...remote.student_averages, ...local.student_averages },
-    summary: remote.students.length >= (local.students?.length || 0) ? remote.summary : local.summary,
+    students,
+    items,
+    submissions,
+    matrix: mergedMatrix,
+    student_averages: studentAverages,
+    summary: {
+      enrolled_count: students.length,
+      submission_count: Math.max(submissions.length, cellSubmissionCount),
+      graded_count: gradedCount,
+      class_average_pct:
+        allPcts.length > 0
+          ? Math.round((allPcts.reduce((a, b) => a + b, 0) / allPcts.length) * 10) / 10
+          : null,
+    },
   };
 }
 
@@ -1352,7 +1921,44 @@ export async function listStudentWork(
     if (remote !== null) return remote;
     throw localRes.error;
   }
-  return remote ? mergeById(localRes.value, remote) : localRes.value;
+  if (!remote) return localRes.value;
+
+  const pickSubmission = <T extends { graded_at?: string | null; submitted_at?: string | null }>(
+    localSub: T | null | undefined,
+    remoteSub: T | null | undefined
+  ): T | null => {
+    if (!localSub) return remoteSub ?? null;
+    if (!remoteSub) return localSub;
+    if (remoteSub.graded_at && !localSub.graded_at) return remoteSub;
+    if (localSub.graded_at && !remoteSub.graded_at) return localSub;
+    const lTime = Date.parse(localSub.graded_at || localSub.submitted_at || "") || 0;
+    const rTime = Date.parse(remoteSub.graded_at || remoteSub.submitted_at || "") || 0;
+    return rTime > lTime ? remoteSub : localSub;
+  };
+
+  const merged = new Map<string, StudentWorkItem>();
+  for (const item of localRes.value) {
+    merged.set(`${item.kind}:${item.id}`, item);
+  }
+  for (const rItem of remote) {
+    const key = `${rItem.kind}:${rItem.id}`;
+    const prev = merged.get(key);
+    if (!prev) {
+      merged.set(key, rItem);
+    } else {
+      merged.set(key, {
+        ...prev,
+        ...rItem,
+        latest_submission: pickSubmission(prev.latest_submission, rItem.latest_submission),
+        submission: pickSubmission(prev.submission, rItem.submission),
+        questions:
+          Array.isArray(rItem.questions) && rItem.questions.length > 0
+            ? rItem.questions
+            : prev.questions,
+      });
+    }
+  }
+  return Array.from(merged.values());
 }
 
 export async function getClassAttendance(
@@ -1386,11 +1992,56 @@ export async function getClassAttendance(
   }
   const local = localRes.value;
   if (!remote) return local;
+
+  const logs = mergeById(local.logs || [], remote.logs || []);
+  const sessionMap = new Map<string, AttendanceSession>();
+  for (const s of remote.sessions || []) {
+    sessionMap.set(s.session_id, { ...s });
+  }
+  for (const s of local.sessions || []) {
+    const prev = sessionMap.get(s.session_id);
+    if (!prev) {
+      sessionMap.set(s.session_id, { ...s });
+    } else {
+      sessionMap.set(s.session_id, {
+        ...prev,
+        ...s,
+        student_count: Math.max(prev.student_count || 0, s.student_count || 0),
+      });
+    }
+  }
+  const countBySession = new Map<string, number>();
+  const uniqueStudents = new Set<string>();
+  let totalDur = 0;
+  for (const log of logs) {
+    if (log.student_id) uniqueStudents.add(log.student_id);
+    totalDur += typeof log.duration_sec === "number" ? log.duration_sec : 0;
+    const sk = log.session_id || log.room_code || "default";
+    countBySession.set(sk, (countBySession.get(sk) || 0) + 1);
+    if (!sessionMap.has(sk)) {
+      sessionMap.set(sk, {
+        session_id: sk,
+        room_code: log.room_code || "",
+        started_at: log.joined_at,
+        student_count: 1,
+      });
+    }
+  }
+  for (const [sk, count] of countBySession.entries()) {
+    const sess = sessionMap.get(sk);
+    if (sess) sess.student_count = Math.max(sess.student_count || 0, count);
+  }
+  const sessions = Array.from(sessionMap.values());
+
   return {
     ...local,
-    logs: mergeById(local.logs || [], remote.logs || []),
-    sessions: local.sessions?.length ? local.sessions : remote.sessions,
-    summary: remote.logs.length >= (local.logs?.length || 0) ? remote.summary : local.summary,
+    logs,
+    sessions,
+    summary: {
+      total_sessions: sessions.length,
+      unique_students: uniqueStudents.size,
+      avg_duration_sec: logs.length > 0 ? Math.round(totalDur / logs.length) : 0,
+    },
   };
 }
 
@@ -1508,6 +2159,52 @@ export async function resolveClassDoubt(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        const nowIso = new Date().toISOString();
+        const patch: Record<string, unknown> = {
+          status: "answered",
+          replied_at: nowIso,
+        };
+        if (replyText !== undefined) patch.reply_text = replyText;
+        const { data, error } = await client
+          .from("doubts")
+          .update(patch)
+          .eq("id", doubtId)
+          .select(
+            "id, class_id, student_id, student_name, mode, doc_id, page_number, block_id, region_label, ai_attempt, question_text, question_audio_url, status, reply_text, reply_audio_url, created_at, replied_at"
+          )
+          .maybeSingle();
+        if (!error && data) {
+          const [qAudio, rAudio] = await Promise.all([
+            resolveSignedCloudAudioUrl(data.question_audio_url),
+            resolveSignedCloudAudioUrl(data.reply_audio_url),
+          ]);
+          return {
+            id: data.id,
+            class_id: data.class_id ?? null,
+            student_id: data.student_id || "",
+            student_name: data.student_name || "Student",
+            mode: data.mode === "live" ? "live" : "async",
+            doc_id: data.doc_id ?? null,
+            page_number: data.page_number ?? null,
+            block_id: data.block_id ?? null,
+            region_label: data.region_label ?? null,
+            ai_attempt: data.ai_attempt ?? null,
+            question_text: data.question_text || "",
+            question_audio_url: qAudio,
+            status: "answered",
+            reply_text: data.reply_text ?? null,
+            reply_audio_url: rAudio,
+            created_at: data.created_at,
+            replied_at: data.replied_at ?? nowIso,
+            synced: true,
+          };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to resolve doubt (HTTP ${res.status})`)
@@ -1547,7 +2244,14 @@ export function resolveDoubtAudioUrl(
 }
 
 export function getStudyNoteExportUrl(noteId: string, serverBaseUrl?: string | null): string {
-  return buildApiUrl(`/api/v1/study-notes/${encodeURIComponent(noteId)}/export.md`, serverBaseUrl);
+  const url = buildApiUrl(
+    `/api/v1/study-notes/${encodeURIComponent(noteId)}/export.md`,
+    serverBaseUrl
+  );
+  if (teacherApiToken && !normalizeServerBaseUrl(serverBaseUrl)) {
+    return appendQueryParam(url, "teacher_token", teacherApiToken);
+  }
+  return url;
 }
 
 export async function generateStudyNote(
@@ -1658,6 +2362,7 @@ export async function deleteStudyNote(
 ): Promise<{ deleted: boolean; id: string }> {
   const res = await fetch(buildApiUrl(`/api/v1/study-notes/${encodeURIComponent(noteId)}`, serverBaseUrl), {
     method: "DELETE",
+    headers: withTeacherHeaders(undefined, serverBaseUrl),
   });
   if (!res.ok) {
     throw new LmsApiError(
@@ -1706,41 +2411,87 @@ export async function submitAudioDoubt(
   if (payload.ai_attempt) fd.append("ai_attempt", payload.ai_attempt);
   if (payload.audio) fd.append("audio", payload.audio, payload.audioFilename || "doubt.webm");
 
-  const res = await fetch(buildApiUrl("/api/v1/doubts/audio", serverBaseUrl), {
-    method: "POST",
-    body: fd,
-  });
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to submit doubt (HTTP ${res.status})`)
-    );
-  }
-  const created = (await res.json()) as DoubtRecord;
-  void (async () => {
-    let storagePath: string | null = null;
-    if (payload.audio) {
-      const ext = (payload.audioFilename || "doubt.webm").split(".").pop() || "webm";
-      storagePath = await uploadDoubtAudioToCloud(payload.audio, created.id, ext);
-    }
-    enqueueCloudSync("upsert_doubt", {
-      id: created.id,
-      class_id: created.class_id ?? payload.class_id,
-      student_name: created.student_name || payload.student_name,
-      mode: created.mode || payload.mode || "async",
-      doc_id: created.doc_id ?? null,
-      page_number: created.page_number ?? null,
-      block_id: created.block_id ?? null,
-      region_label: created.region_label ?? null,
-      ai_attempt: created.ai_attempt ?? null,
-      question_text: created.question_text || "",
-      question_audio_url: storagePath,
-      status: created.status || "open",
-      reply_text: created.reply_text ?? null,
-      created_at: created.created_at,
+  try {
+    const res = await fetch(buildApiUrl("/api/v1/doubts/audio", serverBaseUrl), {
+      method: "POST",
+      body: fd,
     });
-  })();
-  return created;
+    if (!res.ok) {
+      throw new LmsApiError(
+        res.status,
+        await parseErrorDetail(res, `Failed to submit doubt (HTTP ${res.status})`)
+      );
+    }
+    const created = (await res.json()) as DoubtRecord;
+    void (async () => {
+      let storagePath: string | null = null;
+      if (payload.audio) {
+        const ext = (payload.audioFilename || "doubt.webm").split(".").pop() || "webm";
+        storagePath = await uploadDoubtAudioToCloud(payload.audio, created.id, ext);
+      }
+      enqueueCloudSync("upsert_doubt", {
+        id: created.id,
+        class_id: created.class_id ?? payload.class_id,
+        student_name: created.student_name || payload.student_name,
+        mode: created.mode || payload.mode || "async",
+        doc_id: created.doc_id ?? null,
+        page_number: created.page_number ?? null,
+        block_id: created.block_id ?? null,
+        region_label: created.region_label ?? null,
+        ai_attempt: created.ai_attempt ?? null,
+        question_text: created.question_text || "",
+        question_audio_url: storagePath,
+        status: created.status || "open",
+        reply_text: created.reply_text ?? null,
+        created_at: created.created_at,
+      });
+    })();
+    return created;
+  } catch (err) {
+    if (shouldFallbackToCloudWrite(err)) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        const id = generateCloudId("doubt");
+        const nowIso = new Date().toISOString();
+        let storagePath: string | null = null;
+        if (payload.audio) {
+          const ext = (payload.audioFilename || "doubt.webm").split(".").pop() || "webm";
+          storagePath = await uploadDoubtAudioToCloud(payload.audio, id, ext);
+        }
+        const row = {
+          id,
+          class_id: payload.class_id || null,
+          student_id: cloudUser.id,
+          student_name: payload.student_name || cloudUser.name,
+          mode: payload.mode || "async",
+          doc_id: payload.doc_id ?? null,
+          page_number: payload.page_number ?? null,
+          block_id: payload.block_id ?? null,
+          region_label: payload.region_label ?? null,
+          ai_attempt: payload.ai_attempt ?? null,
+          question_text: payload.question_text || (storagePath ? "[Voice doubt]" : ""),
+          question_audio_url: storagePath,
+          status: "open" as const,
+          reply_text: null,
+          created_at: nowIso,
+          replied_at: null,
+        };
+        const { error: insErr } = await client.from("doubts").upsert(row);
+        if (insErr) {
+          throw new LmsApiError(500, insErr.message || "Failed to submit doubt to cloud.");
+        }
+        const signedAudioUrl = await resolveSignedCloudAudioUrl(storagePath);
+        return {
+          ...row,
+          question_audio_url: signedAudioUrl,
+          reply_audio_url: null,
+          synced: true,
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 export async function replyToDoubt(
@@ -1767,6 +2518,58 @@ export async function replyToDoubt(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const cloudUser = await getSignedInCloudUser();
+      const client = getSupabaseClient();
+      if (cloudUser && client) {
+        let replyPath: string | null = null;
+        if (payload.audio) {
+          const ext = (payload.audioFilename || "reply.webm").split(".").pop() || "webm";
+          replyPath = await uploadDoubtAudioToCloud(payload.audio, `${doubtId}-reply`, ext);
+        }
+        const nowIso = new Date().toISOString();
+        const patch: Record<string, unknown> = {
+          status: "answered",
+          replied_at: nowIso,
+        };
+        if (payload.reply_text !== undefined) patch.reply_text = payload.reply_text;
+        if (replyPath) patch.reply_audio_url = replyPath;
+        const { data, error } = await client
+          .from("doubts")
+          .update(patch)
+          .eq("id", doubtId)
+          .select(
+            "id, class_id, student_id, student_name, mode, doc_id, page_number, block_id, region_label, ai_attempt, question_text, question_audio_url, status, reply_text, reply_audio_url, created_at, replied_at"
+          )
+          .maybeSingle();
+        if (!error && data) {
+          const [qAudio, rAudio] = await Promise.all([
+            resolveSignedCloudAudioUrl(data.question_audio_url),
+            resolveSignedCloudAudioUrl(data.reply_audio_url),
+          ]);
+          return {
+            id: data.id,
+            class_id: data.class_id ?? null,
+            student_id: data.student_id || "",
+            student_name: data.student_name || "Student",
+            mode: data.mode === "live" ? "live" : "async",
+            doc_id: data.doc_id ?? null,
+            page_number: data.page_number ?? null,
+            block_id: data.block_id ?? null,
+            region_label: data.region_label ?? null,
+            ai_attempt: data.ai_attempt ?? null,
+            question_text: data.question_text || "",
+            question_audio_url: qAudio,
+            status: "answered",
+            reply_text: data.reply_text ?? null,
+            reply_audio_url: rAudio,
+            created_at: data.created_at,
+            replied_at: data.replied_at ?? nowIso,
+            synced: true,
+          };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to send reply (HTTP ${res.status})`)

@@ -15,7 +15,23 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  return NextResponse.rewrite(targetUrl);
+  const requestHeaders = new Headers(request.headers);
+  const callerHost =
+    request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  if (callerHost) {
+    requestHeaders.set("x-stemsense-forwarded-host", callerHost);
+  }
+  const existingXff = request.headers.get("x-forwarded-for");
+  const reqIp = (request as NextRequest & { ip?: string }).ip || "";
+  if (!existingXff && reqIp) {
+    requestHeaders.set("x-forwarded-for", reqIp);
+  }
+
+  return NextResponse.rewrite(targetUrl, {
+    request: {
+      headers: requestHeaders,
+    },
+  });
 }
 
 export const config = {

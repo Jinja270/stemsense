@@ -103,6 +103,7 @@ export function useClassroomAudio({
   const mixerCtxRef = useRef<AudioContext | null>(null);
   const mixerDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mixerSourcesRef = useRef<Map<string, MediaStreamAudioSourceNode>>(new Map());
+  const mixerSinkElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const analyserRafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const micOnRef = useRef(false);
@@ -228,6 +229,16 @@ export function useClassroomAudio({
       }
     });
     mixerSourcesRef.current.clear();
+    mixerSinkElsRef.current.forEach((el) => {
+      try {
+        el.pause();
+        el.srcObject = null;
+        el.remove();
+      } catch {
+        // ignore
+      }
+    });
+    mixerSinkElsRef.current.clear();
     if (mixerDestRef.current) {
       try {
         mixerDestRef.current.disconnect();
@@ -328,8 +339,48 @@ export function useClassroomAudio({
             mixerSourcesRef.current.delete(peerId);
           }
         });
+        mixerSinkElsRef.current.forEach((el, peerId) => {
+          if (!activePeerIds.has(peerId)) {
+            try {
+              el.pause();
+              el.srcObject = null;
+              el.remove();
+            } catch {
+              // ignore
+            }
+            mixerSinkElsRef.current.delete(peerId);
+          }
+        });
 
         for (const [peerId, peerStream] of entries) {
+          // Attach raw peerStream to a hidden muted <audio muted playsInline> sink so
+          // Chromium keeps pulling WebRTC frames through the WebAudio graph instead of
+          // outputting silence when mixing 2+ speakers.
+          if (typeof document !== "undefined") {
+            let sink = mixerSinkElsRef.current.get(peerId);
+            let needsPlay = false;
+            if (!sink) {
+              sink = document.createElement("audio");
+              sink.muted = true;
+              sink.autoplay = true;
+              sink.setAttribute("muted", "true");
+              sink.setAttribute("playsinline", "true");
+              sink.setAttribute("data-stemsense-mixer-sink", peerId);
+              sink.className = "hidden";
+              document.body.appendChild(sink);
+              mixerSinkElsRef.current.set(peerId, sink);
+              needsPlay = true;
+            }
+            sink.muted = true;
+            if (sink.srcObject !== peerStream) {
+              sink.srcObject = peerStream;
+              needsPlay = true;
+            }
+            if (needsPlay || sink.paused) {
+              void sink.play().catch(() => {});
+            }
+          }
+
           const existingSrc = mixerSourcesRef.current.get(peerId);
           if (existingSrc && existingSrc.mediaStream === peerStream) {
             continue;
@@ -353,6 +404,7 @@ export function useClassroomAudio({
         if (changed) setRemoteAudioStream(mixedStream);
         void bindAndPlayRemoteStream(mixedStream, forcePlay || changed);
       } catch {
+        teardownMixer();
         const [, fallbackStream] = entries[entries.length - 1];
         const changed = remoteStreamRef.current !== fallbackStream;
         remoteStreamRef.current = fallbackStream;
@@ -373,6 +425,17 @@ export function useClassroomAudio({
           // ignore
         }
         mixerSourcesRef.current.delete(peerId);
+      }
+      const sink = mixerSinkElsRef.current.get(peerId);
+      if (sink) {
+        try {
+          sink.pause();
+          sink.srcObject = null;
+          sink.remove();
+        } catch {
+          // ignore
+        }
+        mixerSinkElsRef.current.delete(peerId);
       }
       const prevTrack = remoteTracksByPeerRef.current.get(peerId);
       if (prevTrack) {

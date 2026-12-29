@@ -105,15 +105,13 @@ _MAX_ZIP_MEMBER_BYTES = 10_000_000
 
 
 def _read_zip_member_safe(zf: zipfile.ZipFile, member: str, running_total: list[int]) -> bytes:
-    info = zf.getinfo(member)
-    if info.file_size > _MAX_ZIP_MEMBER_BYTES:
-        raise ValueError(f"ZIP entry '{member}' exceeds maximum uncompressed size limit.")
-    running_total[0] += info.file_size
-    if running_total[0] > _MAX_ZIP_TOTAL_BYTES:
-        raise ValueError("Archive uncompressed contents exceed maximum safety limit.")
-    raw = zf.read(member)
+    with zf.open(member) as fp:
+        raw = fp.read(_MAX_ZIP_MEMBER_BYTES + 1)
     if len(raw) > _MAX_ZIP_MEMBER_BYTES:
         raise ValueError(f"ZIP entry '{member}' exceeds maximum uncompressed size limit.")
+    running_total[0] += len(raw)
+    if running_total[0] > _MAX_ZIP_TOTAL_BYTES:
+        raise ValueError("Archive uncompressed contents exceed maximum safety limit.")
     return raw
 
 
