@@ -1,7 +1,11 @@
 "use client";
 
 import { normalizeServerBaseUrl } from "@/lib/classroomSync";
-import { enqueueCloudSync, uploadDoubtAudioToCloud } from "@/lib/cloudSync";
+import {
+  deleteClassFromCloud,
+  enqueueCloudSync,
+  uploadDoubtAudioToCloud,
+} from "@/lib/cloudSync";
 export {
   joinCloudClassByCode,
   listJoinedCloudClasses,
@@ -806,7 +810,10 @@ export async function deleteClass(
   }
   const deleted = (await res.json()) as { deleted: boolean; id: string };
   if (deleted.deleted) {
-    enqueueCloudSync("delete_class", { id: classId });
+    await Promise.race([
+      deleteClassFromCloud(classId),
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
   }
   return deleted;
 }

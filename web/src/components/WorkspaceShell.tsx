@@ -3,6 +3,7 @@
 import {
   AlertCircle,
   BookOpen,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Contrast,
@@ -4847,6 +4848,9 @@ export function WorkspaceShell() {
   const [editionHomeDismissed, setEditionHomeDismissed] = useState(false);
   const CLASS_ENDED_NOTICE_KEY = "stemsense.class_ended_notice.v1";
   const [classEndedNotice, setClassEndedNotice] = useState<string | null>(null);
+  const [classEndingState, setClassEndingState] = useState<"idle" | "saving" | "saved">("idle");
+  const classEndingTimerRef = useRef<number | null>(null);
+  const classEndingReturnBtnRef = useRef<HTMLButtonElement | null>(null);
   const notesRecorderRef = useRef<UseClassNotesRecorderResult | null>(null);
   const [selfStudyDoubt, setSelfStudyDoubt] = useState<{
     open: boolean;
@@ -4854,43 +4858,101 @@ export function WorkspaceShell() {
     aiAnswer: string;
   }>({ open: false, question: "", aiAnswer: "" });
 
-  const handleRoomEnded = useCallback(() => {
-    const roleNow = classroomRoleRef.current;
-    if (roleNow === "student") {
-      const rec = notesRecorderRef.current;
-      if (rec && (rec.isRecording || rec.autoRecordEnabled)) {
-        void rec.flushAndStop();
-        rec.setAutoRecordEnabled(false);
+  const finalizeStudentClassEnd = useCallback(() => {
+    if (classEndingTimerRef.current !== null) {
+      window.clearTimeout(classEndingTimerRef.current);
+      classEndingTimerRef.current = null;
+    }
+    const notice =
+      langRef.current === "hi"
+        ? "कक्षा समाप्त हो गई — आपके नोट्स और रिकॉर्डिंग सहेज लिए गए हैं।"
+        : "Class ended — your notes and recording were saved.";
+    try {
+      window.sessionStorage.setItem(CLASS_ENDED_NOTICE_KEY, notice);
+    } catch {
+      // ignore
+    }
+    setClassEndedNotice(notice);
+    setClassEndingState("idle");
+    if (editionInfo.edition === "student") {
+      setEditionHomeDismissed(false);
+      setAppScreen("library");
+    }
+    setStatusMessage(notice);
+    announceToScreenReader(notice, "polite");
+  }, [editionInfo.edition]);
+
+  useEffect(() => {
+    return () => {
+      if (classEndingTimerRef.current !== null) {
+        window.clearTimeout(classEndingTimerRef.current);
+        classEndingTimerRef.current = null;
       }
-      const notice =
-        langRef.current === "hi"
-          ? "कक्षा समाप्त हो गई — आपके नोट्स सहेजे गए।"
-          : "Class ended — your notes were saved.";
-      try {
-        window.sessionStorage.setItem(CLASS_ENDED_NOTICE_KEY, notice);
-      } catch {
-        // ignore
-      }
-      setClassEndedNotice(notice);
-      if (editionInfo.edition === "student") {
+    };
+  }, []);
+
+  useEffect(() => {
+    if (classEndingState !== "idle") {
+      classEndingReturnBtnRef.current?.focus();
+    }
+  }, [classEndingState]);
+
+  const handleRoomEnded = useCallback(
+    (endedRole?: RoomRole | null) => {
+      const roleNow = endedRole ?? classroomRoleRef.current;
+      if (roleNow === "student") {
+        stopPlayback();
+        const isHiNow = langRef.current === "hi";
+        const savingMsg = isHiNow
+          ? "कक्षा समाप्त हो गई है। आपके कक्षा नोट्स और रिकॉर्डिंग सहेजे जा रहे हैं..."
+          : "Class has ended. Saving your class notes and recording...";
+        setClassEndingState("saving");
+        setStatusMessage(savingMsg);
+        announceToScreenReader(savingMsg, "assertive");
+
+        const startedAt = Date.now();
+        const rec = notesRecorderRef.current;
+        const flushPromise =
+          rec && (rec.isRecording || rec.autoRecordEnabled)
+            ? Promise.race([
+                rec.flushAndStop().catch(() => {}),
+                new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+              ]).finally(() => {
+                rec.setAutoRecordEnabled(false);
+              })
+            : Promise.resolve();
+
+        void flushPromise.then(() => {
+          const elapsed = Date.now() - startedAt;
+          const remainingSavingMs = Math.max(0, 900 - elapsed);
+          if (classEndingTimerRef.current !== null) {
+            window.clearTimeout(classEndingTimerRef.current);
+          }
+          classEndingTimerRef.current = window.setTimeout(() => {
+            const savedMsg = isHiNow
+              ? "नोट्स सहेज लिए गए हैं। छात्र गृह पर लौट रहे हैं..."
+              : "Notes saved. Returning to Student Home...";
+            setClassEndingState("saved");
+            announceToScreenReader(savedMsg, "polite");
+            classEndingTimerRef.current = window.setTimeout(() => {
+              finalizeStudentClassEnd();
+            }, 1100);
+          }, remainingSavingMs);
+        });
+      } else if (roleNow === "teacher" && editionInfo.edition === "teacher") {
         stopPlayback();
         setEditionHomeDismissed(false);
         setAppScreen("library");
+        const msg =
+          langRef.current === "hi"
+            ? "कक्षा समाप्त हो गई। डैशबोर्ड पर वापस लौट रहे हैं।"
+            : "Class ended. Returned to Teacher Dashboard.";
+        setStatusMessage(msg);
+        announceToScreenReader(msg, "polite");
       }
-      setStatusMessage(notice);
-      announceToScreenReader(notice, "polite");
-    } else if (roleNow === "teacher" && editionInfo.edition === "teacher") {
-      stopPlayback();
-      setEditionHomeDismissed(false);
-      setAppScreen("library");
-      const msg =
-        langRef.current === "hi"
-          ? "कक्षा समाप्त हो गई। डैशबोर्ड पर वापस लौट रहे हैं।"
-          : "Class ended. Returned to Teacher Dashboard.";
-      setStatusMessage(msg);
-      announceToScreenReader(msg, "polite");
-    }
-  }, [editionInfo.edition, stopPlayback]);
+    },
+    [editionInfo.edition, finalizeStudentClassEnd, stopPlayback]
+  );
 
   const applySyncedSnapshotToStudent = useCallback((snapshot: SyncedPageContent) => {
     if (!snapshot || !snapshot.doc_id || typeof snapshot.page_number !== "number") return;
@@ -5185,6 +5247,63 @@ export function WorkspaceShell() {
     [pushedQuizForDialog]
   );
 
+  const classEndingModalEl =
+    classEndingState !== "idle" ? (
+      <dialog
+        open
+        aria-modal="true"
+        aria-labelledby="class-ending-title"
+        aria-describedby="class-ending-desc"
+        className="fixed inset-0 z-[100] m-0 border-0 w-screen h-screen max-w-none max-h-none flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 text-left"
+      >
+        <div className="w-full max-w-md lms-card bg-[var(--bg-surface)] border-[1.5px] border-[var(--border-strong)] p-6 space-y-4 text-[var(--ink-primary)] shadow-2xl">
+          <div className="flex items-start gap-3">
+            {classEndingState === "saving" ? (
+              <Loader2
+                className="w-6 h-6 text-[var(--accent)] shrink-0 mt-0.5 motion-safe:animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <CheckCircle2
+                className="w-6 h-6 text-[var(--accent)] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+            )}
+            <div className="min-w-0 space-y-1">
+              <h2 id="class-ending-title" className="text-lg font-bold tracking-tight">
+                {lang === "hi" ? "कक्षा समाप्त हो गई है" : "Class has ended"}
+              </h2>
+              <p id="class-ending-desc" className="text-sm text-[var(--ink-secondary)] leading-relaxed">
+                {classEndingState === "saving"
+                  ? lang === "hi"
+                    ? "आपके कक्षा नोट्स और रिकॉर्डिंग सहेजे जा रहे हैं। कुछ ही क्षणों में आप वापस लौट आएँगे…"
+                    : "Saving your class notes and recording. You'll return to Student Home in a moment…"
+                  : lang === "hi"
+                    ? "आपके नोट्स और रिकॉर्डिंग सहेज लिए गए हैं। अब वापस लौट रहे हैं…"
+                    : "Your notes and recording were saved. Returning to Student Home…"}
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end pt-1">
+            <button
+              ref={classEndingReturnBtnRef}
+              type="button"
+              onClick={finalizeStudentClassEnd}
+              className="min-h-10 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold hover:opacity-95 cursor-pointer"
+            >
+              {editionInfo.edition === "student"
+                ? lang === "hi"
+                  ? "अभी छात्र गृह पर जाएँ"
+                  : "Return to Student Home"
+                : lang === "hi"
+                  ? "ठीक है"
+                  : "OK"}
+            </button>
+          </div>
+        </div>
+      </dialog>
+    ) : null;
+
   const classroomModalEl = (
     <ClassroomModal
       open={classroom.modalOpen}
@@ -5471,6 +5590,7 @@ export function WorkspaceShell() {
           }}
         />
         {classroomModalEl}
+        {classEndingModalEl}
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}
@@ -5562,6 +5682,7 @@ export function WorkspaceShell() {
           }}
         />
         {classroomModalEl}
+        {classEndingModalEl}
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}
@@ -5792,6 +5913,7 @@ export function WorkspaceShell() {
         }}
       />
       {classroomModalEl}
+      {classEndingModalEl}
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}
@@ -7299,6 +7421,7 @@ export function WorkspaceShell() {
         }}
       />
       {classroomModalEl}
+      {classEndingModalEl}
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}

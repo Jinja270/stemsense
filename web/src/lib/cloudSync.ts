@@ -90,7 +90,29 @@ export function enqueueCloudSync(
   payload: Record<string, unknown>
 ): void {
   if (!isSupabaseConfigured()) return;
-  const items = readQueue();
+  let items = readQueue();
+  if (op === "delete_class") {
+    const targetId = String(payload.id || "");
+    if (targetId) {
+      items = items.filter((item) => {
+        if (
+          (item.op === "upsert_class" || item.op === "update_class_live_state") &&
+          String(item.payload.id || "") === targetId
+        ) {
+          return false;
+        }
+        if (
+          (item.op === "upsert_enrollment" ||
+            item.op === "upsert_quiz" ||
+            item.op === "upsert_assignment") &&
+          String(item.payload.class_id || "") === targetId
+        ) {
+          return false;
+        }
+        return true;
+      });
+    }
+  }
   items.push({
     id:
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -417,6 +439,56 @@ export async function publishClassLiveState(
     }
   } catch {
     enqueueCloudSync("update_class_live_state", payload);
+  }
+}
+
+/**
+ * Immediately delete a class from Supabase so Realtime notifies enrolled students
+ * right away; purges stale queued creates/updates for that classId and falls back
+ * to the offline queue on failure.
+ */
+export async function deleteClassFromCloud(classId: string): Promise<void> {
+  if (!classId || !isSupabaseConfigured()) return;
+
+  // Purge any stale pending queued ops for this classId so delete always wins.
+  const filtered = readQueue().filter((item) => {
+    if (
+      (item.op === "upsert_class" || item.op === "update_class_live_state") &&
+      String(item.payload.id || "") === classId
+    ) {
+      return false;
+    }
+    if (
+      (item.op === "upsert_enrollment" ||
+        item.op === "upsert_quiz" ||
+        item.op === "upsert_assignment") &&
+      String(item.payload.class_id || "") === classId
+    ) {
+      return false;
+    }
+    return true;
+  });
+  writeQueue(filtered);
+
+  const client = getSupabaseClient();
+  const online = typeof navigator === "undefined" || navigator.onLine;
+  if (!client || !online) {
+    enqueueCloudSync("delete_class", { id: classId });
+    return;
+  }
+
+  try {
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData.session?.user?.id) {
+      enqueueCloudSync("delete_class", { id: classId });
+      return;
+    }
+    const { error } = await client.from("classes").delete().eq("id", classId);
+    if (error) {
+      enqueueCloudSync("delete_class", { id: classId });
+    }
+  } catch {
+    enqueueCloudSync("delete_class", { id: classId });
   }
 }
 

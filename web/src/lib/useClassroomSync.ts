@@ -176,7 +176,7 @@ interface UseClassroomSyncOptions {
   onOpenPushedQuiz: (quiz: PushedQuiz) => void;
   onPageContentSynced?: (snapshot: SyncedPageContent) => void;
   onNotice?: (message: string) => void;
-  onRoomEnded?: () => void;
+  onRoomEnded?: (endedRole: RoomRole | null) => void;
 }
 
 export function useClassroomSync({
@@ -423,12 +423,13 @@ export function useClassroomSync({
       if (rawType === "room_closed" || rawType === "room_ended") {
         if (roomEndedNotifiedRef.current) return;
         roomEndedNotifiedRef.current = true;
+        const endedRole = roleRef.current;
         resetRoomState();
         const notice = isHi
           ? "शिक्षक ने कक्षा समाप्त कर दी।"
           : "The teacher ended the classroom room.";
         onNoticeRef.current?.(notice);
-        onRoomEndedRef.current?.();
+        onRoomEndedRef.current?.(endedRole);
         return;
       }
       switch (msg.type) {
@@ -533,12 +534,13 @@ export function useClassroomSync({
         case "room_ended": {
           if (roomEndedNotifiedRef.current) break;
           roomEndedNotifiedRef.current = true;
+          const endedRole = roleRef.current;
           resetRoomState();
           const notice = isHi
             ? "शिक्षक ने कक्षा समाप्त कर दी।"
             : "The teacher ended the classroom room.";
           onNoticeRef.current?.(notice);
-          onRoomEndedRef.current?.();
+          onRoomEndedRef.current?.(endedRole);
           break;
         }
         case "error": {
@@ -750,12 +752,13 @@ export function useClassroomSync({
             !roomEndedNotifiedRef.current
           ) {
             roomEndedNotifiedRef.current = true;
+            const endedRole = roleRef.current;
             resetRoomState();
             const notice = isHi
               ? "शिक्षक ने कक्षा समाप्त कर दी।"
               : "The teacher ended the classroom room.";
             onNoticeRef.current?.(notice);
-            onRoomEndedRef.current?.();
+            onRoomEndedRef.current?.(endedRole);
             return;
           }
           if (closeCode === 4404 || closeCode === 4403 || closeCode === 4400) {
@@ -1159,10 +1162,11 @@ export function useClassroomSync({
 
   const endRoom = useCallback(() => {
     roomEndedNotifiedRef.current = true;
+    const endedRole = roleRef.current;
     const code = roomCodeRef.current;
     const token = teacherTokenRef.current;
     const base = activeRoomServerRef.current || "";
-    if (roleRef.current === "teacher") {
+    if (endedRole === "teacher") {
       const sentViaWs = Boolean(socketRef.current?.send({ type: "end_room" }));
       supabaseBridgeRef.current?.sendMessage({ type: "end_room" });
       if (!sentViaWs && code && token) {
@@ -1180,7 +1184,7 @@ export function useClassroomSync({
     onNoticeRef.current?.(
       langRef.current === "hi" ? "कक्षा कमरा समाप्त हो गया।" : "Classroom room ended."
     );
-    onRoomEndedRef.current?.();
+    onRoomEndedRef.current?.(endedRole);
   }, [broadcastToRoom, resetRoomState]);
 
   const leaveRoom = useCallback(() => {
