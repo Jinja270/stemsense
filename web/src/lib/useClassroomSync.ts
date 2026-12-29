@@ -591,17 +591,36 @@ export function useClassroomSync({
           break;
         }
         case "live_doubt_resolved": {
-          setLiveDoubts((prev) =>
-            prev.map((d) =>
+          const fallbackReply = typeof msg.reply_text === "string" ? msg.reply_text : null;
+          setLiveDoubts((prev) => {
+            const exists = prev.some((d) => d.id === msg.doubt_id);
+            if (!exists) {
+              return msg.doubt ? [msg.doubt, ...prev] : prev;
+            }
+            return prev.map((d) =>
               d.id === msg.doubt_id
-                ? msg.doubt ?? { ...d, status: "answered", reply_text: msg.reply_text ?? d.reply_text }
+                ? msg.doubt
+                  ? {
+                      ...d,
+                      ...msg.doubt,
+                      status: "answered",
+                      reply_text: msg.doubt.reply_text ?? fallbackReply ?? d.reply_text,
+                    }
+                  : { ...d, status: "answered", reply_text: fallbackReply ?? d.reply_text }
                 : d
-            )
-          );
-          if (roleRef.current === "student") {
-            setStudentLiveAnnouncement(
-              isHi ? "शिक्षक ने आपके प्रश्न का उत्तर दिया।" : "Teacher answered a live doubt."
             );
+          });
+          if (roleRef.current === "student") {
+            const replyPreview = (msg.doubt?.reply_text ?? fallbackReply ?? "").trim();
+            const note = replyPreview
+              ? isHi
+                ? `शिक्षक ने उत्तर दिया: ${replyPreview}`
+                : `Teacher answered: ${replyPreview}`
+              : isHi
+                ? "शिक्षक ने आपके प्रश्न को उत्तरित चिह्नित किया।"
+                : "Teacher answered your live doubt.";
+            setStudentLiveAnnouncement(note);
+            onNoticeRef.current?.(note);
           }
           break;
         }

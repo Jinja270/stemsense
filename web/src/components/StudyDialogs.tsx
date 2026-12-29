@@ -206,6 +206,8 @@ export function AskPageDialog({
   const activeBlockTextRef = useRef(activeBlockText);
   const onSpeakTextRef = useRef(onSpeakText);
   const onAnswerReceivedRef = useRef(onAnswerReceived);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     langRef.current = lang;
@@ -288,7 +290,7 @@ export function AskPageDialog({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", onWinEscape, true);
@@ -304,7 +306,7 @@ export function AskPageDialog({
       setEscalated(false);
       setEscalating(false);
     };
-  }, [open, abortInFlight, stopActiveMedia, onClose]);
+  }, [open, abortInFlight, stopActiveMedia]);
 
   const submitQuestion = useCallback(
     async (rawQ: string) => {
