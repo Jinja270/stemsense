@@ -554,6 +554,7 @@ export async function pullCloudGradebook(
       const students: RosterStudent[] = (enrRes.data || []).map((e) => ({
         class_id: e.class_id,
         student_id: e.student_id || e.student_local_id || e.id,
+        student_local_id: e.student_local_id ?? null,
         student_name: e.student_name,
         email: e.email || "",
         status: e.status === "joined" ? "joined" : "invited",
@@ -594,6 +595,7 @@ export async function pullCloudGradebook(
         teacher_feedback: s.teacher_feedback || "",
         graded_at: s.graded_at ?? null,
         submitted_at: s.submitted_at,
+        submission_kind: "quiz" as const,
       }));
 
       const textSubmissions: SubmissionRecord[] = (tsRes.data || []).map((ts) => {
@@ -610,6 +612,7 @@ export async function pullCloudGradebook(
           teacher_feedback: ts.feedback || "",
           graded_at: ts.graded_at ?? null,
           submitted_at: ts.submitted_at,
+          submission_kind: "assignment_text" as const,
         };
       });
 

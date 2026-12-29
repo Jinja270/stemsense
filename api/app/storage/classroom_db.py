@@ -1435,6 +1435,7 @@ def get_class_gradebook(
                 sr,
                 quiz_questions=quiz_questions_map.get(sr["quiz_id"]) if sr["quiz_id"] else None,
             )
+            serialized["submission_kind"] = "quiz"
             submissions.append(serialized)
             student_bucket = matrix.setdefault(sid, {})
             if sr["assignment_id"]:
@@ -1470,6 +1471,7 @@ def get_class_gradebook(
                 "feedback": tsr["feedback"] or "",
                 "graded_at": tsr["graded_at"],
                 "submitted_at": tsr["submitted_at"],
+                "submission_kind": "assignment_text",
             }
             submissions.append(serialized_text)
             student_bucket = matrix.setdefault(sid, {})

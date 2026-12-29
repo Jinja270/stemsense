@@ -264,9 +264,12 @@ test.describe("Final Bug Sweep Dual-Stack Verification (#19, #21, #22, #23, #46)
       const list3000 = await fetch(`${TEACHER_WEB_URL}/api/v1/classes`).then((r) => r.json());
       expect((list3000.classes as Array<{ id: string }>).some((c) => c.id === cls.id)).toBe(true);
 
-      // Distinct-backend verification: :3001 middleware proxies to :8001 (NOT :8000!)
-      const list3001ViaProxy = await fetch(`${STUDENT_WEB_URL}/api/v1/classes`).then((r) => r.json());
-      expect((list3001ViaProxy.classes as Array<{ id: string }>).some((c) => c.id === cls.id)).toBe(false);
+      // Distinct-backend verification: :3001 middleware forwards X-STEMSense-Forwarded-Host: :3001 (Bug #1 -> 403 on teacher routes),
+      // and Student backend :8001 itself is isolated from Teacher backend :8000.
+      const list3001ViaProxy = await fetch(`${STUDENT_WEB_URL}/api/v1/classes`);
+      expect(list3001ViaProxy.status).toBe(403);
+      const list8001Direct = await fetch(`${STUDENT_API_URL}/api/v1/classes`).then((r) => r.json());
+      expect((list8001Direct.classes as Array<{ id: string }>).some((c) => c.id === cls.id)).toBe(false);
 
       const studentId = `stu-sweep-${Date.now()}`;
       const studentName = "Sweep Student";

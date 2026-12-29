@@ -101,11 +101,44 @@ def _is_loopback_host(host: str | None) -> bool:
         return False
 
 
+def _parse_host_header(value: str) -> tuple[str | None, int | None] | None:
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    try:
+        parsed = urlparse(cleaned if "://" in cleaned else f"//{cleaned}")
+        return parsed.hostname, parsed.port
+    except ValueError:
+        return None
+
+
+def _is_trusted_local_host_entry(
+    value: str,
+    *,
+    allow_testserver: bool = False,
+    disallow_student_port: bool = True,
+) -> bool:
+    parsed = _parse_host_header(value)
+    if parsed is None:
+        return False
+    hostname, port = parsed
+    host_ok = _is_loopback_host(hostname) or (
+        allow_testserver and (hostname or "").strip().lower() == "testserver"
+    )
+    if not host_ok:
+        return False
+    if disallow_student_port and port == 3001:
+        return False
+    return True
+
+
 def _is_trusted_local_teacher_request(request: Request) -> bool:
     """True only for direct loopback requests not proxied from LAN and not from Student port :3001."""
     client_host = request.client.host if request.client else None
     if not _is_loopback_host(client_host):
         return False
+
+    is_testclient = (client_host or "").strip().lower() == "testclient"
 
     xff = (request.headers.get("x-forwarded-for") or "").strip()
     if xff:
@@ -113,15 +146,33 @@ def _is_trusted_local_teacher_request(request: Request) -> bool:
             if not _is_loopback_host(part):
                 return False
 
+    forwarded_host = (request.headers.get("x-stemsense-forwarded-host") or "").strip()
+    if forwarded_host:
+        for part in forwarded_host.split(","):
+            if not _is_trusted_local_host_entry(part, disallow_student_port=True):
+                return False
+
     origin = (request.headers.get("origin") or "").strip()
     if origin:
-        try:
-            parsed = urlparse(origin)
-        except ValueError:
+        if not _is_trusted_local_host_entry(origin, disallow_student_port=True):
             return False
-        if not _is_loopback_host(parsed.hostname):
+
+    referer = (request.headers.get("referer") or "").strip()
+    if referer:
+        if not _is_trusted_local_host_entry(
+            referer,
+            allow_testserver=is_testclient,
+            disallow_student_port=True,
+        ):
             return False
-        if parsed.port == 3001:
+
+    host = (request.headers.get("host") or "").strip()
+    if host:
+        if not _is_trusted_local_host_entry(
+            host,
+            allow_testserver=is_testclient,
+            disallow_student_port=True,
+        ):
             return False
 
     return True
@@ -156,6 +207,11 @@ def require_profile_access(request: Request) -> None:
         if _is_loopback_host(client_host):
             xff = (request.headers.get("x-forwarded-for") or "").strip()
             xff_ok = not xff or all(_is_loopback_host(part) for part in xff.split(","))
+            forwarded_host = (request.headers.get("x-stemsense-forwarded-host") or "").strip()
+            fwd_host_ok = not forwarded_host or all(
+                _is_trusted_local_host_entry(part, disallow_student_port=False)
+                for part in forwarded_host.split(",")
+            )
             origin = (request.headers.get("origin") or "").strip()
             origin_ok = True
             if origin:
@@ -164,7 +220,7 @@ def require_profile_access(request: Request) -> None:
                     origin_ok = _is_loopback_host(parsed.hostname)
                 except ValueError:
                     origin_ok = False
-            if xff_ok and origin_ok:
+            if xff_ok and fwd_host_ok and origin_ok:
                 return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -1460,7 +1516,7 @@ async def generate_study_note_endpoint(request: Request) -> dict[str, Any]:
     )
 
 
-@router.get("/study-notes")
+@router.get("/study-notes", dependencies=[Depends(require_profile_access)])
 def list_study_notes_endpoint(
     doc_id: str | None = Query(default=None),
     class_id: str | None = Query(default=None),
@@ -1476,7 +1532,7 @@ def list_study_notes_endpoint(
     }
 
 
-@router.get("/study-notes/{note_id}/export.md")
+@router.get("/study-notes/{note_id}/export.md", dependencies=[Depends(require_profile_access)])
 def export_study_note_md_endpoint(note_id: str) -> Response:
     """Export a saved study note as a downloadable Markdown file."""
     note = get_study_note(note_id)
@@ -1506,7 +1562,7 @@ def export_study_note_md_endpoint(note_id: str) -> Response:
     )
 
 
-@router.delete("/study-notes/{note_id}", dependencies=[Depends(require_teacher_access)])
+@router.delete("/study-notes/{note_id}", dependencies=[Depends(require_profile_access)])
 def delete_study_note_endpoint(note_id: str) -> dict[str, Any]:
     """Delete a saved study note by ID."""
     if not delete_study_note(note_id):

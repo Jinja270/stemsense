@@ -11,6 +11,8 @@ from api.app.accessibility.math_braille import text_to_grade1_braille, unicode_b
 BRLAPI_DEFAULT_HOST = "127.0.0.1"
 BRLAPI_DEFAULT_PORT = 4101
 BRLAPI_PROTOCOL_VERSION = 8
+BRLAPI_PACKET_AUTH = 0x00000061  # 'a'
+BRLAPI_AUTH_KEY = 0x00000002
 
 
 def _detect_liblouis() -> dict[str, Any]:
@@ -248,9 +250,15 @@ def send_to_brltty(text: str, cell_width: int = 40, host: str = BRLAPI_DEFAULT_H
     window = format_braille_cells(text, cell_width=cell_width, offset=0)
     status = probe_brltty(host=host, port=port)
     sent = False
+    auth_key = _find_brlapi_key()
     if status["connected"]:
         try:
             with socket.create_connection((host, port), timeout=0.5) as sock:
+                sock.settimeout(0.5)
+                if auth_key:
+                    auth_payload = struct.pack(">I", BRLAPI_AUTH_KEY) + auth_key
+                    auth_frame = struct.pack(">II", len(auth_payload), BRLAPI_PACKET_AUTH) + auth_payload
+                    sock.sendall(auth_frame)
                 payload = bytes(window["dot_masks"]).ljust(cell_width, b"\x00")
                 # Minimal BrlAPI writeText frame (type 0x00000057 'W')
                 frame = struct.pack(">II", len(payload), 0x00000057) + payload
@@ -260,6 +268,7 @@ def send_to_brltty(text: str, cell_width: int = 40, host: str = BRLAPI_DEFAULT_H
             sent = False
     return {
         "sent_to_hardware": sent,
+        "authenticated": bool(auth_key),
         "brltty": status,
         "display": window,
     }

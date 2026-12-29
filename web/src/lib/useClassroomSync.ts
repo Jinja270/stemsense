@@ -25,7 +25,7 @@ import {
   sanitizeRoomCode,
   statesEqual,
 } from "@/lib/classroomSync";
-import { publishClassLiveState } from "@/lib/cloudSync";
+import { enqueueCloudSync, publishClassLiveState } from "@/lib/cloudSync";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabaseClient";
 import {
   type SupabaseRoomTransportHandle,
@@ -105,6 +105,48 @@ function stripBase64Deep(value: unknown, depth = 0): unknown {
 }
 
 const DIRECT_JOIN_TIMEOUT_MS = 2500;
+const CLOUD_VERIFY_TIMEOUT_MS = 3500;
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string | null | undefined): value is string {
+  return typeof value === "string" && UUID_REGEX.test(value);
+}
+
+async function findActiveCloudClassByRoomCode(
+  code: string
+): Promise<{ id: string; code: string; name: string } | null> {
+  if (!isSupabaseConfigured()) return null;
+  const client = getSupabaseClient();
+  if (!client) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const queryPromise = (async () => {
+      const { data, error } = await client
+        .from("classes")
+        .select("id, code, name")
+        .eq("active_room_code", code)
+        .limit(1)
+        .maybeSingle();
+      if (error || !data) return null;
+      return {
+        id: String(data.id),
+        code: String(data.code || ""),
+        name: String(data.name || ""),
+      };
+    })();
+    return await Promise.race([
+      queryPromise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), DIRECT_JOIN_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 async function isSupabaseSignedIn(): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
@@ -257,6 +299,108 @@ export function useClassroomSync({
   const onNoticeRef = useRef(onNotice);
   const onRoomEndedRef = useRef(onRoomEnded);
   const roomEndedNotifiedRef = useRef(false);
+  const attendanceRecordRef = useRef<{
+    id: string;
+    classId: string;
+    sessionId: string;
+    roomCode: string;
+    studentId: string;
+    studentName: string;
+    joinedAt: string;
+    joinedAtMs: number;
+    finalized: boolean;
+  } | null>(null);
+
+  const finalizeStudentCloudAttendance = useCallback(() => {
+    const rec = attendanceRecordRef.current;
+    if (!rec || rec.finalized) return;
+    rec.finalized = true;
+    attendanceRecordRef.current = null;
+    const leftAt = new Date().toISOString();
+    const durationSec = Math.max(0, Math.round((Date.now() - rec.joinedAtMs) / 1000));
+    enqueueCloudSync("upsert_attendance", {
+      id: rec.id,
+      class_id: rec.classId,
+      session_id: rec.sessionId,
+      room_code: rec.roomCode,
+      student_id: rec.studentId,
+      student_name: rec.studentName,
+      joined_at: rec.joinedAt,
+      left_at: leftAt,
+      duration_sec: durationSec,
+      status: "present",
+    });
+  }, []);
+
+  const startStudentCloudAttendance = useCallback(
+    async (
+      code: string,
+      explicitClassId?: string | null,
+      displayName?: string | null,
+      sessionIdHint?: string | null
+    ) => {
+      if (!isSupabaseConfigured()) return;
+      const client = getSupabaseClient();
+      if (!client) return;
+      try {
+        const { data } = await client.auth.getSession();
+        const user = data.session?.user;
+        if (!user?.id) return;
+        const resolvedClassId =
+          explicitClassId ||
+          activeClassIdRef.current ||
+          (await findActiveCloudClassByRoomCode(code))?.id ||
+          null;
+        if (!resolvedClassId) return;
+        if (roleRef.current !== "student" || roomCodeRef.current !== code) return;
+        if (
+          attendanceRecordRef.current &&
+          !attendanceRecordRef.current.finalized &&
+          attendanceRecordRef.current.roomCode === code
+        ) {
+          return;
+        }
+        const now = Date.now();
+        const joinedAt = new Date(now).toISOString();
+        const dateKey = joinedAt.slice(0, 10);
+        const sessId = sessionIdHint || `live-${code}-${dateKey}`;
+        const studentName =
+          (displayName && displayName.trim()) ||
+          (typeof user.user_metadata?.full_name === "string" &&
+            user.user_metadata.full_name.trim()) ||
+          (user.email ? user.email.split("@")[0] : "Student");
+        const attId = `att-${resolvedClassId}-${code}-${user.id.slice(0, 8)}-${now}`;
+        attendanceRecordRef.current = {
+          id: attId,
+          classId: resolvedClassId,
+          sessionId: sessId,
+          roomCode: code,
+          studentId: user.id,
+          studentName,
+          joinedAt,
+          joinedAtMs: now,
+          finalized: false,
+        };
+        setActiveClassId(resolvedClassId);
+        activeClassIdRef.current = resolvedClassId;
+        enqueueCloudSync("upsert_attendance", {
+          id: attId,
+          class_id: resolvedClassId,
+          session_id: sessId,
+          room_code: code,
+          student_id: user.id,
+          student_name: studentName,
+          joined_at: joinedAt,
+          left_at: null,
+          duration_sec: 0,
+          status: "present",
+        });
+      } catch {
+        // Non-fatal: attendance logging must never disrupt live join.
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     langRef.current = lang;
@@ -342,6 +486,7 @@ export function useClassroomSync({
   }, []);
 
   const resetRoomState = useCallback(() => {
+    finalizeStudentCloudAttendance();
     disconnectSocket();
     setRole(null);
     roleRef.current = null;
@@ -379,14 +524,15 @@ export function useClassroomSync({
     setActiveBlockId(null);
     setActiveSectionTitle(null);
     setActiveClassId(null);
-  }, [disconnectSocket]);
+  }, [disconnectSocket, finalizeStudentCloudAttendance]);
 
   // Clean up socket on unmount
   useEffect(() => {
     return () => {
+      finalizeStudentCloudAttendance();
       disconnectSocket();
     };
-  }, [disconnectSocket]);
+  }, [disconnectSocket, finalizeStudentCloudAttendance]);
 
   const recordSyncedPageSnapshot = useCallback((snapshot: SyncedPageContent) => {
     if (!snapshot || !snapshot.doc_id || !snapshot.page_number) return;
@@ -435,7 +581,12 @@ export function useClassroomSync({
       switch (msg.type) {
         case "state_sync": {
           if (msg.peer_id) setMyPeerId(msg.peer_id);
-          if (msg.session_id) setSessionId(msg.session_id);
+          if (msg.session_id) {
+            setSessionId(msg.session_id);
+            if (attendanceRecordRef.current && !attendanceRecordRef.current.finalized) {
+              attendanceRecordRef.current.sessionId = msg.session_id;
+            }
+          }
           if (Array.isArray(msg.participants)) {
             if (transportModeRef.current === "supabase") {
               sbParticipantsRef.current = msg.participants;
@@ -550,6 +701,13 @@ export function useClassroomSync({
         case "welcome": {
           setMyPeerId(msg.peer_id);
           setSessionId(msg.session_id);
+          if (
+            msg.session_id &&
+            attendanceRecordRef.current &&
+            !attendanceRecordRef.current.finalized
+          ) {
+            attendanceRecordRef.current.sessionId = msg.session_id;
+          }
           const list = Array.isArray(msg.participants) ? msg.participants : [];
           if (transportModeRef.current === "supabase") {
             sbParticipantsRef.current = list;
@@ -720,6 +878,55 @@ export function useClassroomSync({
               syncMergedParticipants();
               return;
             }
+            if (msg.type === "live_doubt_raised") {
+              const doubt = msg.doubt;
+              const resolvedClassId = doubt.class_id ?? activeClassIdRef.current ?? null;
+              const enrichedDoubt: LiveDoubtItem = {
+                ...doubt,
+                class_id: resolvedClassId,
+              };
+              enqueueCloudSync("upsert_doubt", {
+                id: enrichedDoubt.id,
+                class_id: resolvedClassId,
+                ...(isUuid(enrichedDoubt.student_id)
+                  ? { student_id: enrichedDoubt.student_id }
+                  : {}),
+                student_name: enrichedDoubt.student_name || "Student",
+                mode: "live",
+                doc_id: enrichedDoubt.doc_id ?? null,
+                page_number: enrichedDoubt.page_number ?? null,
+                block_id: enrichedDoubt.block_id ?? null,
+                region_label: enrichedDoubt.region_label ?? null,
+                ai_attempt: enrichedDoubt.ai_attempt ?? null,
+                question_text: enrichedDoubt.question_text || "",
+                status: "open",
+                reply_text: null,
+                created_at: enrichedDoubt.created_at,
+              });
+              if (resolvedClassId) {
+                const base = activeRoomServerRef.current || "";
+                void fetch(
+                  `${base}/api/v1/classes/${encodeURIComponent(resolvedClassId)}/doubts`,
+                  {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      student_id: enrichedDoubt.student_id,
+                      student_name: enrichedDoubt.student_name || "Student",
+                      question_text: enrichedDoubt.question_text || "",
+                      mode: "live",
+                      doc_id: enrichedDoubt.doc_id ?? null,
+                      page_number: enrichedDoubt.page_number ?? null,
+                      block_id: enrichedDoubt.block_id ?? null,
+                      region_label: enrichedDoubt.region_label ?? null,
+                      ai_attempt: enrichedDoubt.ai_attempt ?? null,
+                    }),
+                  }
+                ).catch(() => {});
+              }
+              handleServerMessage({ ...msg, doubt: enrichedDoubt });
+              return;
+            }
             handleServerMessage(msg);
           },
         }
@@ -856,7 +1063,11 @@ export function useClassroomSync({
     async (
       rawCode: string,
       serverBaseUrl?: string | null,
-      identity?: { studentId?: string | null; displayName?: string | null }
+      identity?: {
+        studentId?: string | null;
+        displayName?: string | null;
+        classId?: string | null;
+      }
     ) => {
       const code = sanitizeRoomCode(rawCode);
       const isHi = langRef.current === "hi";
@@ -898,6 +1109,11 @@ export function useClassroomSync({
         onApplyTeacherStateRef.current(status.state);
         setModalOpen(false);
         openSocket(status.code, "student", null, serverBaseUrl, identity);
+        void startStudentCloudAttendance(
+          status.code,
+          identity?.classId ?? null,
+          identity?.displayName ?? null
+        );
         const joinedMsg = isHi
           ? `कमरा ${status.code} से जुड़ गए। शिक्षक का अनुसरण चालू है।`
           : `Joined room ${status.code}. Following teacher.`;
@@ -905,64 +1121,154 @@ export function useClassroomSync({
         onNoticeRef.current?.(joinedMsg);
         return true;
       } catch (err) {
-        // Automatic cross-network fallback via Supabase Realtime Broadcast + Presence
+        const isExplicit404 = err instanceof RoomApiError && err.status === 404;
         const canUseCloud = await isSupabaseSignedIn();
         if (canUseCloud) {
+          const verifiedCloudClass = await findActiveCloudClassByRoomCode(code);
+          // Do not enter a phantom cloud room on an explicit 404 from a reachable server
+          // unless Supabase confirms an active class owns this room code.
+          if (isExplicit404 && !verifiedCloudClass) {
+            setErrorMessage(
+              isHi
+                ? `कमरा ${code} नहीं मिला या समाप्त हो चुका है।`
+                : `Room ${code} was not found or has ended.`
+            );
+            return false;
+          }
+
           disconnectSocket();
-          roomEndedNotifiedRef.current = false;
-          setRole("student");
-          roleRef.current = "student";
-          setRoomCode(code);
-          roomCodeRef.current = code;
-          setJoinUrl(null);
-          setLanEnabled(false);
-          setStudentFollowing(true);
-          studentFollowingRef.current = true;
-          setStudentHasBufferedUpdate(false);
-          bufferedStateRef.current = null;
-          bufferedQuizRef.current = null;
-          setTally(EMPTY_TALLY);
-          setModalOpen(false);
-          transportModeRef.current = "supabase";
-          const handle = connectSupabaseRoomTransport(code, "student", identity, {
-            onStatusChange: (status) => setConnectionStatus(status),
-            onMessage: handleServerMessage,
-          });
-          socketRef.current = {
-            send: (m) => handle.sendMessage(m),
-            close: () => handle.close(),
+          const commitStudentCloudRoom = (handle: SupabaseRoomTransportHandle) => {
+            roomEndedNotifiedRef.current = false;
+            setRole("student");
+            roleRef.current = "student";
+            setRoomCode(code);
+            roomCodeRef.current = code;
+            setJoinUrl(null);
+            setLanEnabled(false);
+            setStudentFollowing(true);
+            studentFollowingRef.current = true;
+            setStudentHasBufferedUpdate(false);
+            bufferedStateRef.current = null;
+            bufferedQuizRef.current = null;
+            setTally(EMPTY_TALLY);
+            setModalOpen(false);
+            transportModeRef.current = "supabase";
+            socketRef.current = {
+              send: (m) => handle.sendMessage(m),
+              close: () => handle.close(),
+            };
+            const resolvedClassId =
+              verifiedCloudClass?.id ?? identity?.classId ?? null;
+            if (resolvedClassId) {
+              setActiveClassId(resolvedClassId);
+              activeClassIdRef.current = resolvedClassId;
+            }
+            void startStudentCloudAttendance(
+              code,
+              resolvedClassId,
+              identity?.displayName ?? null
+            );
+            const joinedMsg = isHi
+              ? `कमरा ${code} (क्लाउड) से जुड़ गए। शिक्षक का अनुसरण चालू है।`
+              : `Joined room ${code} over cloud. Following teacher.`;
+            setStudentLiveAnnouncement(joinedMsg);
+            onNoticeRef.current?.(joinedMsg);
           };
-          const joinedMsg = isHi
-            ? `कमरा ${code} (क्लाउड) से जुड़ गए। शिक्षक का अनुसरण चालू है।`
-            : `Joined room ${code} over cloud. Following teacher.`;
-          setStudentLiveAnnouncement(joinedMsg);
-          onNoticeRef.current?.(joinedMsg);
+
+          if (verifiedCloudClass) {
+            const handle = connectSupabaseRoomTransport(code, "student", identity, {
+              onStatusChange: (status) => setConnectionStatus(status),
+              onMessage: handleServerMessage,
+            });
+            commitStudentCloudRoom(handle);
+            return true;
+          }
+
+          // Unverified cloud fallback (direct server unreachable/timed out):
+          // Wait up to 3.5s for teacher presence or state_sync before admitting student.
+          let verified = false;
+          let settled = false;
+          const pendingMessages: ServerWsMessage[] = [];
+          let resolveVerify!: (ok: boolean) => void;
+          const verifyPromise = new Promise<boolean>((resolve) => {
+            resolveVerify = resolve;
+          });
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              resolveVerify(false);
+            }
+          }, CLOUD_VERIFY_TIMEOUT_MS);
+
+          const handle = connectSupabaseRoomTransport(code, "student", identity, {
+            onStatusChange: (status) => {
+              if (verified) setConnectionStatus(status);
+            },
+            onMessage: (msg) => {
+              if (verified) {
+                handleServerMessage(msg);
+                return;
+              }
+              pendingMessages.push(msg);
+              const hasTeacher =
+                msg.type === "state_sync" ||
+                ((msg.type === "welcome" || msg.type === "participants_update") &&
+                  Array.isArray(msg.participants) &&
+                  msg.participants.some((p) => p.role === "teacher"));
+              if (hasTeacher && !settled) {
+                settled = true;
+                verified = true;
+                clearTimeout(timer);
+                resolveVerify(true);
+              }
+            },
+          });
+
+          const ok = await verifyPromise;
+          if (!ok) {
+            handle.close();
+            setErrorMessage(
+              isHi
+                ? `कमरा ${code} नहीं मिला या समाप्त हो चुका है।`
+                : `Room ${code} was not found or has ended.`
+            );
+            return false;
+          }
+
+          commitStudentCloudRoom(handle);
+          setConnectionStatus("open");
+          for (const queued of pendingMessages) {
+            handleServerMessage(queued);
+          }
           return true;
         }
 
-        const msg =
-          err instanceof RoomApiError && err.status === 404
-            ? isHi
-              ? `कमरा ${code} नहीं मिला या समाप्त हो चुका है।`
-              : `Room ${code} was not found or has ended.`
-            : err instanceof RoomApiError
-              ? err.message
-              : isHi
-                ? "कमरे से जुड़ नहीं सके। कृपया कोड और कनेक्शन जाँचें।"
-                : "Could not join room. Check the code and connection.";
+        const msg = isExplicit404
+          ? isHi
+            ? `कमरा ${code} नहीं मिला या समाप्त हो चुका है।`
+            : `Room ${code} was not found or has ended.`
+          : err instanceof RoomApiError
+            ? err.message
+            : isHi
+              ? "कमरे से जुड़ नहीं सके। कृपया कोड और कनेक्शन जाँचें।"
+              : "Could not join room. Check the code and connection.";
         setErrorMessage(msg);
         return false;
       } finally {
         setIsBusy(false);
       }
     },
-    [disconnectSocket, handleServerMessage, openSocket]
+    [disconnectSocket, handleServerMessage, openSocket, startStudentCloudAttendance]
   );
 
   // Best-effort cleanup when teacher closes tab/window while hosting a live class
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onBeforeUnload = () => {
+      if (roleRef.current === "student") {
+        finalizeStudentCloudAttendance();
+        return;
+      }
       if (roleRef.current !== "teacher") return;
       supabaseBridgeRef.current?.sendMessage({ type: "end_room" });
       const code = roomCodeRef.current;
@@ -980,7 +1286,7 @@ export function useClassroomSync({
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, []);
+  }, [finalizeStudentCloudAttendance]);
 
   // Auto-open & attempt join if URL contains ?room=XXXX (client-only effect, SSR-safe)
   useEffect(() => {
@@ -1185,9 +1491,15 @@ export function useClassroomSync({
     const code = roomCodeRef.current;
     const token = teacherTokenRef.current;
     const base = activeRoomServerRef.current || "";
+    const bridgeToFlush = supabaseBridgeRef.current;
+    if (bridgeToFlush) {
+      supabaseBridgeRef.current = null;
+    }
     if (endedRole === "teacher") {
       const sentViaWs = Boolean(socketRef.current?.send({ type: "end_room" }));
-      supabaseBridgeRef.current?.sendMessage({ type: "end_room" });
+      if (bridgeToFlush) {
+        void bridgeToFlush.closeAfterFlush({ type: "end_room" });
+      }
       if (!sentViaWs && code && token) {
         void fetch(
           `${base}/api/rooms/${encodeURIComponent(code)}?token=${encodeURIComponent(token)}`,
@@ -1197,6 +1509,8 @@ export function useClassroomSync({
       if (activeClassIdRef.current) {
         void publishClassLiveState(activeClassIdRef.current, null, null);
       }
+    } else if (bridgeToFlush) {
+      bridgeToFlush.close();
     }
     resetRoomState();
     setModalOpen(false);
@@ -1204,7 +1518,7 @@ export function useClassroomSync({
       langRef.current === "hi" ? "कक्षा कमरा समाप्त हो गया।" : "Classroom room ended."
     );
     onRoomEndedRef.current?.(endedRole);
-  }, [broadcastToRoom, resetRoomState]);
+  }, [resetRoomState]);
 
   const leaveRoom = useCallback(() => {
     resetRoomState();

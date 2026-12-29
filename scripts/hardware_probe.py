@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -194,6 +195,34 @@ def _get_free_disk_gb(target_dir: Path) -> float:
     while not probe_path.exists() and probe_path.parent != probe_path:
         probe_path = probe_path.parent
     return round(shutil.disk_usage(probe_path).free / (1024.0 ** 3), 2)
+
+
+def _is_supertonic_ready() -> bool:
+    """Return True if the `supertonic` package and local Supertonic 3 weights are ready."""
+    try:
+        if importlib.util.find_spec("supertonic") is None:
+            return False
+        from supertonic.loader import (  # type: ignore[import-not-found]
+            CFG_REL_PATH,
+            UNICODE_INDEXER_REL_PATH,
+            VOICE_STYLES_DIR,
+            get_model_cache_dir,
+            has_all_onnx_modules,
+        )
+
+        model_dir = Path(get_model_cache_dir("supertonic-3"))
+        if not model_dir.is_dir():
+            return False
+        if not has_all_onnx_modules(model_dir):
+            return False
+        if not (model_dir / CFG_REL_PATH).is_file():
+            return False
+        if not (model_dir / UNICODE_INDEXER_REL_PATH).is_file():
+            return False
+        styles_dir = model_dir / VOICE_STYLES_DIR
+        return styles_dir.is_dir() and any(styles_dir.glob("*.json"))
+    except Exception:
+        return False
 
 
 def _check_layout_model(target_dir: Path = ROOT_DIR) -> tuple[bool, str | None]:
@@ -436,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
         stage2 = run_stage2_benchmark()
 
     if stage1["passed"] and (stage2["passed"] if (args.benchmark or args.bench_kokoro) else True):
-        selected_tts = "kokoro"
+        selected_tts = "supertonic" if _is_supertonic_ready() else "kokoro"
     else:
         selected_tts = "groq"
 

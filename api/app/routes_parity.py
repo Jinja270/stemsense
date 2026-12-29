@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import copy
+import json
 from pathlib import Path
 import logging
 import re
@@ -17,7 +18,7 @@ import zlib
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import PlainTextResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from api.app.accessibility.braille_display import (
     format_braille_cells,
@@ -168,7 +169,7 @@ class BrailleSendRequest(BaseModel):
 
 class BrfExportRequest(BaseModel):
     title: str = Field(default="STEMSense Export", max_length=200)
-    paragraphs: list[str] = Field(default_factory=list)
+    paragraphs: list[str] = Field(default_factory=list, max_length=500)
     line_width: int = Field(default=40, ge=20, le=42)
     lines_per_page: int = Field(default=25, ge=10, le=30)
     filename: str = Field(default="stemsense-braille.brf", max_length=120)
@@ -176,13 +177,13 @@ class BrfExportRequest(BaseModel):
 
 class TactileSvgRequest(BaseModel):
     title: str = Field(default="STEM Diagram", max_length=200)
-    labels: list[str] = Field(default_factory=list)
-    edges: list[list[str]] = Field(default_factory=list)
+    labels: list[str] = Field(default_factory=list, max_length=120)
+    edges: list[list[str]] = Field(default_factory=list, max_length=250)
     page_size: str = Field(default="11x11.5")
     paper_size: str | None = Field(default=None)
     include_dot_grid: bool = Field(default=False)
     include_braille_legend: bool = Field(default=True)
-    image_data_url: str | None = Field(default=None)
+    image_data_url: str | None = Field(default=None, max_length=5_000_000)
 
 
 class ImportUrlRequest(BaseModel):
@@ -211,6 +212,14 @@ class AuthLoginRequest(BaseModel):
 class PrefsUpdateRequest(BaseModel):
     preferences: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("preferences")
+    @classmethod
+    def _check_preferences_size(cls, value: dict[str, Any]) -> dict[str, Any]:
+        encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
+        if len(encoded) > 64 * 1024:
+            raise ValueError("Preferences payload exceeds maximum size of 64 KB.")
+        return value
+
 
 class AnnotationCreateRequest(BaseModel):
     doc_id: str = Field(..., min_length=1, max_length=200)
@@ -238,7 +247,7 @@ class SearchIndexEntry(BaseModel):
 class SearchIndexRequest(BaseModel):
     doc_id: str = Field(..., min_length=1, max_length=200)
     doc_title: str = Field(..., min_length=1, max_length=250)
-    entries: list[SearchIndexEntry] = Field(default_factory=list)
+    entries: list[SearchIndexEntry] = Field(default_factory=list, max_length=2000)
 
 
 # --- Item 2: Math Braille & MathML ---
@@ -413,18 +422,6 @@ def api_import_url(payload: ImportUrlRequest) -> dict[str, Any]:
     return doc
 
 
-@router.get("/api/v1/sessions/imported/{import_id}")
-def api_get_imported_doc(import_id: str) -> dict[str, Any]:
-    """Retrieve a previously imported HTML document from the bounded TTL cache."""
-    doc = _get_imported_doc(import_id)
-    if doc is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Imported document not found or expired.",
-        )
-    return doc
-
-
 @router.post("/api/v1/sessions/import-html")
 def api_import_html(payload: ImportHtmlRequest) -> dict[str, Any]:
     safe_stem = sanitize_upload_filename(payload.title[:48].strip().replace(" ", "_"), default="web_article")
@@ -447,18 +444,6 @@ def api_import_html(payload: ImportHtmlRequest) -> dict[str, Any]:
     ]
     index_document_pages(doc["document_name"], doc["title"], entries)
     doc["import_id"] = _store_imported_doc(doc)
-    return doc
-
-
-@router.get("/api/v1/sessions/imported/{import_id}")
-def api_get_imported_doc(import_id: str) -> dict[str, Any]:
-    """Retrieve a previously imported HTML document from the bounded TTL cache."""
-    doc = _get_imported_doc(import_id)
-    if doc is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Imported document not found or expired.",
-        )
     return doc
 
 

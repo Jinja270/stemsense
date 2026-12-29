@@ -18,6 +18,16 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent.parent.parent / "data" 
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
 _WAL_LOCK = threading.Lock()
 _WAL_INITIALIZED: set[Path] = set()
+_DB_INIT_LOCK = threading.Lock()
+_INITIALIZED_DB_PATHS: dict[str, tuple[int, int, int]] = {}
+
+
+def _db_file_signature(target: Path) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(target)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_ctime_ns)
 
 
 def resolve_db_path(db_path: Path | None = None) -> Path:
@@ -65,8 +75,20 @@ def _db_conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 def init_db(db_path: Path | None = None) -> None:
     """Create all tables and FTS5 search index idempotently."""
-    with _db_conn(db_path) as conn:
-        conn.executescript(
+    target = resolve_db_path(db_path).resolve()
+    key = str(target)
+    sig = _db_file_signature(target)
+    if sig is not None:
+        with _DB_INIT_LOCK:
+            if _INITIALIZED_DB_PATHS.get(key) == sig:
+                return
+
+    with _DB_INIT_LOCK:
+        sig = _db_file_signature(target)
+        if sig is not None and _INITIALIZED_DB_PATHS.get(key) == sig:
+            return
+        with _db_conn(target) as conn:
+            conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
@@ -125,10 +147,13 @@ def init_db(db_path: Path | None = None) -> None:
                 content
             );
             """
-        )
-    from api.app.storage.classroom_db import init_classroom_db
+            )
+        from api.app.storage.classroom_db import init_classroom_db
 
-    init_classroom_db(db_path=db_path)
+        init_classroom_db(db_path=target)
+        new_sig = _db_file_signature(target)
+        if new_sig is not None:
+            _INITIALIZED_DB_PATHS[key] = new_sig
 
 
 def _hash_password(password: str) -> str:

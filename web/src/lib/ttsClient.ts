@@ -655,6 +655,8 @@ function buildFallbackWords(text: string, rate: number): TtsWordTiming[] {
   });
 }
 
+const MAX_PRELOADED_AUDIO = 12;
+
 export class UnifiedSpeechController {
   private audio: HTMLAudioElement | null = null;
   private preloadedAudio: Map<string, HTMLAudioElement> = new Map();
@@ -822,6 +824,20 @@ export class UnifiedSpeechController {
     const preloadUrl = (audioUrl: string) => {
       if (typeof window === "undefined" || this.preloadedAudio.has(audioUrl)) return;
       try {
+        while (this.preloadedAudio.size >= MAX_PRELOADED_AUDIO) {
+          const oldestKey = this.preloadedAudio.keys().next().value;
+          if (oldestKey === undefined) break;
+          const old = this.preloadedAudio.get(oldestKey);
+          if (old) {
+            try {
+              old.pause();
+              old.src = "";
+            } catch {
+              // ignore
+            }
+          }
+          this.preloadedAudio.delete(oldestKey);
+        }
         const a = new Audio(audioUrl);
         a.preload = "auto";
         a.playbackRate = this.currentRate;

@@ -125,15 +125,28 @@ def main(argv: list[str] | None = None) -> int:
     raw = subprocess.check_output([str(py), str(probe_script), "--json"], text=True)
     stage1 = json.loads(raw)["stage1"]
     if stage1.get("passed"):
-        _say("Hardware check passed. Setting up local Kokoro offline voice.", args.spoken)
+        _say("Hardware check passed. Setting up local Supertonic 3 offline voice.", args.spoken)
+        supertonic_ok = False
         try:
-            subprocess.run([str(py), "-m", "pip", "install", "kokoro-onnx", "onnxruntime", "soundfile"], check=True)
-            _download_if_missing(KOKORO_ONNX_URL, MODELS_DIR / "kokoro-v1.0.int8.onnx", args.spoken)
-            _download_if_missing(KOKORO_VOICES_URL, MODELS_DIR / "voices-v1.0.bin", args.spoken)
-            subprocess.run([str(py), str(probe_script), "--benchmark", "--write-env"], check=True)
+            subprocess.run([str(py), "-m", "pip", "install", "supertonic", "onnxruntime", "soundfile"], check=True)
+            subprocess.run(
+                [str(py), "-c", "from supertonic import TTS; TTS(model='supertonic-3', auto_download=True)"],
+                check=True,
+            )
+            supertonic_ok = True
+            subprocess.run([str(py), str(probe_script), "--write-env"], check=True)
+            _say("Supertonic 3 offline TTS weights cached.", args.spoken)
         except Exception as exc:
-            _say(f"Kokoro setup failed ({exc}); selecting Groq cloud TTS fallback.", args.spoken)
-            subprocess.run([str(py), str(probe_script), "--write-env"], check=False)
+            _say(f"Supertonic 3 setup failed ({exc}); trying Kokoro offline voice fallback.", args.spoken)
+        if not supertonic_ok:
+            try:
+                subprocess.run([str(py), "-m", "pip", "install", "kokoro-onnx", "onnxruntime", "soundfile"], check=True)
+                _download_if_missing(KOKORO_ONNX_URL, MODELS_DIR / "kokoro-v1.0.int8.onnx", args.spoken)
+                _download_if_missing(KOKORO_VOICES_URL, MODELS_DIR / "voices-v1.0.bin", args.spoken)
+                subprocess.run([str(py), str(probe_script), "--benchmark", "--write-env"], check=True)
+            except Exception as exc:
+                _say(f"Kokoro setup failed ({exc}); selecting Groq cloud TTS fallback.", args.spoken)
+                subprocess.run([str(py), str(probe_script), "--write-env"], check=False)
     else:
         _say("Hardware check did not pass Kokoro requirements. Selecting Groq cloud TTS.", args.spoken)
         subprocess.run([str(py), str(probe_script), "--write-env"], check=True)

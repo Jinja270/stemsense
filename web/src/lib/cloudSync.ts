@@ -60,6 +60,25 @@ export interface JoinedCloudClass {
 
 const QUEUE_KEY = "stemsense.cloud_sync_queue.v1";
 
+let teacherTokenGetter: (() => string | null) | null = null;
+
+export function registerTeacherTokenGetter(getter: () => string | null): void {
+  teacherTokenGetter = getter;
+}
+
+function getLocalTeacherHeaders(): HeadersInit | undefined {
+  const token = teacherTokenGetter?.();
+  if (!token) return undefined;
+  return { "X-STEMSense-Teacher-Token": token };
+}
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string): boolean {
+  return UUID_REGEX.test(value);
+}
+
 function readQueue(): CloudSyncQueueItem[] {
   if (typeof window === "undefined") return [];
   try {
@@ -179,14 +198,44 @@ async function applyQueueItem(
       break;
     }
     case "delete_enrollment": {
-      const id = String(item.payload.id || "");
+      const rawId = String(item.payload.id || "");
+      const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
       const classId = String(item.payload.class_id || "");
-      const studentLocalId = String(item.payload.student_local_id || "");
-      const q = client.from("enrollments").delete();
-      const { error } = id
-        ? await q.eq("id", id)
-        : await q.eq("class_id", classId).eq("student_local_id", studentLocalId);
-      if (error) throw error;
+      const rawSid = String(
+        item.payload.student_local_id || item.payload.student_id || ""
+      );
+      const safeSid = rawSid.replace(/[^a-zA-Z0-9_-]/g, "");
+      const email = String(item.payload.email || "").trim().toLowerCase();
+
+      if (classId) {
+        const orParts: string[] = [];
+        if (safeId) orParts.push(`id.eq.${safeId}`);
+        if (safeSid) {
+          orParts.push(`student_local_id.eq.${safeSid}`);
+          if (isUuid(safeSid)) {
+            orParts.push(`student_id.eq.${safeSid}`);
+          }
+        }
+        if (orParts.length > 0) {
+          const { error } = await client
+            .from("enrollments")
+            .delete()
+            .eq("class_id", classId)
+            .or(orParts.join(","));
+          if (error) throw error;
+        }
+        if (email) {
+          const { error } = await client
+            .from("enrollments")
+            .delete()
+            .eq("class_id", classId)
+            .eq("email", email);
+          if (error) throw error;
+        }
+      } else if (safeId) {
+        const { error } = await client.from("enrollments").delete().eq("id", safeId);
+        if (error) throw error;
+      }
       break;
     }
     case "upsert_quiz": {
@@ -599,8 +648,12 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
 
   let classesSynced = 0;
   let enrollmentsSynced = 0;
+  const teacherHeaders = getLocalTeacherHeaders();
   try {
-    const clsResp = await fetch("/api/v1/classes", { cache: "no-store" });
+    const clsResp = await fetch("/api/v1/classes", {
+      cache: "no-store",
+      headers: teacherHeaders,
+    });
     if (!clsResp.ok) return { classesSynced: 0, enrollmentsSynced: 0, error: null };
     const clsData = (await clsResp.json()) as {
       classes?: Array<{
@@ -637,23 +690,30 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
 
     const classIds = classes.map((c) => c.id);
 
-    // 2. Fetch all rosters, quizzes, assignments, and existing cloud enrollments in parallel.
+    // 2. Fetch all rosters, quizzes, assignments, attendance, and existing cloud enrollments in parallel.
     const [existingEnrRes, perClassData] = await Promise.all([
       client
         .from("enrollments")
-        .select("class_id, email")
+        .select("class_id, email, student_id, student_local_id")
         .in("class_id", classIds),
       Promise.all(
         classes.map(async (c) => {
-          const [rResp, qResp, aResp] = await Promise.all([
+          const [rResp, qResp, aResp, attResp] = await Promise.all([
             fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/roster`, {
               cache: "no-store",
+              headers: teacherHeaders,
             }).catch(() => null),
             fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/quizzes`, {
               cache: "no-store",
+              headers: teacherHeaders,
             }).catch(() => null),
             fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/assignments`, {
               cache: "no-store",
+              headers: teacherHeaders,
+            }).catch(() => null),
+            fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/attendance`, {
+              cache: "no-store",
+              headers: teacherHeaders,
             }).catch(() => null),
           ]);
           const rData = rResp?.ok
@@ -695,29 +755,61 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
                 }>;
               })
             : null;
+          const attData = attResp?.ok
+            ? ((await attResp.json()) as {
+                logs?: Array<{
+                  id: string;
+                  class_id?: string;
+                  session_id?: string;
+                  room_code?: string;
+                  student_id?: string;
+                  student_name?: string;
+                  joined_at?: string;
+                  left_at?: string | null;
+                  duration_sec?: number | null;
+                  status?: string;
+                }>;
+              })
+            : null;
           return {
             classId: c.id,
             students: rData?.students || [],
             quizzes: qData?.quizzes || [],
             assignments: aData?.assignments || [],
+            attendanceLogs: attData?.logs || [],
           };
         })
       ),
     ]);
 
     const existingEmailKeys = new Set<string>();
+    const cloudStudentUuidByKey = new Map<string, string>();
+    const knownCloudStudentUuids = new Set<string>();
     for (const row of existingEnrRes.data || []) {
       const email = String(row.email || "").trim().toLowerCase();
       if (email) existingEmailKeys.add(`${row.class_id}::${email}`);
+      if (row.student_id && isUuid(String(row.student_id))) {
+        const uid = String(row.student_id);
+        knownCloudStudentUuids.add(uid);
+        if (row.student_local_id) {
+          cloudStudentUuidByKey.set(`${row.class_id}::${row.student_local_id}`, uid);
+        }
+        if (email) {
+          cloudStudentUuidByKey.set(`${row.class_id}::${email}`, uid);
+        }
+      }
     }
 
     const enrollmentRows: Array<Record<string, unknown>> = [];
     const quizRows: Array<Record<string, unknown>> = [];
     const assignmentRows: Array<Record<string, unknown>> = [];
+    const attendanceRows: Array<Record<string, unknown>> = [];
 
     for (const bucket of perClassData) {
+      const localEmailById = new Map<string, string>();
       for (const s of bucket.students) {
         const email = (s.email || "").trim().toLowerCase();
+        if (email) localEmailById.set(s.student_id, email);
         // Skip rows already claimed/present in Supabase by email
         if (email && existingEmailKeys.has(`${bucket.classId}::${email}`)) continue;
         enrollmentRows.push({
@@ -754,9 +846,46 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
           created_at: a.created_at || nowIso,
         });
       }
+      for (const log of bucket.attendanceLogs) {
+        if (!log.id) continue;
+        const localSid = String(log.student_id || "");
+        const mappedByLocal = localSid
+          ? cloudStudentUuidByKey.get(`${bucket.classId}::${localSid}`)
+          : undefined;
+        const mappedByEmail =
+          localSid && localEmailById.has(localSid)
+            ? cloudStudentUuidByKey.get(
+                `${bucket.classId}::${localEmailById.get(localSid)}`
+              )
+            : undefined;
+        const resolvedUuid =
+          mappedByLocal ||
+          mappedByEmail ||
+          (localSid && knownCloudStudentUuids.has(localSid) ? localSid : null);
+        attendanceRows.push({
+          id: log.id,
+          class_id: log.class_id || bucket.classId,
+          session_id: log.session_id || "",
+          room_code: log.room_code || "",
+          student_id: resolvedUuid,
+          student_name: log.student_name || "Student",
+          joined_at: log.joined_at || nowIso,
+          left_at: log.left_at ?? null,
+          duration_sec:
+            typeof log.duration_sec === "number" && Number.isFinite(log.duration_sec)
+              ? Math.max(0, Math.round(log.duration_sec))
+              : 0,
+          status:
+            log.status === "absent" ||
+            log.status === "late" ||
+            log.status === "excused"
+              ? log.status
+              : "present",
+        });
+      }
     }
 
-    // 3. Bulk upsert in strict FK order: enrollments -> custom_quizzes -> assignments.
+    // 3. Bulk upsert in strict FK order: enrollments -> custom_quizzes -> assignments -> attendance_logs.
     if (enrollmentRows.length > 0) {
       const { error: eErr } = await client.from("enrollments").upsert(enrollmentRows);
       if (eErr) return { classesSynced, enrollmentsSynced, error: eErr.message };
@@ -769,6 +898,9 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
     if (assignmentRows.length > 0) {
       const { error: aErr } = await client.from("assignments").upsert(assignmentRows);
       if (aErr) return { classesSynced, enrollmentsSynced, error: aErr.message };
+    }
+    if (attendanceRows.length > 0) {
+      await client.from("attendance_logs").upsert(attendanceRows);
     }
 
     return { classesSynced, enrollmentsSynced, error: null };
