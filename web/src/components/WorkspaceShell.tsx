@@ -135,6 +135,7 @@ import {
   getDefaultVoice,
   getFirstSpeechChunk,
   isLocalOfflineVoice,
+  splitIntoSpeechChunks,
   synthesizeSpeech,
   UnifiedSpeechController,
 } from "@/lib/ttsClient";
@@ -1119,7 +1120,8 @@ export function WorkspaceShell() {
     };
   }, [doc.session_id, doc.filename, currentPage?.page_number, lang, narrationMode, blocks]);
 
-  // Background TTS pre-warming split across up to 4 concurrent workers
+  // Sequential sentence-chunk TTS pre-warming (matches TtsAudioController cache keys,
+  // avoids ONNX contention, and prioritizes the first chunks of upcoming blocks).
   useEffect(() => {
     if (!editionInfo.isResolved || isTeacherEdition || isStudentInLiveRoom || appScreen !== "reader") return;
     if (isAnalyzing || blocks.length === 0) return;
@@ -1135,7 +1137,22 @@ export function WorkspaceShell() {
     const timer = window.setTimeout(() => {
       if (abort.signal.aborted) return;
       const startIdx = Math.max(0, Math.min(blocks.length - 1, activeBlockIndexRef.current));
-      const queue: Array<{ text: string; skipTimestamps: boolean }> = [];
+      const firstChunks: Array<{ text: string; skipTimestamps: boolean }> = [];
+      const trailingChunks: Array<{ text: string; skipTimestamps: boolean }> = [];
+      const seen = new Set<string>();
+      const pushUnique = (
+        target: Array<{ text: string; skipTimestamps: boolean }>,
+        text: string,
+        skipTimestamps: boolean
+      ) => {
+        const clean = text.trim();
+        if (!clean) return;
+        const key = `${skipTimestamps ? "1" : "0"}::${clean}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        target.push({ text: clean, skipTimestamps });
+      };
+
       for (let i = startIdx; i < blocks.length; i += 1) {
         const blk = blocks[i];
         if (!blk || isDecorativeBlock(blk)) continue;
@@ -1151,24 +1168,38 @@ export function WorkspaceShell() {
           textToWarm = buildSpeechTextForBlock(blk, lang, 0).trim();
         }
         if (textToWarm) {
-          queue.push({ text: textToWarm, skipTimestamps: false });
+          const chunks = splitIntoSpeechChunks(textToWarm);
+          if (chunks.length > 0) {
+            pushUnique(firstChunks, chunks[0].text, false);
+            if (i === startIdx && chunks.length > 1) {
+              pushUnique(firstChunks, chunks[1].text, false);
+              for (let c = 2; c < chunks.length; c += 1) {
+                pushUnique(trailingChunks, chunks[c].text, false);
+              }
+            } else {
+              for (let c = 1; c < chunks.length; c += 1) {
+                pushUnique(trailingChunks, chunks[c].text, false);
+              }
+            }
+          }
         }
         if (blk.block_type === "diagram") {
           const steps = getTourStepsForBlock(blk, tutorNotesRef.current[blk.block_id], lang);
           if (steps[0]?.narration) {
-            queue.push({ text: steps[0].narration, skipTimestamps: true });
+            pushUnique(trailingChunks, getFirstSpeechChunk(steps[0].narration), true);
           }
         }
       }
 
-      const workers = Math.min(4, queue.length);
-      let cursor = 0;
-      const runWorker = async () => {
-        while (!abort.signal.aborted) {
-          const idx = cursor;
-          cursor += 1;
-          if (idx >= queue.length) break;
-          const job = queue[idx];
+      const queue = [...firstChunks, ...trailingChunks];
+      void (async () => {
+        for (const job of queue) {
+          if (abort.signal.aborted) break;
+          // Yield to active playback so TtsAudioController's sequential lookahead owns the engine.
+          while (!abort.signal.aborted && isPlayingRef.current) {
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
+          }
+          if (abort.signal.aborted) break;
           try {
             await synthesizeSpeech({
               text: job.text,
@@ -1182,10 +1213,7 @@ export function WorkspaceShell() {
             // Best-effort silent pre-warm
           }
         }
-      };
-      for (let w = 0; w < workers; w += 1) {
-        void runWorker();
-      }
+      })();
     }, 80);
 
     return () => {
@@ -4781,6 +4809,10 @@ export function WorkspaceShell() {
         setInspectedBlockId(state.active_figure_id);
       }
 
+      if (state.active_block_id) {
+        setActiveBlockId(state.active_block_id);
+      }
+
       if (typeof state.tour_step === "number" && state.tour_step >= 0) {
         const tourBid = state.active_figure_id ?? inspectedBlockIdRef.current;
         if (tourBid) {
@@ -5436,7 +5468,9 @@ export function WorkspaceShell() {
         autoRecordNotes={notesRecorder.autoRecordEnabled}
         isRecordingNotes={notesRecorder.isRecording}
         notesSaving={notesRecorder.isSaving}
+        recordingElapsedSec={notesRecorder.recordingElapsedSec}
         notesStatus={notesRecorder.lastSavedStatus}
+        notesSaveResult={notesRecorder.lastSaveResult}
         onToggleAutoRecordNotes={() =>
           notesRecorder.setAutoRecordEnabled(!notesRecorder.autoRecordEnabled)
         }
@@ -6813,6 +6847,10 @@ export function WorkspaceShell() {
                 activeSectionBlockId={classroom.activeBlockId}
                 isStudentFollowing={classroom.role === "student" && classroom.studentFollowing}
                 onTeachBlock={(blockId, title, figureId) => {
+                  setActiveBlockId(blockId);
+                  if (figureId) {
+                    setInspectedBlockId(figureId);
+                  }
                   publishCurrentPageToRoom();
                   classroom.broadcastActiveSection(blockId, title, figureId);
                 }}

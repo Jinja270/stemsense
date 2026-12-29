@@ -852,12 +852,12 @@ export class UnifiedSpeechController {
       return p;
     };
 
-    // Sequential 2-chunk lookahead prefetch so local TTS workers (Supertonic 3 / Kokoro) never starve chunk[0]
+    // Sequential 3-chunk lookahead prefetch so local TTS workers (Supertonic 3 / Kokoro) never starve chunk[0]
     let prefetchCursor = 1;
     let prefetchInFlight = false;
     const pumpLookahead = (currentIdx: number) => {
       if (prefetchInFlight || token !== this.sessionToken) return;
-      const targetMax = Math.min(totalChunks - 1, currentIdx + 2);
+      const targetMax = Math.min(totalChunks - 1, currentIdx + 3);
       if (prefetchCursor <= currentIdx) prefetchCursor = currentIdx + 1;
       if (prefetchCursor > targetMax) return;
 
