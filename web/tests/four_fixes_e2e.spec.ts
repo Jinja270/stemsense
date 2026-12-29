@@ -183,6 +183,28 @@ test.describe("Four Fixes E2E: Teach This menu, Record timer & Save feedback, Do
 
       await assertZeroAxe(student, "Student AskPageDialog after 2nd doubt");
 
+      // Close Ask dialog so the Student sees the live class bar, then Teacher replies to the live doubt
+      await student.keyboard.press("Escape");
+      await expect(askDialog).toBeHidden({ timeout: 5_000 });
+
+      await meetBar.getByRole("button", { name: /Doubts/i }).click();
+      const replyInput = meetBar.locator('input[aria-label^="Reply to"]').first();
+      await expect(replyInput).toBeVisible({ timeout: 10_000 });
+      await replyInput.fill("Waves keep a constant phase difference.");
+      await meetBar.getByRole("button", { name: /Mark Answered/i }).first().click();
+
+      // Student sees the live reply banner IMMEDIATELY on the live class bar
+      await expect(studentBar).toContainText(/Teacher replied to your doubt:/i, { timeout: 10_000 });
+      await expect(studentBar).toContainText(/Waves keep a constant phase difference\./i, { timeout: 5_000 });
+      await assertZeroAxe(student, "Student live reply banner");
+
+      // Open Live Doubts drawer on Student bar -> confirm answered reply + Read Aloud button
+      await studentBar.getByRole("button", { name: /View All|Doubts \(/i }).first().click();
+      await expect(studentBar.getByText(/Live Doubts & Teacher Replies/i)).toBeVisible({ timeout: 5_000 });
+      await expect(studentBar.getByText(/Teacher Reply:/i).first()).toBeVisible({ timeout: 5_000 });
+      await expect(studentBar.getByRole("button", { name: /Read Aloud/i }).first()).toBeVisible({ timeout: 5_000 });
+      await assertZeroAxe(student, "Student live doubts drawer");
+
       // Cleanly end live room
       await meetBar.getByRole("button", { name: /End Class/i }).click();
       expect(fatal).toEqual([]);

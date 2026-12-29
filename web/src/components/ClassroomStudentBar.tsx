@@ -3,9 +3,11 @@
 import {
   AlertCircle,
   Check,
+  CheckCircle2,
   Compass,
   Hand,
   LogOut,
+  MessageSquare,
   Mic,
   MicOff,
   Radio,
@@ -15,8 +17,9 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ClassroomConnectionStatus } from "@/components/ClassroomModal";
+import type { LiveDoubtItem } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 interface ClassroomStudentBarProps {
@@ -53,6 +56,8 @@ interface ClassroomStudentBarProps {
   notesSaveResult?: { ok: boolean; message: string; at: number } | null;
   onToggleAutoRecordNotes?: () => void;
   onSaveNoteNow?: () => void;
+  liveDoubts?: LiveDoubtItem[];
+  onSpeakText?: (text: string) => void;
   compactMode?: boolean;
 }
 
@@ -97,10 +102,28 @@ export function ClassroomStudentBar({
   notesSaveResult = null,
   onToggleAutoRecordNotes,
   onSaveNoteNow,
+  liveDoubts = [],
+  onSpeakText,
   compactMode = false,
 }: ClassroomStudentBarProps) {
   const isHi = lang === "hi";
   const [repeatSent, setRepeatSent] = useState(false);
+  const [doubtsOpen, setDoubtsOpen] = useState(false);
+  const [latestReplyToast, setLatestReplyToast] = useState<LiveDoubtItem | null>(null);
+  const seenAnsweredKeysRef = useRef<Set<string>>(new Set());
+
+  const answeredDoubtsCount = liveDoubts.filter((d) => d.status === "answered").length;
+
+  useEffect(() => {
+    for (const d of liveDoubts) {
+      if (d.status !== "answered") continue;
+      const key = `${d.id}:${d.reply_text ?? ""}`;
+      if (!seenAnsweredKeysRef.current.has(key)) {
+        seenAnsweredKeysRef.current.add(key);
+        setLatestReplyToast(d);
+      }
+    }
+  }, [liveDoubts]);
 
   const handleRepeat = () => {
     onRequestRepeat();
@@ -399,6 +422,24 @@ export function ClassroomStudentBar({
             </output>
           )}
 
+          {liveDoubts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDoubtsOpen((prev) => !prev)}
+              aria-expanded={doubtsOpen}
+              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                answeredDoubtsCount > 0
+                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {isHi ? `प्रश्न (${liveDoubts.length})` : `Doubts (${liveDoubts.length})`}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onLeaveRoom}
@@ -409,6 +450,138 @@ export function ClassroomStudentBar({
           </button>
         </div>
       </div>
+
+      {latestReplyToast && !doubtsOpen && (
+        <output
+          aria-live="assertive"
+          className="max-w-[1600px] mx-auto mt-1.5 px-3 py-2 lms-surface border-[1.5px] border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-bold text-[var(--accent)]">
+                {isHi ? "शिक्षक ने आपके प्रश्न का उत्तर दिया:" : "Teacher replied to your doubt:"}
+              </p>
+              <p className="text-[var(--ink-secondary)] truncate">{latestReplyToast.question_text}</p>
+              <p className="font-semibold text-[var(--ink-primary)] break-words">
+                {latestReplyToast.reply_text?.trim()
+                  ? latestReplyToast.reply_text
+                  : isHi
+                    ? "उत्तरित चिह्नित किया गया।"
+                    : "Marked as answered."}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {latestReplyToast.reply_text?.trim() && onSpeakText && (
+              <button
+                type="button"
+                onClick={() => onSpeakText(latestReplyToast.reply_text!)}
+                className="min-h-7 px-2.5 lms-control border border-[var(--border-strong)] bg-[var(--accent-soft)] text-[var(--ink-primary)] text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isHi ? "सुनें" : "Read Aloud"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDoubtsOpen(true)}
+              className="min-h-7 px-2.5 lms-control border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold"
+            >
+              {isHi ? "सभी देखें" : "View All"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLatestReplyToast(null)}
+              aria-label={isHi ? "उत्तर सूचना बंद करें" : "Dismiss reply notice"}
+              className="min-w-7 min-h-7 inline-flex items-center justify-center lms-control border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </output>
+      )}
+
+      {doubtsOpen && (
+        <div className="max-w-[1600px] mx-auto mt-2 p-3 lms-card bg-[var(--bg-surface)] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold mono-data uppercase">
+              {isHi
+                ? `लाइव प्रश्न व शिक्षक के उत्तर (${answeredDoubtsCount}/${liveDoubts.length})`
+                : `Live Doubts & Teacher Replies (${answeredDoubtsCount}/${liveDoubts.length})`}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setDoubtsOpen(false)}
+              aria-label={isHi ? "प्रश्न पैनल बंद करें" : "Close live doubts drawer"}
+              className="p-0.5"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          {liveDoubts.length === 0 ? (
+            <p className="text-xs text-[var(--ink-secondary)]">
+              {isHi ? "अभी कोई लाइव प्रश्न नहीं है।" : "No live doubts yet."}
+            </p>
+          ) : (
+            <ul className="space-y-2 max-h-60 overflow-y-auto">
+              {liveDoubts.map((d) => (
+                <li
+                  key={d.id}
+                  className="p-2.5 lms-surface border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-[var(--ink-primary)] break-words">
+                      {d.question_text}
+                    </span>
+                    <span
+                      className={`lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border ${
+                        d.status === "answered"
+                          ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]"
+                      }`}
+                    >
+                      {d.status === "answered"
+                        ? isHi
+                          ? "उत्तरित"
+                          : "Answered"
+                        : isHi
+                          ? "शिक्षक की प्रतीक्षा"
+                          : "Waiting"}
+                    </span>
+                  </div>
+                  {d.status === "answered" && (
+                    <div className="p-2 lms-surface border border-[var(--accent)] bg-[var(--accent-soft)] space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--accent)]">
+                          {isHi ? "शिक्षक का उत्तर:" : "Teacher Reply:"}
+                        </span>
+                        {d.reply_text?.trim() && onSpeakText && (
+                          <button
+                            type="button"
+                            onClick={() => onSpeakText(d.reply_text!)}
+                            className="min-h-7 px-2 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <Volume2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>{isHi ? "सुनें" : "Read Aloud"}</span>
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-xs leading-relaxed text-[var(--ink-primary)] break-words">
+                        {d.reply_text?.trim()
+                          ? d.reply_text
+                          : isHi
+                            ? "शिक्षक ने इसे उत्तरित चिह्नित किया।"
+                            : "Marked as answered by teacher."}
+                      </p>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* Dedicated polite live region: announces sync updates ONLY while following */}
       {audioError && (

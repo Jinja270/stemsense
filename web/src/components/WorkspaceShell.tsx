@@ -5475,6 +5475,8 @@ export function WorkspaceShell() {
           notesRecorder.setAutoRecordEnabled(!notesRecorder.autoRecordEnabled)
         }
         onSaveNoteNow={() => void notesRecorder.saveNoteNow()}
+        liveDoubts={classroom.liveDoubts}
+        onSpeakText={speakAnnouncement}
         onToggleFollowing={classroom.toggleStudentFollowing}
         onRequestRepeat={classroom.requestRepeat}
         onOpenPushedQuiz={classroom.openActivePushedQuiz}
