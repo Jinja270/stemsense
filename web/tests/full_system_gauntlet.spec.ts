@@ -424,7 +424,9 @@ test.describe("STEMSense Full-Day Classroom Zero-Mock Dual-Stack Gauntlet", () =
         const autoRecBtn = studentBar.getByRole("button", { name: /Auto-Record Notes/i });
         if ((await autoRecBtn.count()) > 0) {
           await autoRecBtn.click();
-          await expect(studentBar.getByRole("button", { name: /Recording Notes/i })).toBeVisible();
+          await expect(
+            studentBar.getByRole("button", { name: /REC \d+:\d+|Recording Armed|Recording Notes/i }),
+          ).toBeVisible();
         }
 
         // Teacher clicks "Teach This Section" on first block (allow time for cold sample analysis)

@@ -7,17 +7,21 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Command,
   Copy,
   Eye,
   FileText,
   Headphones,
+  HelpCircle,
   MessageSquare,
+  Mic,
+  MicOff,
   Radio,
   Server,
   Users,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
 import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
@@ -60,12 +64,28 @@ export interface StudentJoinedClassInfo {
   serverBaseUrl: string | null;
 }
 
+export interface StudentHomeHandle {
+  focusJoinCode: () => void;
+  joinLiveClass: () => boolean;
+  toggleGuides: () => void;
+  toggleDoubts: () => void;
+  openAskTeacher: () => void;
+  focusAssignments: () => void;
+  refreshClasses: () => void;
+  announceHomeStatus: () => void;
+}
+
 interface StudentHomeProps {
   lang: LanguageCode;
   activeVisionProfile: VisionProfileId;
   screenReaderMode: boolean;
   savedGuidesCount?: number;
   doubtsCount?: number;
+  voiceCmdsOn?: boolean;
+  onToggleVoiceCmds?: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenHelpMenu?: () => void;
+  shortcutsDisabled?: boolean;
   onChangeLang: (lang: LanguageCode) => void;
   onSelectVisionProfile: (id: VisionProfileId) => void;
   onToggleScreenReaderMode: () => void;
@@ -103,24 +123,32 @@ interface LiveRoomNotice {
   serverUrl: string | null;
 }
 
-export function StudentHome({
-  lang,
-  activeVisionProfile,
-  screenReaderMode,
-  savedGuidesCount = 0,
-  doubtsCount = 0,
-  onChangeLang,
-  onSelectVisionProfile,
-  onToggleScreenReaderMode,
-  onJoinLiveRoom,
-  onJoinedClass,
-  onOpenSelfStudy,
-  onOpenStudyGuides,
-  onOpenDoubts,
-  onTeacherServerUrlChange,
-  classEndedNotice = null,
-  onDismissClassEndedNotice,
-}: StudentHomeProps) {
+export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(function StudentHome(
+  {
+    lang,
+    activeVisionProfile,
+    screenReaderMode,
+    savedGuidesCount = 0,
+    doubtsCount = 0,
+    voiceCmdsOn = false,
+    onToggleVoiceCmds,
+    onOpenCommandPalette,
+    onOpenHelpMenu,
+    shortcutsDisabled: _shortcutsDisabled = false,
+    onChangeLang,
+    onSelectVisionProfile,
+    onToggleScreenReaderMode,
+    onJoinLiveRoom,
+    onJoinedClass,
+    onOpenSelfStudy,
+    onOpenStudyGuides,
+    onOpenDoubts,
+    onTeacherServerUrlChange,
+    classEndedNotice = null,
+    onDismissClassEndedNotice,
+  },
+  ref
+) {
   const isHi = lang === "hi";
   const [codeInput, setCodeInput] = useState("");
   const [studentName, setStudentName] = useState("");
@@ -148,7 +176,51 @@ export function StudentHome({
   const joinedClassesRef = useRef<JoinedCloudClass[]>([]);
   const lastClassIdsSigRef = useRef<string>("");
   const classEndedNoticeRef = useRef<HTMLOutputElement | null>(null);
+  const lastFocusBeforeDoubtRef = useRef<HTMLElement | null>(null);
+  const doubtRestoreTimerRef = useRef<number | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (doubtRestoreTimerRef.current !== null) {
+        window.clearTimeout(doubtRestoreTimerRef.current);
+        doubtRestoreTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const openAskDoubtWithFocusCapture = useCallback(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) {
+      lastFocusBeforeDoubtRef.current = active;
+    } else {
+      lastFocusBeforeDoubtRef.current = null;
+    }
+    setAsyncDoubtOpen(true);
+  }, []);
+
+  const closeAskDoubtAndRestoreFocus = useCallback(() => {
+    const target = lastFocusBeforeDoubtRef.current;
+    lastFocusBeforeDoubtRef.current = null;
+    setAsyncDoubtOpen(false);
+    const applyFocus = (attempt: number) => {
+      const candidate =
+        target && document.body.contains(target)
+          ? target
+          : (document.getElementById("reader-main") as HTMLElement | null);
+      if (!candidate) return;
+      if (candidate.closest("[inert]") && attempt < 4) {
+        doubtRestoreTimerRef.current = window.setTimeout(() => applyFocus(attempt + 1), 16);
+        return;
+      }
+      doubtRestoreTimerRef.current = null;
+      candidate.focus({ preventScroll: true });
+    };
+    if (doubtRestoreTimerRef.current !== null) {
+      window.clearTimeout(doubtRestoreTimerRef.current);
+    }
+    doubtRestoreTimerRef.current = window.setTimeout(() => applyFocus(0), 0);
+  }, []);
 
   const stopStudentHomeTts = useCallback(() => {
     if (ttsAudioRef.current) {
@@ -176,7 +248,7 @@ export function StudentHome({
   const handleSpeakText = useCallback(
     (text: string) => {
       const clean = (text || "").trim();
-      if (!clean) return;
+      if (!clean || screenReaderMode) return;
       stopStudentHomeTts();
       const targetLang = lang === "hi" ? "hi" : "en";
       const fallbackWebSpeech = () => {
@@ -215,7 +287,7 @@ export function StudentHome({
           fallbackWebSpeech();
         });
     },
-    [lang, stopStudentHomeTts]
+    [lang, screenReaderMode, stopStudentHomeTts]
   );
 
   useEffect(() => {
@@ -270,7 +342,7 @@ export function StudentHome({
         setJoiningRoomCode(null);
       }
     },
-    [cloudProfile?.full_name, isHi, joiningRoomCode, onJoinLiveRoom, serverAddress, studentName]
+    [cloudProfile?.full_name, isHi, joiningRoomCode, onJoinLiveRoom, onTeacherServerUrlChange, serverAddress, studentName]
   );
 
   const syncStudentClasses = useCallback(
@@ -967,12 +1039,299 @@ export function StudentHome({
     }
   };
 
+  const focusHeadingById = useCallback((id: string) => {
+    window.setTimeout(() => {
+      const el = document.getElementById(id) as HTMLElement | null;
+      if (!el) return;
+      if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+      el.focus();
+      try {
+        el.scrollIntoView({ behavior: "auto", block: "center" });
+      } catch {
+        // ignore scroll errors
+      }
+    }, 60);
+  }, []);
+
+  const findFirstLiveRoom = useCallback((): { roomCode: string; serverUrl: string | null; className: string } | null => {
+    for (const cls of joinedClassesRef.current) {
+      const localMatch =
+        localLiveRoom &&
+        (localLiveRoom.classId === cls.id || localLiveRoom.classCode === cls.code)
+          ? localLiveRoom
+          : null;
+      const roomCode = cls.active_room_code?.trim() || localMatch?.roomCode || "";
+      if (roomCode) {
+        return {
+          roomCode,
+          serverUrl:
+            cls.live_server_url ||
+            localMatch?.serverUrl ||
+            normalizeServerBaseUrl(serverAddress),
+          className: cls.name,
+        };
+      }
+    }
+    if (localLiveRoom?.roomCode) {
+      return {
+        roomCode: localLiveRoom.roomCode,
+        serverUrl: localLiveRoom.serverUrl,
+        className: localLiveRoom.className,
+      };
+    }
+    return null;
+  }, [localLiveRoom, serverAddress]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusJoinCode: () => {
+        const el = document.getElementById("student-class-code") as HTMLInputElement | null;
+        if (el) {
+          el.focus();
+          try {
+            el.scrollIntoView({ behavior: "auto", block: "center" });
+          } catch {
+            // ignore
+          }
+        }
+        announceToScreenReader(
+          isHi
+            ? "कक्षा या लाइव रूम कोड बॉक्स पर फ़ोकस किया गया।"
+            : "Focused on Class or Live Room Code input.",
+          "polite"
+        );
+      },
+      joinLiveClass: () => {
+        const live = findFirstLiveRoom();
+        if (live) {
+          announceToScreenReader(
+            isHi
+              ? `${live.className} की लाइव कक्षा रूम ${live.roomCode} से जुड़ रहे हैं।`
+              : `Joining live class ${live.className}, room ${live.roomCode}.`,
+            "polite"
+          );
+          void handleJoinLiveClass(live.roomCode, live.serverUrl);
+          return true;
+        }
+        const el = document.getElementById("student-class-code") as HTMLInputElement | null;
+        if (el) {
+          el.focus();
+          try {
+            el.scrollIntoView({ behavior: "auto", block: "center" });
+          } catch {
+            // ignore
+          }
+        }
+        const msg = isHi
+          ? "अभी कोई लाइव कक्षा नहीं चल रही है। कोड दर्ज करने के लिए बॉक्स पर फ़ोकस किया गया।"
+          : "No live class is active right now. Focused on the class code box.";
+        announceToScreenReader(msg, "polite");
+        if (!screenReaderMode) handleSpeakText(msg);
+        return false;
+      },
+      toggleGuides: () => {
+        if (onOpenStudyGuides) {
+          onOpenStudyGuides();
+          return;
+        }
+        setActiveQuickTab((prev) => {
+          const next = prev === "guides" ? "none" : "guides";
+          announceToScreenReader(
+            next === "guides"
+              ? isHi
+                ? "मेरे सहेजे गए अध्ययन गाइड खोले गए।"
+                : "My Saved Study Guides opened."
+              : isHi
+                ? "अध्ययन गाइड बंद किए गए।"
+                : "My Saved Study Guides closed.",
+            "polite"
+          );
+          if (next === "guides") {
+            focusHeadingById("saved-guides-heading");
+          }
+          return next;
+        });
+      },
+      toggleDoubts: () => {
+        if (onOpenDoubts) {
+          onOpenDoubts();
+          return;
+        }
+        setActiveQuickTab((prev) => {
+          const next = prev === "doubts" ? "none" : "doubts";
+          announceToScreenReader(
+            next === "doubts"
+              ? isHi
+                ? "मेरे प्रश्न पैनल खोला गया।"
+                : "My Doubts panel opened."
+              : isHi
+                ? "मेरे प्रश्न पैनल बंद किया गया।"
+                : "My Doubts panel closed.",
+            "polite"
+          );
+          if (next === "doubts") {
+            focusHeadingById("student-doubts-heading");
+          }
+          return next;
+        });
+      },
+      openAskTeacher: () => {
+        openAskDoubtWithFocusCapture();
+        announceToScreenReader(
+          isHi ? "शिक्षक से पूछें संवाद खोला गया।" : "Ask Teacher dialog opened.",
+          "polite"
+        );
+      },
+      focusAssignments: () => {
+        focusHeadingById("student-work-heading");
+        announceToScreenReader(
+          isHi
+            ? "असाइनमेंट और क्विज़ अनुभाग पर फ़ोकस किया गया।"
+            : "Focused on Assignments and Quizzes section.",
+          "polite"
+        );
+      },
+      refreshClasses: () => {
+        if (cloudProfile) {
+          void syncStudentClasses(cloudProfile.full_name);
+        }
+        setCloudRefreshTick((n) => n + 1);
+        const msg = isHi ? "कक्षाएँ और कार्य रीफ्रेश हो रहे हैं।" : "Refreshing classes and assignments.";
+        setStatusMsg(msg);
+        announceToScreenReader(msg, "polite");
+        if (!screenReaderMode) handleSpeakText(msg);
+      },
+      announceHomeStatus: () => {
+        const live = findFirstLiveRoom();
+        const mod = screenReaderMode ? "Alt+Shift+" : "";
+        const classSummary =
+          joinedClassesRef.current.length > 0
+            ? isHi
+              ? `${joinedClassesRef.current.length} जुड़ी हुई कक्षाएँ`
+              : `${joinedClassesRef.current.length} joined ${joinedClassesRef.current.length === 1 ? "class" : "classes"}`
+            : enrolledClass
+              ? isHi
+                ? `जुड़ी कक्षा ${enrolledClass.name}`
+                : `enrolled in ${enrolledClass.name}`
+              : isHi
+                ? "अभी कोई जुड़ी कक्षा नहीं"
+                : "no joined classes yet";
+        const liveSummary = live
+          ? isHi
+            ? `। लाइव अभी: ${live.className}, रूम ${live.roomCode}`
+            : `. Live now: ${live.className}, room ${live.roomCode}`
+          : "";
+        const msg = isHi
+          ? `छात्र गृह। ${classSummary}${liveSummary}। ${notesCount} अध्ययन गाइड, ${studentDoubtsCount} प्रश्न। शॉर्टकट: ${mod}J लाइव कक्षा या कोड, ${mod}L पुस्तकालय, ${mod}N गाइड, ${mod}D प्रश्न, ${mod}A शिक्षक से पूछें, ${mod}Q असाइनमेंट, ${mod}R रीफ्रेश, ${mod}P दृष्टि प्रोफ़ाइल, ${mod}V वॉइस कमांड, ${mod}0 सहायता।`
+          : `Student Home. ${classSummary}${liveSummary}. ${notesCount} saved study guides, ${studentDoubtsCount} doubts. Shortcuts: ${mod}J join live class or code box, ${mod}L library, ${mod}N study guides, ${mod}D doubts, ${mod}A ask teacher, ${mod}Q assignments, ${mod}R refresh, ${mod}P vision profile, ${mod}V voice commands, ${mod}0 help.`;
+        setStatusMsg(msg);
+        announceToScreenReader(msg, "polite");
+        if (!screenReaderMode) handleSpeakText(msg);
+      },
+    }),
+    [
+      cloudProfile,
+      enrolledClass,
+      findFirstLiveRoom,
+      focusHeadingById,
+      handleJoinLiveClass,
+      handleSpeakText,
+      isHi,
+      notesCount,
+      onOpenDoubts,
+      onOpenStudyGuides,
+      openAskDoubtWithFocusCapture,
+      screenReaderMode,
+      studentDoubtsCount,
+      syncStudentClasses,
+    ]
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] overflow-x-clip">
       <header
         aria-label={isHi ? "छात्र गृह शीर्ष पट्टी" : "Student Home header"}
         className="border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-4 sm:px-6 py-3"
       >
+        <div className="max-w-5xl mx-auto mb-2.5 flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-muted)]">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={onToggleScreenReaderMode}
+              aria-pressed={screenReaderMode}
+              className={`min-h-8 px-3 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors ${
+                screenReaderMode
+                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {isHi
+                  ? `स्क्रीन-रीडर: ${screenReaderMode ? "चालू" : "बंद"}`
+                  : `SR First: ${screenReaderMode ? "ON" : "OFF"}`}
+              </span>
+            </button>
+            {onToggleVoiceCmds && (
+              <button
+                type="button"
+                onClick={onToggleVoiceCmds}
+                aria-pressed={voiceCmdsOn}
+                aria-keyshortcuts={screenReaderMode ? "Alt+Shift+V" : "V"}
+                className={`min-h-8 px-2.5 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  voiceCmdsOn
+                    ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                }`}
+              >
+                {voiceCmdsOn ? (
+                  <Mic className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <MicOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {isHi
+                    ? `वॉइस (V): ${voiceCmdsOn ? "चालू" : "बंद"}`
+                    : `Voice (V): ${voiceCmdsOn ? "ON" : "OFF"}`}
+                </span>
+              </button>
+            )}
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                aria-haspopup="dialog"
+                aria-keyshortcuts={screenReaderMode ? "Alt+Shift+K" : "Control+K"}
+                className="min-h-8 px-2.5 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Command className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isHi ? "कमांड" : "Commands"}</span>
+              </button>
+            )}
+            {onOpenHelpMenu && (
+              <button
+                type="button"
+                onClick={onOpenHelpMenu}
+                aria-haspopup="dialog"
+                aria-keyshortcuts={screenReaderMode ? "Alt+Shift+0" : "0"}
+                className="min-h-8 px-2.5 py-1 rounded-full text-xs font-bold mono-data border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <HelpCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isHi ? "शॉर्टकट (0)" : "Shortcuts (0)"}</span>
+              </button>
+            )}
+          </div>
+          <span className="hidden sm:inline text-[11px] mono-data text-[var(--ink-secondary)]">
+            {screenReaderMode
+              ? isHi
+                ? "Alt+Shift शॉर्टकट सक्रिय · ऑटो-स्पीच बंद"
+                : "Alt+Shift shortcuts active · Auto-speech off"
+              : isHi
+                ? "J: कक्षा · L: पुस्तकालय · N: गाइड · D: प्रश्न · A: पूछें · 0: सहायता"
+                : "J: Live/Code · L: Library · N: Guides · D: Doubts · A: Ask · 0: Help"}
+          </span>
+        </div>
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-flex h-9 w-9 items-center justify-center lms-control bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">
@@ -990,23 +1349,6 @@ export function StudentHome({
 
           <div className="flex flex-wrap items-center gap-2">
             <CloudAuthButton defaultRole="student" lang={lang} onAuthChange={handleCloudAuthChange} />
-            <button
-              type="button"
-              onClick={onToggleScreenReaderMode}
-              aria-pressed={screenReaderMode}
-              className={`min-h-9 px-3 py-1 lms-pill text-xs font-bold mono-data border inline-flex items-center gap-1.5 transition-colors ${
-                screenReaderMode
-                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-              }`}
-            >
-              <Headphones className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                {isHi
-                  ? `स्क्रीन-रीडर: ${screenReaderMode ? "चालू" : "बंद"}`
-                  : `SR First: ${screenReaderMode ? "ON" : "OFF"}`}
-              </span>
-            </button>
 
             <div className="inline-flex items-center gap-1.5">
               <Eye className="w-3.5 h-3.5 text-[var(--ink-secondary)] shrink-0" aria-hidden="true" />
@@ -1572,7 +1914,7 @@ export function StudentHome({
                   serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
                   refreshTick={cloudRefreshTick}
                   onSpeakText={handleSpeakText}
-                  onOpenAskDoubt={() => setAsyncDoubtOpen(true)}
+                  onOpenAskDoubt={openAskDoubtWithFocusCapture}
                   onCountChange={setStudentDoubtsCount}
                 />
               )}
@@ -1603,11 +1945,11 @@ export function StudentHome({
         lang={lang}
         studentName={studentName || cloudProfile?.full_name || "Student"}
         serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
-        onClose={() => setAsyncDoubtOpen(false)}
+        onClose={closeAskDoubtAndRestoreFocus}
         onSubmitted={() => {
           setActiveQuickTab("doubts");
         }}
       />
     </div>
   );
-}
+});

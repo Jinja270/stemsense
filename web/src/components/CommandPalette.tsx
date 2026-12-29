@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, X } from "lucide-react";
+import { Mic, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { LanguageCode } from "@/types/stemsense";
 
@@ -9,6 +9,8 @@ export interface PaletteCommand {
   label: string;
   shortcut: string;
   description: string;
+  voicePhrase?: string;
+  group?: string;
   run: () => void;
 }
 
@@ -17,8 +19,76 @@ interface CommandPaletteProps {
   mode: "commands" | "help";
   lang: LanguageCode;
   commands: PaletteCommand[];
+  screenReaderMode?: boolean;
   onClose: () => void;
   onAnnounce?: (msg: string) => void;
+}
+
+function formatShortcutBadge(shortcut: string, screenReaderMode: boolean): string {
+  const raw = shortcut.trim();
+  if (!screenReaderMode || !raw) return raw;
+  return raw
+    .split("/")
+    .map((part) => {
+      const token = part.trim();
+      if (!token) return token;
+      if (/\b(?:Alt|Ctrl|Cmd|Meta)\+/i.test(token)) return token;
+      const shiftMatch = token.match(/^Shift\+(.+)$/i);
+      if (shiftMatch) return `Alt+Shift+${shiftMatch[1]}`;
+      if (/^(?:Space|Enter|Tab|[0-9]|[A-Z])$/i.test(token)) {
+        return `Alt+Shift+${token}`;
+      }
+      return token;
+    })
+    .join(" / ");
+}
+
+interface CommandGroupBucket {
+  key: string;
+  heading: string | null;
+  items: Array<{ cmd: PaletteCommand; flatIndex: number }>;
+}
+
+function buildCommandGroups(
+  list: PaletteCommand[],
+  fallbackHeading: string
+): { hasGroups: boolean; ordered: PaletteCommand[]; buckets: CommandGroupBucket[] } {
+  const hasGroups = list.some((c) => Boolean(c.group?.trim()));
+  if (!hasGroups) {
+    return {
+      hasGroups: false,
+      ordered: list,
+      buckets: [
+        {
+          key: "__ungrouped__",
+          heading: null,
+          items: list.map((cmd, flatIndex) => ({ cmd, flatIndex })),
+        },
+      ],
+    };
+  }
+  const bucketMap = new Map<string, { key: string; heading: string; cmds: PaletteCommand[] }>();
+  for (const cmd of list) {
+    const rawGroup = cmd.group?.trim() || "";
+    const key = rawGroup || "__other__";
+    let entry = bucketMap.get(key);
+    if (!entry) {
+      entry = { key, heading: rawGroup || fallbackHeading, cmds: [] };
+      bucketMap.set(key, entry);
+    }
+    entry.cmds.push(cmd);
+  }
+  const ordered: PaletteCommand[] = [];
+  const buckets: CommandGroupBucket[] = [];
+  for (const entry of bucketMap.values()) {
+    const items = entry.cmds.map((cmd) => {
+      const flatIndex = ordered.length;
+      ordered.push(cmd);
+      return { cmd, flatIndex };
+    });
+    buckets.push({ key: entry.key, heading: entry.heading, items });
+  }
+  return { hasGroups: true, ordered, buckets };
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -64,19 +134,45 @@ function trapTabKey(e: React.KeyboardEvent, container: HTMLElement | null): void
   }
 }
 
+const SETTINGS_BADGES = new Set(["Menu", "Profile", "Toggle", "Tools", "Export"]);
+
+function scoreCommandMatch(
+  cmd: PaletteCommand,
+  q: string,
+  screenReaderMode: boolean
+): number {
+  const label = cmd.label.toLowerCase();
+  const voice = cmd.voicePhrase?.toLowerCase() ?? "";
+  const group = cmd.group?.toLowerCase() ?? "";
+  const shortcut = cmd.shortcut.toLowerCase();
+  const displayShortcut = formatShortcutBadge(cmd.shortcut, screenReaderMode).toLowerCase();
+  const desc = cmd.description.toLowerCase();
+
+  if (label === q) return 100;
+  if (label.startsWith(q)) return 90;
+  if (label.includes(q)) return 75;
+  if (voice && (voice === q || voice.startsWith(q))) return 65;
+  if (voice && voice.includes(q)) return 60;
+  if (group && group.includes(q)) return 45;
+  if (shortcut.includes(q) || displayShortcut.includes(q)) return 35;
+  if (desc.includes(q)) return 20;
+  return 0;
+}
+
 export function CommandPalette({
   open,
   mode,
   lang,
   commands,
+  screenReaderMode = false,
   onClose,
   onAnnounce,
 }: CommandPaletteProps) {
   const titleId = useId();
   const [helpTab, setHelpTab] = useState<"shortcuts" | "settings">("shortcuts");
-  const settingsBadges = new Set(["Menu", "Profile", "Toggle", "Tools", "Export"]);
   const helpTabsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = useId();
+  const groupIdPrefix = useId();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -84,16 +180,42 @@ export function CommandPalette({
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const optionRefs = useRef<Map<number, HTMLLIElement>>(new Map());
 
+  const fallbackGroupHeading = lang === "hi" ? "अन्य" : "Other";
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands;
-    return commands.filter(
-      (c) =>
-        c.label.toLowerCase().includes(q) ||
-        c.description.toLowerCase().includes(q) ||
-        c.shortcut.toLowerCase().includes(q)
+    return commands
+      .map((cmd, index) => ({
+        cmd,
+        index,
+        score: scoreCommandMatch(cmd, q, screenReaderMode),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || a.index - b.index)
+      .map((entry) => entry.cmd);
+  }, [commands, query, screenReaderMode]);
+
+  const groupedCommands = useMemo(
+    () => buildCommandGroups(filtered, fallbackGroupHeading),
+    [filtered, fallbackGroupHeading]
+  );
+
+  const orderedCommands = groupedCommands.ordered;
+
+  const groupedHelp = useMemo(() => {
+    const tabItems = filtered.filter((cmd) =>
+      helpTab === "settings"
+        ? SETTINGS_BADGES.has(cmd.shortcut)
+        : !SETTINGS_BADGES.has(cmd.shortcut)
     );
-  }, [commands, query]);
+    return buildCommandGroups(tabItems, fallbackGroupHeading);
+  }, [filtered, helpTab, fallbackGroupHeading]);
+
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -115,7 +237,7 @@ export function CommandPalette({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", onWinEscape, true);
@@ -123,16 +245,16 @@ export function CommandPalette({
       window.clearTimeout(t);
       window.removeEventListener("keydown", onWinEscape, true);
     };
-  }, [open, mode, onClose]);
+  }, [open, mode]);
 
   useEffect(() => {
-    if (activeIndex >= filtered.length) {
-      setActiveIndex(Math.max(0, filtered.length - 1));
+    if (activeIndex >= orderedCommands.length) {
+      setActiveIndex(Math.max(0, orderedCommands.length - 1));
     }
-  }, [filtered.length, activeIndex]);
+  }, [orderedCommands.length, activeIndex]);
 
   useEffect(() => {
-    if (!open || mode !== "commands" || filtered.length === 0) return;
+    if (!open || mode !== "commands" || orderedCommands.length === 0) return;
     const el = optionRefs.current.get(activeIndex);
     if (!el) return;
     const prefersReduced =
@@ -142,32 +264,99 @@ export function CommandPalette({
       block: "nearest",
       behavior: prefersReduced ? "auto" : "smooth",
     });
-  }, [open, mode, activeIndex, filtered.length]);
+  }, [open, mode, activeIndex, orderedCommands.length]);
 
   if (!open) return null;
 
   const moveSelection = (delta: number) => {
-    if (filtered.length === 0) return;
-    const next = (activeIndex + delta + filtered.length) % filtered.length;
+    if (orderedCommands.length === 0) return;
+    const next = (activeIndex + delta + orderedCommands.length) % orderedCommands.length;
     setActiveIndex(next);
-    const item = filtered[next];
+    const item = orderedCommands[next];
     if (item && onAnnounce) {
+      const displayShortcut = formatShortcutBadge(item.shortcut, screenReaderMode);
+      const voicePart = item.voicePhrase
+        ? lang === "hi"
+          ? ` बोलें: ${item.voicePhrase}.`
+          : ` Say: ${item.voicePhrase}.`
+        : "";
       onAnnounce(
         lang === "hi"
-          ? `${item.label}. शॉर्टकट ${item.shortcut}.`
-          : `${item.label}. Shortcut ${item.shortcut}.`
+          ? `${item.label}. शॉर्टकट ${displayShortcut}.${voicePart}`
+          : `${item.label}. Shortcut ${displayShortcut}.${voicePart}`
       );
     }
   };
 
   const activeOptionId =
-    mode === "commands" && filtered[activeIndex]
-      ? `${listboxId}-opt-${filtered[activeIndex].id}`
+    mode === "commands" && orderedCommands[activeIndex]
+      ? `${listboxId}-opt-${orderedCommands[activeIndex].id}`
       : undefined;
+
+  const renderCommandOption = (cmd: PaletteCommand, idx: number) => {
+    const selected = idx === activeIndex;
+    const displayShortcut = formatShortcutBadge(cmd.shortcut, screenReaderMode);
+    return (
+      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+      <li
+        key={cmd.id}
+        id={`${listboxId}-opt-${cmd.id}`}
+        ref={(el) => {
+          if (el) optionRefs.current.set(idx, el);
+          else optionRefs.current.delete(idx);
+        }}
+        role="option"
+        aria-selected={selected}
+        onMouseEnter={() => setActiveIndex(idx)}
+        onClick={() => {
+          onClose();
+          cmd.run();
+        }}
+        className={`w-full text-left px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 cursor-pointer transition-colors ${
+          selected
+            ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+            : "hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]"
+        }`}
+      >
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-bold break-words">{cmd.label}</p>
+          <p
+            className={`text-xs break-words leading-snug mt-0.5 ${
+              selected ? "text-[var(--accent-ink)]" : "text-[var(--ink-secondary)]"
+            }`}
+          >
+            {cmd.description}
+          </p>
+          {cmd.voicePhrase && (
+            <p
+              className={`mt-1 inline-flex items-center gap-1 text-xs break-words max-w-full ${
+                selected ? "text-[var(--accent-ink)]" : "text-[var(--ink-secondary)]"
+              }`}
+            >
+              <Mic className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span className="sr-only">
+                {lang === "hi" ? "आवाज़ कमांड: " : "Say: "}
+              </span>
+              <span className="font-medium break-words">&ldquo;{cmd.voicePhrase}&rdquo;</span>
+            </p>
+          )}
+        </div>
+        <kbd
+          className={`mono-data text-xs font-bold px-2 py-0.5 border self-start sm:self-center shrink-0 max-w-full break-words whitespace-normal sm:whitespace-nowrap ${
+            selected
+              ? "border-[var(--accent-ink)] text-[var(--accent-ink)]"
+              : "border-[var(--border-strong)] bg-[var(--bg-plate)] text-[var(--ink-primary)]"
+          }`}
+        >
+          {displayShortcut}
+        </kbd>
+      </li>
+    );
+  };
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-[var(--backdrop)] flex items-start justify-center pt-[10vh] px-4"
+      className="fixed inset-0 z-[100] bg-[var(--backdrop)] flex items-start justify-center pt-[10vh] px-3 sm:px-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -195,18 +384,18 @@ export function CommandPalette({
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               moveSelection(-1);
-            } else if (e.key === "Enter" && filtered[activeIndex]) {
+            } else if (e.key === "Enter" && orderedCommands[activeIndex]) {
               e.preventDefault();
-              const cmd = filtered[activeIndex];
+              const cmd = orderedCommands[activeIndex];
               onClose();
               cmd.run();
             }
           }
         }}
-        className="w-full max-w-[600px] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] max-h-[78vh] flex flex-col"
+        className="w-full max-w-[600px] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] max-h-[78vh] flex flex-col overflow-hidden"
       >
-        <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex items-center justify-between gap-2">
-          <h2 id={titleId} className="text-base font-bold">
+        <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
+          <h2 id={titleId} className="text-base font-bold break-words min-w-0">
             {mode === "help"
               ? lang === "hi"
                 ? "नंबर की गाइड (0–9, Space, Esc)"
@@ -220,7 +409,7 @@ export function CommandPalette({
             type="button"
             onClick={onClose}
             aria-label={lang === "hi" ? "बंद करें" : "Close dialog"}
-            className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+            className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -230,7 +419,7 @@ export function CommandPalette({
           <div
             role="tablist"
             aria-label={lang === "hi" ? "गाइड श्रेणियाँ" : "Guide categories"}
-            className="flex border-b border-[var(--border-muted)] bg-[var(--bg-canvas)] px-3 pt-2 gap-1"
+            className="flex border-b border-[var(--border-muted)] bg-[var(--bg-canvas)] px-3 pt-2 gap-1 overflow-x-auto"
             onKeyDown={(e) => {
               if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
                 e.preventDefault();
@@ -249,7 +438,7 @@ export function CommandPalette({
               aria-selected={helpTab === "shortcuts"}
               tabIndex={helpTab === "shortcuts" ? 0 : -1}
               onClick={() => setHelpTab("shortcuts")}
-              className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors ${
+              className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
                 helpTab === "shortcuts"
                   ? "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] -mb-px"
                   : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -266,7 +455,7 @@ export function CommandPalette({
               aria-selected={helpTab === "settings"}
               tabIndex={helpTab === "settings" ? 0 : -1}
               onClick={() => setHelpTab("settings")}
-              className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors ${
+              className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
                 helpTab === "settings"
                   ? "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] -mb-px"
                   : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -278,33 +467,42 @@ export function CommandPalette({
         )}
 
         {mode === "commands" && (
-          <div className="p-3 border-b border-[var(--border-muted)] flex items-center gap-2 bg-[var(--bg-plate)] ring-inset focus-within:ring-[3px] focus-within:ring-[var(--focus-ring)]">
-            <Search className="w-4 h-4 text-[var(--ink-secondary)] shrink-0" aria-hidden="true" />
-            <input
-              ref={inputRef}
-              type="text"
-              role="combobox"
-              aria-expanded={filtered.length > 0}
-              aria-controls={listboxId}
-              aria-activedescendant={activeOptionId}
-              aria-autocomplete="list"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setActiveIndex(0);
-              }}
-              placeholder={
-                lang === "hi"
-                  ? "कमांड खोजें (जैसे Quiz, Ask, Next, Hindi)…"
-                  : "Type a command (e.g. ask, quiz, diagram, next, hindi)…"
-              }
-              aria-label={lang === "hi" ? "कमांड खोजें" : "Search commands"}
-              className="w-full bg-transparent text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)] outline-none"
-            />
-          </div>
+          <>
+            <div className="p-3 border-b border-[var(--border-muted)] flex items-center gap-2 bg-[var(--bg-plate)] ring-inset focus-within:ring-[3px] focus-within:ring-[var(--focus-ring)]">
+              <Search className="w-4 h-4 text-[var(--ink-secondary)] shrink-0" aria-hidden="true" />
+              <input
+                ref={inputRef}
+                type="text"
+                role="combobox"
+                aria-expanded={orderedCommands.length > 0}
+                aria-controls={listboxId}
+                aria-activedescendant={activeOptionId}
+                aria-autocomplete="list"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setActiveIndex(0);
+                }}
+                placeholder={
+                  lang === "hi"
+                    ? "कमांड खोजें (जैसे Quiz, Ask, Next, Hindi)…"
+                    : "Type a command (e.g. ask, quiz, diagram, next, hindi)…"
+                }
+                aria-label={lang === "hi" ? "कमांड खोजें" : "Search commands"}
+                className="w-full min-w-0 bg-transparent text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)] outline-none"
+              />
+            </div>
+            {screenReaderMode && (
+              <p className="px-3 sm:px-4 py-1.5 text-xs border-b border-[var(--border-muted)] bg-[var(--bg-chrome)] text-[var(--ink-secondary)]">
+                {lang === "hi"
+                  ? "स्क्रीन-रीडर फ़र्स्ट मोड चालू — शॉर्टकट Alt+Shift+... का उपयोग करते हैं।"
+                  : "Screen-Reader First Mode active — shortcuts use Alt+Shift+..."}
+              </p>
+            )}
+          </>
         )}
 
-        {filtered.length === 0 ? (
+        {orderedCommands.length === 0 ? (
           <p
             aria-live="polite"
             className="px-4 py-6 text-sm text-[var(--ink-secondary)] text-center"
@@ -317,54 +515,37 @@ export function CommandPalette({
             id={listboxId}
             role="listbox"
             aria-label={lang === "hi" ? "उपलब्ध कमांड" : "Available commands"}
-            className="overflow-y-auto divide-y divide-[var(--border-muted)]"
+            className={`overflow-y-auto ${
+              groupedCommands.hasGroups ? "" : "divide-y divide-[var(--border-muted)]"
+            }`}
           >
-            {filtered.map((cmd, idx) => {
-              const selected = idx === activeIndex;
-              return (
-                // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
-                <li
-                  key={cmd.id}
-                  id={`${listboxId}-opt-${cmd.id}`}
-                  ref={(el) => {
-                    if (el) optionRefs.current.set(idx, el);
-                    else optionRefs.current.delete(idx);
-                  }}
-                  role="option"
-                  aria-selected={selected}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => {
-                    onClose();
-                    cmd.run();
-                  }}
-                  className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                    selected
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                      : "hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold break-words">{cmd.label}</p>
-                    <p
-                      className={`text-xs break-words leading-snug mt-0.5 ${
-                        selected ? "text-[var(--accent-ink)]" : "text-[var(--ink-secondary)]"
-                      }`}
-                    >
-                      {cmd.description}
-                    </p>
-                  </div>
-                  <kbd
-                    className={`mono-data text-xs font-bold px-2 py-0.5 border shrink-0 ${
-                      selected
-                        ? "border-[var(--accent-ink)] text-[var(--accent-ink)]"
-                        : "border-[var(--border-strong)] bg-[var(--bg-plate)] text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    {cmd.shortcut}
-                  </kbd>
-                </li>
-              );
-            })}
+            {groupedCommands.hasGroups
+              ? groupedCommands.buckets.map((bucket) => {
+                  const headingId = `${groupIdPrefix}-cmd-${bucket.key}`;
+                  return (
+                    // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+                    <li key={bucket.key} role="presentation">
+                      <div
+                        id={headingId}
+                        aria-hidden="true"
+                        className="px-3 sm:px-4 py-1.5 text-xs font-bold bg-[var(--bg-chrome)] text-[var(--ink-primary)] border-y border-[var(--border-muted)]"
+                      >
+                        {bucket.heading}
+                      </div>
+                      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
+                      <ul
+                        role="group"
+                        aria-labelledby={headingId}
+                        className="divide-y divide-[var(--border-muted)]"
+                      >
+                        {bucket.items.map(({ cmd, flatIndex }) =>
+                          renderCommandOption(cmd, flatIndex)
+                        )}
+                      </ul>
+                    </li>
+                  );
+                })
+              : orderedCommands.map((cmd, idx) => renderCommandOption(cmd, idx))}
           </ul>
         ) : (
           <div
@@ -380,41 +561,103 @@ export function CommandPalette({
             }
             className="overflow-y-auto"
           >
-          <p className="px-4 py-2 text-xs border-b border-[var(--border-muted)] bg-[var(--bg-plate)] text-[var(--ink-secondary)]">
-            {lang === "hi"
-              ? "NVDA उपयोगकर्ता: सेल्फ़-वॉइसिंग के लिए NVDA+Shift+S (Sleep Mode) दबाएँ, या Settings & Profiles में Screen-Reader First Mode चालू करें।"
-              : "NVDA tip: press NVDA+Shift+S (Sleep Mode) for dedicated self-voicing, or enable Screen-Reader First Mode under Settings & Profiles."}
-          </p>
-          <ul className="divide-y divide-[var(--border-muted)]">
-            {filtered
-              .filter((cmd) =>
-                helpTab === "settings"
-                  ? settingsBadges.has(cmd.shortcut)
-                  : !settingsBadges.has(cmd.shortcut),
-              )
-              .map((cmd) => (
-              <li key={cmd.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    cmd.run();
-                  }}
-                  className="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold break-words">{cmd.label}</p>
-                    <p className="text-xs break-words leading-snug mt-0.5 text-[var(--ink-secondary)]">
-                      {cmd.description}
-                    </p>
-                  </div>
-                  <kbd className="mono-data text-xs font-bold px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-plate)] text-[var(--ink-primary)] shrink-0">
-                    {cmd.shortcut}
-                  </kbd>
-                </button>
-              </li>
-            ))}
-          </ul>
+            <p className="px-3 sm:px-4 py-2 text-xs border-b border-[var(--border-muted)] bg-[var(--bg-plate)] text-[var(--ink-secondary)] break-words">
+              {lang === "hi"
+                ? "NVDA उपयोगकर्ता: सेल्फ़-वॉइसिंग के लिए NVDA+Shift+S (Sleep Mode) दबाएँ, या Settings & Profiles में Screen-Reader First Mode चालू करें।"
+                : "NVDA tip: press NVDA+Shift+S (Sleep Mode) for dedicated self-voicing, or enable Screen-Reader First Mode under Settings & Profiles."}
+            </p>
+            {groupedHelp.hasGroups ? (
+              groupedHelp.buckets.map((bucket) => {
+                const headingId = `${groupIdPrefix}-help-${bucket.key}`;
+                return (
+                  <section key={bucket.key} aria-labelledby={headingId}>
+                    <h3
+                      id={headingId}
+                      className="px-3 sm:px-4 py-1.5 text-xs font-bold bg-[var(--bg-chrome)] text-[var(--ink-primary)] border-y border-[var(--border-muted)]"
+                    >
+                      {bucket.heading}
+                    </h3>
+                    <ul className="divide-y divide-[var(--border-muted)]">
+                      {bucket.items.map(({ cmd }) => {
+                        const displayShortcut = formatShortcutBadge(cmd.shortcut, screenReaderMode);
+                        return (
+                          <li key={cmd.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                cmd.run();
+                              }}
+                              className="w-full text-left px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 transition-colors hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-bold break-words">{cmd.label}</p>
+                                <p className="text-xs break-words leading-snug mt-0.5 text-[var(--ink-secondary)]">
+                                  {cmd.description}
+                                </p>
+                                {cmd.voicePhrase && (
+                                  <p className="mt-1 inline-flex items-center gap-1 text-xs break-words max-w-full text-[var(--ink-secondary)]">
+                                    <Mic className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                    <span className="sr-only">
+                                      {lang === "hi" ? "आवाज़ कमांड: " : "Say: "}
+                                    </span>
+                                    <span className="font-medium break-words">
+                                      &ldquo;{cmd.voicePhrase}&rdquo;
+                                    </span>
+                                  </p>
+                                )}
+                              </div>
+                              <kbd className="mono-data text-xs font-bold px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-plate)] text-[var(--ink-primary)] self-start sm:self-center shrink-0 max-w-full break-words whitespace-normal sm:whitespace-nowrap">
+                                {displayShortcut}
+                              </kbd>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                );
+              })
+            ) : (
+              <ul className="divide-y divide-[var(--border-muted)]">
+                {groupedHelp.ordered.map((cmd) => {
+                  const displayShortcut = formatShortcutBadge(cmd.shortcut, screenReaderMode);
+                  return (
+                    <li key={cmd.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          cmd.run();
+                        }}
+                        className="w-full text-left px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 transition-colors hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold break-words">{cmd.label}</p>
+                          <p className="text-xs break-words leading-snug mt-0.5 text-[var(--ink-secondary)]">
+                            {cmd.description}
+                          </p>
+                          {cmd.voicePhrase && (
+                            <p className="mt-1 inline-flex items-center gap-1 text-xs break-words max-w-full text-[var(--ink-secondary)]">
+                              <Mic className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span className="sr-only">
+                                {lang === "hi" ? "आवाज़ कमांड: " : "Say: "}
+                              </span>
+                              <span className="font-medium break-words">
+                                &ldquo;{cmd.voicePhrase}&rdquo;
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                        <kbd className="mono-data text-xs font-bold px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-plate)] text-[var(--ink-primary)] self-start sm:self-center shrink-0 max-w-full break-words whitespace-normal sm:whitespace-nowrap">
+                          {displayShortcut}
+                        </kbd>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         )}
       </dialog>
