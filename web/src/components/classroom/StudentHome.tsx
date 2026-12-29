@@ -145,6 +145,9 @@ export function StudentHome({
   const knownLiveRoomsRef = useRef<Map<string, string>>(new Map());
   const lastLocalLiveKeyRef = useRef<string | null>(null);
   const enrolledClassRef = useRef<EnrolledClassSummary | null>(null);
+  const joinedClassesRef = useRef<JoinedCloudClass[]>([]);
+  const lastClassIdsSigRef = useRef<string>("");
+  const classEndedNoticeRef = useRef<HTMLOutputElement | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const stopStudentHomeTts = useCallback(() => {
@@ -219,6 +222,10 @@ export function StudentHome({
     enrolledClassRef.current = enrolledClass;
   }, [enrolledClass]);
 
+  useEffect(() => {
+    joinedClassesRef.current = joinedClasses;
+  }, [joinedClasses]);
+
   const announceClassLive = useCallback(
     (clsName: string) => {
       announceToScreenReader(
@@ -275,6 +282,11 @@ export function StudentHome({
         const newlyJoined = await autoJoinPendingClassInvites(profileName);
         const classes = await listJoinedCloudClasses();
         setJoinedClasses(classes);
+        joinedClassesRef.current = classes;
+        const nextIdsSig = classes.map((c) => c.id).sort().join(",");
+        const classSetChanged = nextIdsSig !== lastClassIdsSigRef.current;
+        lastClassIdsSigRef.current = nextIdsSig;
+
         const nextLiveMap = new Map<string, string>();
         for (const cls of classes) {
           const code = cls.active_room_code?.trim() || "";
@@ -287,14 +299,39 @@ export function StudentHome({
           }
         }
         knownLiveRoomsRef.current = nextLiveMap;
+
         if (classes.length > 0) {
-          const first = { id: classes[0].id, name: classes[0].name, code: classes[0].code };
-          setEnrolledClass(first);
+          const cur = enrolledClassRef.current;
+          const kept = cur
+            ? classes.find((c) => c.id === cur.id || (cur.code && c.code === cur.code))
+            : undefined;
+          const target = kept ?? classes[0];
+          const nextSummary: EnrolledClassSummary = {
+            id: target.id,
+            name: target.name,
+            code: target.code,
+            subject: target.subject ?? undefined,
+            teacher_name: target.teacher_name ?? undefined,
+          };
+          setEnrolledClass(nextSummary);
           try {
-            window.localStorage.setItem(ENROLLED_CLASS_STORAGE_KEY, JSON.stringify(first));
+            window.localStorage.setItem(ENROLLED_CLASS_STORAGE_KEY, JSON.stringify(nextSummary));
           } catch {
             // ignore storage errors
           }
+        } else {
+          setEnrolledClass(null);
+          setLocalLiveRoom(null);
+          lastLocalLiveKeyRef.current = null;
+          try {
+            window.localStorage.removeItem(ENROLLED_CLASS_STORAGE_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        }
+
+        if (classSetChanged) {
+          setCloudRefreshTick((n) => n + 1);
         }
         if (newlyJoined.length > 0) {
           const msg = isHi
@@ -302,7 +339,9 @@ export function StudentHome({
             : `Added to class automatically: ${newlyJoined.join(", ")}`;
           setStatusMsg(msg);
           announceToScreenReader(msg, "polite");
-          setCloudRefreshTick((n) => n + 1);
+          if (!classSetChanged) {
+            setCloudRefreshTick((n) => n + 1);
+          }
         }
       } finally {
         setCheckingClasses(false);
@@ -325,6 +364,9 @@ export function StudentHome({
         void syncStudentClasses(profile.full_name);
       } else {
         setJoinedClasses([]);
+        joinedClassesRef.current = [];
+        knownLiveRoomsRef.current.clear();
+        lastClassIdsSigRef.current = "";
       }
     },
     [syncStudentClasses]
@@ -349,8 +391,56 @@ export function StudentHome({
       .channel(`student-home-rt-${cloudProfile.id}`)
       .on(
         "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "classes" },
+        { event: "*", schema: "public", table: "classes" },
         (payload) => {
+          if (payload.eventType === "DELETE") {
+            const oldRow = payload.old as { id?: string; code?: string } | null;
+            const deletedId = oldRow?.id;
+            const deletedCode = oldRow?.code;
+            if (deletedId || deletedCode) {
+              setJoinedClasses((prev) => {
+                const next = prev.filter(
+                  (cls) =>
+                    !(
+                      (deletedId && cls.id === deletedId) ||
+                      (deletedCode && cls.code === deletedCode)
+                    )
+                );
+                joinedClassesRef.current = next;
+                return next;
+              });
+              if (deletedId) knownLiveRoomsRef.current.delete(deletedId);
+              const curEnrolled = enrolledClassRef.current;
+              if (
+                curEnrolled &&
+                ((deletedId && curEnrolled.id === deletedId) ||
+                  (deletedCode && curEnrolled.code === deletedCode))
+              ) {
+                setEnrolledClass(null);
+                setLocalLiveRoom(null);
+                lastLocalLiveKeyRef.current = null;
+                try {
+                  window.localStorage.removeItem(ENROLLED_CLASS_STORAGE_KEY);
+                } catch {
+                  // ignore storage errors
+                }
+              }
+              setLocalLiveRoom((prev) =>
+                prev &&
+                ((deletedId && prev.classId === deletedId) ||
+                  (deletedCode && prev.classCode === deletedCode))
+                  ? null
+                  : prev
+              );
+              setCloudRefreshTick((n) => n + 1);
+            }
+            void syncStudentClasses(cloudProfile.full_name);
+            return;
+          }
+          if (payload.eventType === "INSERT") {
+            void syncStudentClasses(cloudProfile.full_name);
+            return;
+          }
           const row = payload.new as {
             id?: string;
             code?: string;
@@ -478,7 +568,28 @@ export function StudentHome({
           cache: "no-store",
           signal: controller.signal,
         });
-        if (!active || !res.ok) return;
+        if (!active) return;
+        if (res.status === 404) {
+          lastLocalLiveKeyRef.current = null;
+          setLocalLiveRoom(null);
+          const stillInCloud = joinedClassesRef.current.some(
+            (c) => sanitizeClassCode(c.code || "") === classCode
+          );
+          if (!cloudProfile || !stillInCloud) {
+            setEnrolledClass(null);
+            try {
+              window.localStorage.removeItem(ENROLLED_CLASS_STORAGE_KEY);
+            } catch {
+              // ignore storage errors
+            }
+            setCloudRefreshTick((n) => n + 1);
+          }
+          if (cloudProfile) {
+            void syncStudentClasses(cloudProfile.full_name);
+          }
+          return;
+        }
+        if (!res.ok) return;
         const data = (await res.json()) as Partial<ClassRecord> & {
           live_server_url?: string | null;
         };
@@ -537,7 +648,7 @@ export function StudentHome({
       document.removeEventListener("visibilitychange", handleVisibility);
       if (inFlight) inFlight.abort();
     };
-  }, [announceClassLive, enrolledClass?.code, enrolledClass?.id, enrolledClass?.name, serverAddress]);
+  }, [announceClassLive, cloudProfile, enrolledClass?.code, enrolledClass?.id, enrolledClass?.name, serverAddress, syncStudentClasses]);
 
   const handleCopyAccountEmail = async () => {
     if (!cloudProfile?.email) return;
@@ -590,7 +701,13 @@ export function StudentHome({
 
   useEffect(() => {
     if (!resolvedClassEndedNotice) return;
-    announceToScreenReader(resolvedClassEndedNotice, "polite");
+    announceToScreenReader(resolvedClassEndedNotice, "assertive");
+    try {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    } catch {
+      // ignore scroll errors
+    }
+    classEndedNoticeRef.current?.focus();
   }, [resolvedClassEndedNotice]);
 
   useEffect(() => {
@@ -951,8 +1068,10 @@ export function StudentHome({
       >
         {resolvedClassEndedNotice && (
           <output
-            aria-live="polite"
-            className="w-full p-3.5 sm:p-4 lms-surface border-[1.5px] border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] flex items-center justify-between gap-3"
+            ref={classEndedNoticeRef}
+            tabIndex={-1}
+            aria-live="assertive"
+            className="w-full p-3.5 sm:p-4 lms-surface border-[1.5px] border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] flex items-center justify-between gap-3 focus:outline-2 focus:outline-[var(--accent)]"
           >
             <div className="flex items-start gap-2.5 min-w-0">
               <CheckCircle2

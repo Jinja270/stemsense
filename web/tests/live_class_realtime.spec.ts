@@ -222,11 +222,56 @@ test.describe("STEMSense Dual-Stack Realtime Live Class Detection", () => {
 
       assertNoFatalIssues(fatalIssues, "live_class_realtime dual-stack flow");
 
-      // Cleanly end the live room on Teacher side.
+      // 6. Teacher clicks End Class -> Student MUST see the "Class has ended" saving dialog
+      //    and then return cleanly to StudentHome with the saved notice banner.
       const endBtn = meetBar.getByRole("button", { name: /End Class|End Room/i }).first();
-      if ((await endBtn.count()) > 0) {
-        await endBtn.click();
-      }
+      await expect(endBtn).toBeVisible({ timeout: 5_000 });
+      await endBtn.click();
+
+      const endingDialog = student.getByRole("dialog", { name: /Class has ended/i });
+      await expect(endingDialog).toBeVisible({ timeout: 10_000 });
+      await expect(endingDialog).toContainText(/Saving your class notes|notes and recording were saved/i);
+
+      const endingViolations = await runAxe(student);
+      expect(
+        endingViolations,
+        `WCAG 2.2 AA violations on Student Class Ended dialog:\n${summarizeViolations(endingViolations).join("\n")}`,
+      ).toEqual([]);
+
+      await expect(student.locator("#student-class-code")).toBeVisible({ timeout: 12_000 });
+      await expect(student.getByText(/Class ended — your notes and recording were saved/i)).toBeVisible({
+        timeout: 8_000,
+      });
+
+      // 7. Teacher deletes the class -> Student's Enrolled pill MUST clear without reload.
+      await expect(teacher.getByRole("heading", { name: /^My Classes$/i })).toBeVisible({ timeout: 15_000 });
+      const enrolledPill = student.getByText(new RegExp(`Enrolled:\\s*Physics 101\\s*\\(${classCode}\\)`));
+      await expect(enrolledPill).toBeVisible({ timeout: 5_000 });
+
+      let allowExpected404ForDeleted = true;
+      const deleteCard = teacher.locator("article", { hasText: classCode }).first();
+      await expect(deleteCard).toBeVisible({ timeout: 10_000 });
+      const [delRes] = await Promise.all([
+        teacher.waitForResponse(
+          (r) => r.url().includes("/api/v1/classes/") && r.request().method() === "DELETE",
+        ),
+        deleteCard.getByRole("button", { name: /Delete/i }).click(),
+      ]);
+      expect(delRes.status()).toBe(200);
+
+      // Ignore the single expected 404 from the 3s localhost poller that triggers cleanup.
+      await expect(enrolledPill).toHaveCount(0, { timeout: 10_000 });
+      allowExpected404ForDeleted = false;
+      const remainingIssues = fatalIssues.filter(
+        (i) =>
+          !(
+            !allowExpected404ForDeleted &&
+            i.role === "student" &&
+            (i.detail.includes(`/api/v1/classes/by-code/${classCode}`) ||
+              (i.kind === "console.error" && i.detail.includes("404 (Not Found)")))
+          ),
+      );
+      expect(remainingIssues).toEqual([]);
     } finally {
       await teacherContext.close().catch(() => {});
       await studentContext.close().catch(() => {});
