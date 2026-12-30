@@ -19,6 +19,7 @@ from api.app.config import Settings, get_settings
 from api.app.groq_pool import (
     available_keys,
     create_async_groq_client,
+    filter_real_groq_keys,
     get_configured_keys,
     get_groq_proxy_config,
     is_pool_rotation_error,
@@ -261,12 +262,7 @@ def get_tutor_dependencies() -> dict[str, Any]:
 @app.get("/health")
 def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
     """Return service health and non-secret runtime configuration."""
-    cfg_keys = list(
-        dict.fromkeys(
-            [k.strip() for k in cfg.GROQ_API_KEYS.split(",") if k.strip()]
-            + ([cfg.GROQ_API_KEY.strip()] if cfg.GROQ_API_KEY.strip() else [])
-        )
-    )
+    cfg_keys = filter_real_groq_keys(cfg.GROQ_API_KEY, cfg.GROQ_API_KEYS)
     from api.app.ingest.layout import is_yolo_disabled, resolve_onnx_model_path
     from api.app.tts.engine import (
         get_effective_tts_provider,
@@ -922,13 +918,14 @@ async def stt_transcribe_endpoint(
         return {"text": str(text).strip(), "language": norm_lang}
 
     stt_model = "whisper-large-v3-turbo"
-    explicit_key = cfg.GROQ_API_KEY.strip() or None
+    real_cfg_keys = filter_real_groq_keys(cfg.GROQ_API_KEY, cfg.GROQ_API_KEYS)
+    explicit_key = filter_real_groq_keys(cfg.GROQ_API_KEY)[0] if filter_real_groq_keys(cfg.GROQ_API_KEY) else None
     pool_keys = (
         [explicit_key]
         if deps.get("groq_client") is not None
         else available_keys(stt_model, explicit_key=explicit_key)
     )
-    if deps.get("groq_client") is None and not pool_keys and (explicit_key or cfg.GROQ_API_KEYS.strip()):
+    if deps.get("groq_client") is None and not pool_keys and real_cfg_keys:
         pool_keys = get_configured_keys()
     proxy_client = None
     if deps.get("groq_client") is None and not pool_keys:
@@ -1137,9 +1134,10 @@ async def dictate_math_endpoint(
     spoken = payload.spoken_text.strip()
     fallback_latex = _fallback_spoken_to_latex(spoken)
 
-    explicit_key = cfg.GROQ_API_KEY.strip()
+    real_cfg_keys = filter_real_groq_keys(cfg.GROQ_API_KEY, cfg.GROQ_API_KEYS)
+    explicit_key = filter_real_groq_keys(cfg.GROQ_API_KEY)[0] if filter_real_groq_keys(cfg.GROQ_API_KEY) else ""
     clients_to_try: list[tuple[str | None, Any]] = []
-    if explicit_key or cfg.GROQ_API_KEYS.strip():
+    if real_cfg_keys:
         pool_keys = (
             available_keys(cfg.GROQ_TUTOR_MODEL, explicit_key=explicit_key or None)
             or get_configured_keys(explicit_key=explicit_key or None)

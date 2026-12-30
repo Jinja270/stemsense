@@ -126,20 +126,56 @@ def is_pool_rotation_error(exc: Exception) -> bool:
     return False
 
 
+_PLACEHOLDER_KEY_TOKENS = (
+    "your_groq_api_key",
+    "your_api_key",
+    "replace_me",
+    "replace-me",
+    "changeme",
+    "placeholder",
+    "<groq",
+    "<your",
+)
+
+
+def is_placeholder_groq_key(api_key: str) -> bool:
+    """Return True when a configured Groq key value is empty or an example placeholder."""
+    cleaned = api_key.strip()
+    if not cleaned:
+        return True
+    low = cleaned.lower()
+    return any(tok in low for tok in _PLACEHOLDER_KEY_TOKENS)
+
+
+def filter_real_groq_keys(raw_key: str = "", raw_keys: str = "") -> list[str]:
+    """Return deduplicated non-placeholder Groq API keys from single + comma-separated inputs."""
+    raw_items: list[str] = []
+    if raw_keys:
+        raw_items.extend(part.strip() for part in raw_keys.split(",") if part.strip())
+    if raw_key and raw_key.strip():
+        raw_items.append(raw_key.strip())
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for k in raw_items:
+        if is_placeholder_groq_key(k):
+            continue
+        if k not in seen:
+            seen.add(k)
+            ordered.append(k)
+    return ordered
+
+
 def get_configured_keys(explicit_key: str | None = None) -> list[str]:
     """Return deduplicated Groq API keys from GROQ_API_KEYS + GROQ_API_KEY."""
-    cfg = get_settings()
-    raw_items: list[str] = []
-    if explicit_key is not None and explicit_key.strip():
-        raw_items.append(explicit_key.strip())
-    if cfg.GROQ_API_KEYS:
-        raw_items.extend(part.strip() for part in cfg.GROQ_API_KEYS.split(",") if part.strip())
-    if cfg.GROQ_API_KEY and cfg.GROQ_API_KEY.strip():
-        raw_items.append(cfg.GROQ_API_KEY.strip())
-
     # If a caller explicitly passed empty string "" to disable Groq (e.g. unit test), honor it.
     if explicit_key is not None and explicit_key == "":
         return []
+
+    cfg = get_settings()
+    raw_items: list[str] = []
+    if explicit_key is not None and not is_placeholder_groq_key(explicit_key):
+        raw_items.append(explicit_key.strip())
+    raw_items.extend(filter_real_groq_keys(cfg.GROQ_API_KEY, cfg.GROQ_API_KEYS))
 
     seen: set[str] = set()
     ordered: list[str] = []
@@ -237,7 +273,7 @@ def create_async_groq_client(
 
     from groq import AsyncGroq as _AsyncGroq
 
-    if api_key is not None and api_key.strip():
+    if api_key is not None and not is_placeholder_groq_key(api_key):
         return _AsyncGroq(
             api_key=api_key.strip(),
             max_retries=0,
