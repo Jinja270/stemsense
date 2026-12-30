@@ -406,13 +406,55 @@ export function AskPageDialog({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       if (!openRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
       streamRef.current = stream;
       skipUploadRef.current = false;
+
+      // Track live peak RMS so silent/virtual/muted mics never trigger Whisper "Thank you." hallucinations
+      let peakRms = 0;
+      let rmsSampled = false;
+      let audioCtx: AudioContext | null = null;
+      let rmsTimer: number | null = null;
+      try {
+        const AudioCtxCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtxCtor) {
+          audioCtx = new AudioCtxCtor();
+          const source = audioCtx.createMediaStreamSource(stream);
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 512;
+          source.connect(analyser);
+          const buf = new Float32Array(analyser.fftSize);
+          rmsTimer = window.setInterval(() => {
+            analyser.getFloatTimeDomainData(buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i += 1) sum += buf[i] * buf[i];
+            const rms = Math.sqrt(sum / buf.length);
+            rmsSampled = true;
+            if (rms > peakRms) peakRms = rms;
+          }, 60);
+        }
+      } catch {
+        // Proceed without client RMS gating if AudioContext is unavailable
+      }
+      const stopRmsMonitor = () => {
+        if (rmsTimer !== null) {
+          window.clearInterval(rmsTimer);
+          rmsTimer = null;
+        }
+        if (audioCtx) {
+          void audioCtx.close().catch(() => {});
+          audioCtx = null;
+        }
+      };
+
       const { mimeType, ext } = pickSupportedAudioMime();
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
@@ -422,6 +464,7 @@ export function AskPageDialog({
         if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onerror = () => {
+        stopRmsMonitor();
         stream.getTracks().forEach((t) => t.stop());
         if (streamRef.current === stream) streamRef.current = null;
         if (!openRef.current || skipUploadRef.current) return;
@@ -434,6 +477,7 @@ export function AskPageDialog({
         );
       };
       recorder.onstop = () => {
+        stopRmsMonitor();
         stream.getTracks().forEach((t) => t.stop());
         if (streamRef.current === stream) streamRef.current = null;
         const resolvedType = recorder.mimeType || mimeType || "audio/webm";
@@ -451,6 +495,14 @@ export function AskPageDialog({
             activeLang === "hi"
               ? "रिकॉर्डिंग बहुत छोटी थी। कृपया थोड़ा अधिक देर बोलें।"
               : "Recording was too short. Press Speak, ask your question, then press Stop."
+          );
+          return;
+        }
+        if (rmsSampled && peakRms < 0.008) {
+          setError(
+            activeLang === "hi"
+              ? "माइक्रोफ़ोन से कोई आवाज़ नहीं मिली। जाँचें कि आपका सही माइक चुना है और म्यूट नहीं है।"
+              : "No voice detected from your microphone. Check that your real mic is selected and not muted."
           );
           return;
         }
@@ -476,14 +528,20 @@ export function AskPageDialog({
           .then((d) => {
             if (sttController.signal.aborted || !openRef.current) return;
             const spoken = (d.text || "").trim();
-            if (spoken) {
+            const isSilenceHallucination =
+              rmsSampled &&
+              peakRms < 0.025 &&
+              /^(thank you\.?|thanks for watching\.?|thank you for watching\.?|bye\.?|you\.?|subtitles by.*)$/i.test(
+                spoken
+              );
+            if (spoken && !isSilenceHallucination) {
               setQuestion(spoken);
               void submitQuestion(spoken);
             } else {
               setError(
                 langRef.current === "hi"
-                  ? "आवाज़ सुनाई नहीं दी। कृपया फिर प्रयास करें।"
-                  : "Could not catch any words. Try again or type."
+                  ? "आवाज़ सुनाई नहीं दी। माइक के पास बोलें या सही माइक चुनें।"
+                  : "Could not hear speech clearly. Check your selected microphone or speak closer."
               );
             }
           })
