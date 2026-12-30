@@ -61,3 +61,59 @@ def test_parse_retry_after_and_tpd_duration() -> None:
     err_header = RuntimeError("429")
     err_header.response = SimpleNamespace(headers={"retry-after": "17"})  # type: ignore[attr-defined]
     assert parse_cooldown_seconds(err_header) == 17.0
+
+
+def test_proxy_fallback_guards_and_client_factory(monkeypatch, tmp_path) -> None:
+    import json
+    from api.app.groq_pool import create_async_groq_client, get_groq_proxy_config
+
+    cfg_file = tmp_path / "cloud_public_config.json"
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "supabase_url": "https://demo-proj.supabase.co",
+                "supabase_publishable_key": "sb_publishable_TESTKEY12345",
+            }
+        ),
+        encoding="utf-8",
+    )
+    fake_empty_cfg = Settings(GROQ_API_KEY="", GROQ_API_KEYS="")
+
+    monkeypatch.setattr("api.app.groq_pool._CLOUD_PUBLIC_CONFIG_PATH", cfg_file)
+    # 1. Under PYTEST_CURRENT_TEST, proxy fallback must stay disabled.
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_groq_pool.py::test_proxy")
+    assert get_groq_proxy_config() is None
+    with patch("api.app.groq_pool.get_settings", return_value=fake_empty_cfg):
+        assert create_async_groq_client(api_key=None) is None
+
+    # 2. Outside pytest and with no local keys, proxy fallback activates.
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("STEMSENSE_DISABLE_GROQ_PROXY", raising=False)
+    assert get_groq_proxy_config() == (
+        "https://demo-proj.supabase.co/functions/v1/groq-proxy",
+        "sb_publishable_TESTKEY12345",
+    )
+    with patch("api.app.groq_pool.get_settings", return_value=fake_empty_cfg):
+        proxy_client = create_async_groq_client(api_key=None, timeout=15.0)
+        assert proxy_client is not None
+        assert str(proxy_client.base_url).rstrip("/") == "https://demo-proj.supabase.co/functions/v1/groq-proxy"
+        assert proxy_client.api_key == "sb_publishable_TESTKEY12345"
+        assert proxy_client.default_headers.get("apikey") == "sb_publishable_TESTKEY12345"
+        # Explicit empty string disables proxy even outside pytest.
+        assert create_async_groq_client(api_key="") is None
+
+    # 3. STEMSENSE_DISABLE_GROQ_PROXY=1 disables proxy fallback.
+    monkeypatch.setenv("STEMSENSE_DISABLE_GROQ_PROXY", "1")
+    assert get_groq_proxy_config() is None
+    with patch("api.app.groq_pool.get_settings", return_value=fake_empty_cfg):
+        assert create_async_groq_client(api_key=None) is None
+
+    # 4. Local key always prefers direct api.groq.com (zero hop overhead).
+    monkeypatch.delenv("STEMSENSE_DISABLE_GROQ_PROXY", raising=False)
+    fake_direct_cfg = Settings(GROQ_API_KEY="gsk_local_direct_key_0001", GROQ_API_KEYS="")
+    with patch("api.app.groq_pool.get_settings", return_value=fake_direct_cfg):
+        direct_client = create_async_groq_client(api_key=None, timeout=15.0)
+        assert direct_client is not None
+        assert "api.groq.com" in str(direct_client.base_url)
+        assert direct_client.api_key == "gsk_local_direct_key_0001"
+

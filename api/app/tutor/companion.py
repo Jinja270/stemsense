@@ -9,7 +9,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from groq import AsyncGroq
 from pydantic import BaseModel, Field
 
 from api.app.config import get_settings
@@ -148,8 +147,25 @@ async def ask_page_async(
     model_primary = primary_model or cfg.GROQ_TUTOR_MODEL
     model_fallback = fallback_model or cfg.GROQ_TUTOR_FALLBACK_MODEL
     resolved_key = (api_key if api_key is not None else cfg.GROQ_API_KEY).strip()
+    explicit_key_arg = "" if (api_key is not None and not resolved_key) else (resolved_key or None)
 
-    if groq_client is None and not resolved_key:
+    from api.app.groq_pool import (
+        available_keys,
+        create_async_groq_client,
+        get_configured_keys,
+        get_groq_proxy_config,
+        is_pool_rotation_error,
+        mark_key_error,
+    )
+
+    configured_keys = get_configured_keys(explicit_key=explicit_key_arg) if groq_client is None else []
+    proxy_available = (
+        groq_client is None
+        and not configured_keys
+        and explicit_key_arg != ""
+        and get_groq_proxy_config() is not None
+    )
+    if groq_client is None and not configured_keys and not proxy_available:
         msg = (
             "अभी उत्तर तैयार करने के लिए Groq API कुंजी उपलब्ध नहीं है।"
             if norm_lang == "hi"
@@ -189,19 +205,24 @@ async def ask_page_async(
         {"role": "user", "content": "\n\n".join(user_parts)},
     ]
 
-    from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
-
     models = [model_primary] + ([model_fallback] if model_fallback and model_fallback != model_primary else [])
 
     last_exc: Exception | None = None
     for model_name in models:
         if groq_client is not None:
-            clients_to_try: list[tuple[str | None, Any]] = [(None, groq_client)]
+            clients_to_try: list[tuple[str | None, Any, bool]] = [(None, groq_client, False)]
+        elif configured_keys:
+            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or configured_keys
+            clients_to_try = [
+                (k, c, True)
+                for k in pool_keys
+                if (c := create_async_groq_client(api_key=k, timeout=timeout_s)) is not None
+            ]
         else:
-            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or [resolved_key]
-            clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=timeout_s)) for k in pool_keys]
+            proxy_client = create_async_groq_client(api_key=explicit_key_arg, timeout=timeout_s)
+            clients_to_try = [(None, proxy_client, True)] if proxy_client is not None else []
 
-        for cur_key, client in clients_to_try:
+        for cur_key, client, owns_client in clients_to_try:
             try:
                 kwargs: dict[str, Any] = {
                     "model": model_name,
@@ -234,6 +255,12 @@ async def ask_page_async(
                     continue
                 logger.warning("Ask tutor model %s failed (%s); trying fallback.", model_name, exc)
                 break
+            finally:
+                if owns_client and hasattr(client, "close"):
+                    try:
+                        await client.close()
+                    except Exception:  # noqa: BLE001
+                        pass
 
     logger.warning("All ask tutor models failed (%s).", last_exc)
     msg = (
@@ -265,8 +292,25 @@ async def generate_quiz_async(
     model_primary = primary_model or cfg.GROQ_TUTOR_MODEL
     model_fallback = fallback_model or cfg.GROQ_TUTOR_FALLBACK_MODEL
     resolved_key = (api_key if api_key is not None else cfg.GROQ_API_KEY).strip()
+    explicit_key_arg = "" if (api_key is not None and not resolved_key) else (resolved_key or None)
 
-    if groq_client is None and not resolved_key:
+    from api.app.groq_pool import (
+        available_keys,
+        create_async_groq_client,
+        get_configured_keys,
+        get_groq_proxy_config,
+        is_pool_rotation_error,
+        mark_key_error,
+    )
+
+    configured_keys = get_configured_keys(explicit_key=explicit_key_arg) if groq_client is None else []
+    proxy_available = (
+        groq_client is None
+        and not configured_keys
+        and explicit_key_arg != ""
+        and get_groq_proxy_config() is not None
+    )
+    if groq_client is None and not configured_keys and not proxy_available:
         return QuizResult(questions=[], model="fallback", lang=norm_lang, fallback=True)
 
     lang_rule = (
@@ -291,19 +335,24 @@ async def generate_quiz_async(
         {"role": "user", "content": f"Active textbook page:\n{clean_ctx[:4000]}"},
     ]
 
-    from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
-
     models = [model_primary] + ([model_fallback] if model_fallback and model_fallback != model_primary else [])
 
     last_exc: Exception | None = None
     for model_name in models:
         if groq_client is not None:
-            clients_to_try: list[tuple[str | None, Any]] = [(None, groq_client)]
+            clients_to_try: list[tuple[str | None, Any, bool]] = [(None, groq_client, False)]
+        elif configured_keys:
+            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or configured_keys
+            clients_to_try = [
+                (k, c, True)
+                for k in pool_keys
+                if (c := create_async_groq_client(api_key=k, timeout=timeout_s)) is not None
+            ]
         else:
-            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or [resolved_key]
-            clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=timeout_s)) for k in pool_keys]
+            proxy_client = create_async_groq_client(api_key=explicit_key_arg, timeout=timeout_s)
+            clients_to_try = [(None, proxy_client, True)] if proxy_client is not None else []
 
-        for cur_key, client in clients_to_try:
+        for cur_key, client, owns_client in clients_to_try:
             try:
                 kwargs: dict[str, Any] = {
                     "model": model_name,
@@ -348,6 +397,12 @@ async def generate_quiz_async(
                     continue
                 logger.warning("Quiz tutor model %s failed (%s); trying fallback.", model_name, exc)
                 break
+            finally:
+                if owns_client and hasattr(client, "close"):
+                    try:
+                        await client.close()
+                    except Exception:  # noqa: BLE001
+                        pass
 
     logger.warning("All quiz tutor models failed (%s).", last_exc)
     return QuizResult(questions=[], model="fallback", lang=norm_lang, fallback=True)
@@ -405,8 +460,25 @@ async def generate_study_notes_async(
     model_primary = primary_model or cfg.GROQ_TUTOR_MODEL
     model_fallback = fallback_model or cfg.GROQ_TUTOR_FALLBACK_MODEL
     resolved_key = (api_key if api_key is not None else cfg.GROQ_API_KEY).strip()
+    explicit_key_arg = "" if (api_key is not None and not resolved_key) else (resolved_key or None)
 
-    if groq_client is None and not resolved_key:
+    from api.app.groq_pool import (
+        available_keys,
+        create_async_groq_client,
+        get_configured_keys,
+        get_groq_proxy_config,
+        is_pool_rotation_error,
+        mark_key_error,
+    )
+
+    configured_keys = get_configured_keys(explicit_key=explicit_key_arg) if groq_client is None else []
+    proxy_available = (
+        groq_client is None
+        and not configured_keys
+        and explicit_key_arg != ""
+        and get_groq_proxy_config() is not None
+    )
+    if groq_client is None and not configured_keys and not proxy_available:
         return _deterministic_study_notes(
             section_title=section_title,
             textbook_context=textbook_context,
@@ -431,17 +503,22 @@ async def generate_study_notes_async(
         {"role": "user", "content": user_content},
     ]
 
-    from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
-
     models = [model_primary] + ([model_fallback] if model_fallback and model_fallback != model_primary else [])
     for model_name in models:
         if groq_client is not None:
-            clients_to_try: list[tuple[str | None, Any]] = [(None, groq_client)]
+            clients_to_try: list[tuple[str | None, Any, bool]] = [(None, groq_client, False)]
+        elif configured_keys:
+            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or configured_keys
+            clients_to_try = [
+                (k, c, True)
+                for k in pool_keys
+                if (c := create_async_groq_client(api_key=k, timeout=timeout_s)) is not None
+            ]
         else:
-            pool_keys = available_keys(model_name, explicit_key=resolved_key or None) or [resolved_key]
-            clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=timeout_s)) for k in pool_keys]
+            proxy_client = create_async_groq_client(api_key=explicit_key_arg, timeout=timeout_s)
+            clients_to_try = [(None, proxy_client, True)] if proxy_client is not None else []
 
-        for cur_key, client in clients_to_try:
+        for cur_key, client, owns_client in clients_to_try:
             try:
                 kwargs: dict[str, Any] = {
                     "model": model_name,
@@ -478,6 +555,12 @@ async def generate_study_notes_async(
                     continue
                 logger.warning("Study notes model %s failed (%s); falling back.", model_name, exc)
                 break
+            finally:
+                if owns_client and hasattr(client, "close"):
+                    try:
+                        await client.close()
+                    except Exception:  # noqa: BLE001
+                        pass
 
     return _deterministic_study_notes(
         section_title=section_title,

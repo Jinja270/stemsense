@@ -245,7 +245,7 @@ export function ReaderDock({
           </div>
 
           {/* Voice, speed & auto-pause controls */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full lg:w-auto">
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 w-full lg:w-auto min-w-0">
             {onStudyLangChange && (
               <select
                 aria-label="Study & voice language"

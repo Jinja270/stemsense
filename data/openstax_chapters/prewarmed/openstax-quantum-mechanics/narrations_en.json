@@ -1,0 +1,264 @@
+{
+  "sample_id": "openstax-quantum-mechanics",
+  "lang": "en",
+  "style": "teach",
+  "model": "openai/gpt-oss-120b",
+  "cache_schema_version": 6,
+  "fallback_count": 0,
+  "readable_blocks": 14,
+  "tour_steps_total": 0,
+  "page_cache_key": "page-c875d51f022f37402e0f73a6117b2521",
+  "page_cache_entry": {
+    "model": "openai/gpt-oss-120b",
+    "lang": "en",
+    "style": "teach",
+    "blocks": {
+      "blk_p001_r01": {
+        "narration": "The first excited state is the quantum level just above the ground state, where the particle occupies the next higher standing wave pattern.",
+        "key_concept": "first excited quantum level",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r02": {
+        "narration": "The energy of the emitted photon corresponds to the difference between that excited level and the ground state, released as electromagnetic radiation.",
+        "key_concept": "photon energy from transition",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r04": {
+        "narration": "Frequency equals the photon energy divided by Planck’s constant, giving f equals 6.15 mega‑electronvolts over 4.14 × 10⁻²¹ MeV·s, which evaluates to 1.49 × 10²¹ hertz.",
+        "key_concept": "photon frequency calculation",
+        "glossary": [
+          {
+            "term": "frequency",
+            "simple_meaning": "how many wave cycles occur each second"
+          }
+        ],
+        "tour_steps": []
+      },
+      "blk_p001_r06": {
+        "narration": "That frequency lies in the gamma‑ray range, and the photon’s energy is roughly ten million times larger than a typical visible‑light photon.",
+        "key_concept": "gamma‑ray photon energy",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r07": {
+        "narration": "The expectation value of the position for a particle in a box is given by the integral of the wavefunction multiplied by x over the box length.",
+        "key_concept": "position expectation value formula",
+        "glossary": [
+          {
+            "term": "expectation value",
+            "simple_meaning": "average result of many measurements of a quantity"
+          }
+        ],
+        "tour_steps": []
+      },
+      "blk_p001_r08": {
+        "narration": "Carrying out the integral yields ⟨x⟩ = L⁄2, meaning the average location sits exactly at the box’s midpoint.",
+        "key_concept": "average position at box centre",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r09": {
+        "narration": "We can also find the expectation value of the momentum, representing the average momentum of many identically prepared particles in that state.",
+        "key_concept": "momentum expectation value",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r10": {
+        "narration": "Evaluating the momentum integral with the particle‑in‑a‑box wavefunction leads to ⟨p⟩ = 0, so the average momentum vanishes.",
+        "key_concept": "zero average momentum",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r11": {
+        "narration": "Thus, for a definite‑energy state the particle’s average position lies at the centre while its average momentum is zero, just as a classical particle at rest would behave.",
+        "key_concept": "classical‑like averages in quantum state",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r12": {
+        "narration": "The energy expectation value equals the quantized energy level Eₙ = n²π²ħ²⁄(2m), showing how energy scales with the square of the quantum number.",
+        "key_concept": "quantized energy formula",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r13": {
+        "narration": "Because the standing‑wave state has a definite energy, any measurement will return one of these allowed energy values.",
+        "key_concept": "energy eigenstate measurement",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r14": {
+        "narration": "Bohr’s correspondence principle states that for large quantum numbers quantum predictions converge to classical results, illustrated here by plotting the probability density distribution.",
+        "key_concept": "correspondence principle illustration",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r15": {
+        "narration": "The probability density is |ψₙ(x)|² = (2⁄L) sin²(nπx⁄L), describing where the particle is likely to be found inside the box.",
+        "key_concept": "probability density of particle in box",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r16": {
+        "narration": "Figure 7.12 compares these distributions for the ground, first excited, and a highly excited state, showing the ground‑state peak at the box centre.",
+        "key_concept": "probability distribution shapes across states",
+        "glossary": [],
+        "tour_steps": []
+      }
+    }
+  },
+  "block_entries": {
+    "25a9e85c29d30f668b138413c2425e04": {
+      "block_id": "blk_p001_r01",
+      "narration": "The first excited state is the quantum level just above the ground state, where the particle occupies the next higher standing wave pattern.",
+      "key_concept": "first excited quantum level",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "79e397ab0a2c85e4d1189b17e414dbf8": {
+      "block_id": "blk_p001_r02",
+      "narration": "The energy of the emitted photon corresponds to the difference between that excited level and the ground state, released as electromagnetic radiation.",
+      "key_concept": "photon energy from transition",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "10556b1083c5dbd42e91fc518fc4659a": {
+      "block_id": "blk_p001_r04",
+      "narration": "Frequency equals the photon energy divided by Planck’s constant, giving f equals 6.15 mega‑electronvolts over 4.14 × 10⁻²¹ MeV·s, which evaluates to 1.49 × 10²¹ hertz.",
+      "key_concept": "photon frequency calculation",
+      "glossary": [
+        {
+          "term": "frequency",
+          "simple_meaning": "how many wave cycles occur each second"
+        }
+      ],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "080ef0ccfeb465122807094812d3c343": {
+      "block_id": "blk_p001_r06",
+      "narration": "That frequency lies in the gamma‑ray range, and the photon’s energy is roughly ten million times larger than a typical visible‑light photon.",
+      "key_concept": "gamma‑ray photon energy",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "224cbc988139fe2d3e5c6610b0c10653": {
+      "block_id": "blk_p001_r07",
+      "narration": "The expectation value of the position for a particle in a box is given by the integral of the wavefunction multiplied by x over the box length.",
+      "key_concept": "position expectation value formula",
+      "glossary": [
+        {
+          "term": "expectation value",
+          "simple_meaning": "average result of many measurements of a quantity"
+        }
+      ],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "b52634bcda0005bfc5c2085a0049ca68": {
+      "block_id": "blk_p001_r08",
+      "narration": "Carrying out the integral yields ⟨x⟩ = L⁄2, meaning the average location sits exactly at the box’s midpoint.",
+      "key_concept": "average position at box centre",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "0a2c5da2ab8ca4678a22430462b3ab7e": {
+      "block_id": "blk_p001_r09",
+      "narration": "We can also find the expectation value of the momentum, representing the average momentum of many identically prepared particles in that state.",
+      "key_concept": "momentum expectation value",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "071020f5df6e4ab78d3d8776383e4db6": {
+      "block_id": "blk_p001_r10",
+      "narration": "Evaluating the momentum integral with the particle‑in‑a‑box wavefunction leads to ⟨p⟩ = 0, so the average momentum vanishes.",
+      "key_concept": "zero average momentum",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "aaaeb30721d0dfdc54e59fe5464c634c": {
+      "block_id": "blk_p001_r11",
+      "narration": "Thus, for a definite‑energy state the particle’s average position lies at the centre while its average momentum is zero, just as a classical particle at rest would behave.",
+      "key_concept": "classical‑like averages in quantum state",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "93c7703835c99dfdb6aa90b8567120ac": {
+      "block_id": "blk_p001_r12",
+      "narration": "The energy expectation value equals the quantized energy level Eₙ = n²π²ħ²⁄(2m), showing how energy scales with the square of the quantum number.",
+      "key_concept": "quantized energy formula",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "3c890df5b54834df4192a445d98deae2": {
+      "block_id": "blk_p001_r13",
+      "narration": "Because the standing‑wave state has a definite energy, any measurement will return one of these allowed energy values.",
+      "key_concept": "energy eigenstate measurement",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "653064e45f5de236cbf0490f0454d862": {
+      "block_id": "blk_p001_r14",
+      "narration": "Bohr’s correspondence principle states that for large quantum numbers quantum predictions converge to classical results, illustrated here by plotting the probability density distribution.",
+      "key_concept": "correspondence principle illustration",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "835b257452962f312bd35114595332b5": {
+      "block_id": "blk_p001_r15",
+      "narration": "The probability density is |ψₙ(x)|² = (2⁄L) sin²(nπx⁄L), describing where the particle is likely to be found inside the box.",
+      "key_concept": "probability density of particle in box",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "b5805a9da03171f29f034d80ee012427": {
+      "block_id": "blk_p001_r16",
+      "narration": "Figure 7.12 compares these distributions for the ground, first excited, and a highly excited state, showing the ground‑state peak at the box centre.",
+      "key_concept": "probability distribution shapes across states",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    }
+  }
+}

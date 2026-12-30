@@ -1,0 +1,152 @@
+{
+  "sample_id": "openstax-wave-optics",
+  "lang": "en",
+  "style": "teach",
+  "model": "openai/gpt-oss-120b",
+  "cache_schema_version": 6,
+  "fallback_count": 0,
+  "readable_blocks": 5,
+  "tour_steps_total": 4,
+  "page_cache_key": "page-8281126bd0ac1a1b8ffa9a1c93d7d92c",
+  "page_cache_entry": {
+    "model": "openai/gpt-oss-120b",
+    "lang": "en",
+    "style": "teach",
+    "blocks": {
+      "blk_p001_r01": {
+        "narration": "Wavelets emerging from each slit travel forward and form a pattern that we see on the screen behind them. The overlapping ripples create bright and dark bands where the waves reinforce or cancel each other.",
+        "key_concept": "Interference pattern from slit wavelets",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r02": {
+        "narration": "A point source that emits a single colour of light is called monochromatic, so every secondary Huygens wavelet it launches shares the same frequency. Because the two slits are equally distant from that source, the wavelets arrive with zero phase difference and identical amplitude; they are therefore coherent, meaning their phases stay locked together. Incoherent light would have random phase offsets, as when two independent lamps illuminate the slits.",
+        "key_concept": "Coherent versus incoherent waves",
+        "glossary": [
+          {
+            "term": "coherent",
+            "simple_meaning": "waves whose phases stay fixed relative to each other"
+          },
+          {
+            "term": "monochromatic",
+            "simple_meaning": "light of a single wavelength"
+          }
+        ],
+        "tour_steps": []
+      },
+      "blk_p001_r03": {
+        "narration": "Young originally used sunlight, which contains many wavelengths, so each colour produced its own overlapping set of bright and dark lines, making the overall picture messy. To isolate the principle, we imagine a single‑colour beam—monochromatic light—so that only one interference pattern appears, as illustrated in Figure 3.4.",
+        "key_concept": "Using monochromatic light clarifies double‑slit interference",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r04": {
+        "narration": "Picture a standard graph paper rectangle, wider than it is tall. A thin solid line runs horizontally across the middle as the x‑axis, and a vertical line through the centre serves as the y‑axis. Three sinusoidal curves run left to right: a blue wave labeled ‘Wave 1’, a red wave labeled ‘Wave 2’, and a black curve labeled ‘Resultant’ that sits exactly on top of the sum of the first two. In the constructive case the two coloured waves line up, so the black curve reaches twice the height of each; in the destructive case they are opposite, so the black curve flattens to zero.",
+        "key_concept": "Superposition of two sinusoidal waves",
+        "glossary": [],
+        "tour_steps": [
+          {
+            "title": "Draw axes",
+            "narration": "Start with a wide rectangle. Sketch a thin horizontal line across the centre for the x‑axis and a vertical line through the middle for the y‑axis, forming a plus sign."
+          },
+          {
+            "title": "Add Wave 1",
+            "narration": "From the left edge, draw a smooth blue sinusoid that rises to a peak at the centre, then dips to a trough at the right edge, labeling it ‘Wave 1’."
+          },
+          {
+            "title": "Add Wave 2",
+            "narration": "Below the blue curve, draw a red sinusoid of the same shape and wavelength, labeling it ‘Wave 2’."
+          },
+          {
+            "title": "Resultant curve",
+            "narration": "Overlay a black sinusoid that follows the point‑by‑point sum of the blue and red curves; where they match it peaks at double height, where they oppose it stays flat."
+          }
+        ]
+      },
+      "blk_p001_r05": {
+        "narration": "Each narrow slit becomes a new source of coherent semicircular wavefronts that spread outward. Where the crests from the two sources line up, the light adds to a bright fringe; where a crest meets a trough, they cancel, giving a dark fringe. These bright and dark bands travel away from the slits at specific angles that depend on the light’s wavelength and the slit separation, and the pattern becomes visible only after the light reaches a screen and enters our eyes.",
+        "key_concept": "Semicircular wavefronts produce angular interference fringes",
+        "glossary": [],
+        "tour_steps": []
+      }
+    }
+  },
+  "block_entries": {
+    "01b7744fb5905d250898e8336d0a4a18": {
+      "block_id": "blk_p001_r01",
+      "narration": "Wavelets emerging from each slit travel forward and form a pattern that we see on the screen behind them. The overlapping ripples create bright and dark bands where the waves reinforce or cancel each other.",
+      "key_concept": "Interference pattern from slit wavelets",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "0c6594772caced2d2c821052cb16df52": {
+      "block_id": "blk_p001_r02",
+      "narration": "A point source that emits a single colour of light is called monochromatic, so every secondary Huygens wavelet it launches shares the same frequency. Because the two slits are equally distant from that source, the wavelets arrive with zero phase difference and identical amplitude; they are therefore coherent, meaning their phases stay locked together. Incoherent light would have random phase offsets, as when two independent lamps illuminate the slits.",
+      "key_concept": "Coherent versus incoherent waves",
+      "glossary": [
+        {
+          "term": "coherent",
+          "simple_meaning": "waves whose phases stay fixed relative to each other"
+        },
+        {
+          "term": "monochromatic",
+          "simple_meaning": "light of a single wavelength"
+        }
+      ],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "7e915b97150490f1985e6cc9207f18d2": {
+      "block_id": "blk_p001_r03",
+      "narration": "Young originally used sunlight, which contains many wavelengths, so each colour produced its own overlapping set of bright and dark lines, making the overall picture messy. To isolate the principle, we imagine a single‑colour beam—monochromatic light—so that only one interference pattern appears, as illustrated in Figure 3.4.",
+      "key_concept": "Using monochromatic light clarifies double‑slit interference",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "4836d3ae5c8fe0555d48bdfc0d3caed1": {
+      "block_id": "blk_p001_r04",
+      "narration": "Picture a standard graph paper rectangle, wider than it is tall. A thin solid line runs horizontally across the middle as the x‑axis, and a vertical line through the centre serves as the y‑axis. Three sinusoidal curves run left to right: a blue wave labeled ‘Wave 1’, a red wave labeled ‘Wave 2’, and a black curve labeled ‘Resultant’ that sits exactly on top of the sum of the first two. In the constructive case the two coloured waves line up, so the black curve reaches twice the height of each; in the destructive case they are opposite, so the black curve flattens to zero.",
+      "key_concept": "Superposition of two sinusoidal waves",
+      "glossary": [],
+      "tour_steps": [
+        {
+          "title": "Draw axes",
+          "narration": "Start with a wide rectangle. Sketch a thin horizontal line across the centre for the x‑axis and a vertical line through the middle for the y‑axis, forming a plus sign."
+        },
+        {
+          "title": "Add Wave 1",
+          "narration": "From the left edge, draw a smooth blue sinusoid that rises to a peak at the centre, then dips to a trough at the right edge, labeling it ‘Wave 1’."
+        },
+        {
+          "title": "Add Wave 2",
+          "narration": "Below the blue curve, draw a red sinusoid of the same shape and wavelength, labeling it ‘Wave 2’."
+        },
+        {
+          "title": "Resultant curve",
+          "narration": "Overlay a black sinusoid that follows the point‑by‑point sum of the blue and red curves; where they match it peaks at double height, where they oppose it stays flat."
+        }
+      ],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "862ac3ad8365ea91ecca564d50982996": {
+      "block_id": "blk_p001_r05",
+      "narration": "Each narrow slit becomes a new source of coherent semicircular wavefronts that spread outward. Where the crests from the two sources line up, the light adds to a bright fringe; where a crest meets a trough, they cancel, giving a dark fringe. These bright and dark bands travel away from the slits at specific angles that depend on the light’s wavelength and the slit separation, and the pattern becomes visible only after the light reaches a screen and enters our eyes.",
+      "key_concept": "Semicircular wavefronts produce angular interference fringes",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    }
+  }
+}

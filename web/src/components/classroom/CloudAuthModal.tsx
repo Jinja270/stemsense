@@ -9,6 +9,7 @@ import {
   getCurrentCloudProfile,
   getPendingCloudSyncCount,
   signInCloudAccount,
+  signInDemoAccount,
   signOutCloudAccount,
   signUpCloudAccount,
 } from "@/lib/cloudSync";
@@ -40,9 +41,14 @@ export function CloudAuthButton({
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"teacher" | "student">(defaultRole);
   const [busy, setBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRole(defaultRole);
+  }, [defaultRole]);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
@@ -178,6 +184,54 @@ export function CloudAuthButton({
             : "Authentication failed."
       );
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDemoSignIn = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const targetRole = role;
+    setBusy(true);
+    setDemoBusy(true);
+    announceToScreenReader(
+      targetRole === "teacher"
+        ? isHi
+          ? "शिक्षक डेमो खाते में साइन इन किया जा रहा है..."
+          : "Signing into demo teacher account..."
+        : isHi
+          ? "छात्र डेमो खाते में साइन इन किया जा रहा है..."
+          : "Signing into demo student account...",
+      "polite"
+    );
+    try {
+      const p = await signInDemoAccount(targetRole);
+      setProfile(p);
+      onAuthChange?.(p);
+      announceToScreenReader(
+        targetRole === "teacher"
+          ? isHi
+            ? "शिक्षक डेमो खाते में साइन इन सफल।"
+            : "Signed in to demo teacher account."
+          : isHi
+            ? "छात्र डेमो खाते में साइन इन सफल।"
+            : "Signed in to demo student account.",
+        "polite"
+      );
+      setModalOpen(false);
+      setPassword("");
+      setPendingCount(getPendingCloudSyncCount());
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isHi
+            ? "डेमो खाता साइन इन विफल।"
+            : "Demo account sign in failed.";
+      setErrorMsg(msg);
+      announceToScreenReader(msg, "assertive");
+    } finally {
+      setDemoBusy(false);
       setBusy(false);
     }
   };
@@ -484,7 +538,7 @@ export function CloudAuthButton({
                 disabled={busy}
                 className="w-full lms-control px-4 py-2.5 text-sm font-bold bg-[var(--accent)] text-[var(--accent-ink)] disabled:opacity-60 cursor-pointer"
               >
-                {busy
+                {busy && !demoBusy
                   ? isHi
                     ? "कृपया प्रतीक्षा करें..."
                     : "Please wait..."
@@ -495,6 +549,36 @@ export function CloudAuthButton({
                     : isHi
                       ? "खाता बनाएँ"
                       : "Create Account"}
+              </button>
+
+              <div className="flex items-center gap-2 py-0.5" aria-hidden="true">
+                <span className="h-px flex-1 bg-[var(--border-subtle)]" />
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
+                  {isHi ? "या" : "or"}
+                </span>
+                <span className="h-px flex-1 bg-[var(--border-subtle)]" />
+              </div>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleDemoSignIn()}
+                className="w-full min-h-10 lms-control px-3 py-2.5 text-sm font-bold border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] transition-colors inline-flex flex-wrap items-center justify-center gap-1.5 text-center leading-snug disabled:opacity-60 cursor-pointer"
+              >
+                <LogIn className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                <span>
+                  {demoBusy
+                    ? isHi
+                      ? "डेमो में साइन इन हो रहा है..."
+                      : "Signing in to demo..."
+                    : role === "teacher"
+                      ? isHi
+                        ? "शिक्षक डेमो खाता आज़माएँ"
+                        : "Try Demo Teacher Account"
+                      : isHi
+                        ? "छात्र डेमो खाता आज़माएँ"
+                        : "Try Demo Student Account"}
+                </span>
               </button>
 
               <button

@@ -1,0 +1,202 @@
+{
+  "sample_id": "openstax-dc-circuits",
+  "lang": "en",
+  "style": "teach",
+  "model": "openai/gpt-oss-120b",
+  "cache_schema_version": 6,
+  "fallback_count": 0,
+  "readable_blocks": 6,
+  "tour_steps_total": 9,
+  "page_cache_key": "page-4531feefeabba0548a28b1470cfe94e4",
+  "page_cache_entry": {
+    "model": "openai/gpt-oss-120b",
+    "lang": "en",
+    "style": "teach",
+    "blocks": {
+      "blk_p001_r01": {
+        "narration": "Picture a small circle at the center of a page representing a junction. From the left side, a red arrow labeled I₁ points right into the center at the 9 o'clock position. Slightly lower, another red arrow I₂ comes from the 7:30 direction heading up‑right into the center. From the lower right, I₃ exits the center toward the 4:30 position. Directly right, I₄ points left into the center at 3 o'clock. From the upper right, I₅ heads down‑left into the center at 1:30. Finally, a vertical arrow I₆ rises from the top at 12 o'clock, exiting the center upward.",
+        "key_concept": "Current entering a junction equals current leaving",
+        "glossary": [
+          {
+            "term": "junction",
+            "simple_meaning": "a point where multiple wires meet"
+          }
+        ],
+        "tour_steps": [
+          {
+            "title": "draw central dot",
+            "narration": "Start with a tiny solid dot in the middle of your mental page; this is the junction where all wires converge."
+          },
+          {
+            "title": "add entering arrows",
+            "narration": "From the left, draw a short horizontal arrow pointing toward the dot and label it I₁; then from the lower left, draw an arrow angled up‑right and label I₂."
+          },
+          {
+            "title": "add exiting arrows",
+            "narration": "From the dot, extend an arrow down‑right labeled I₃, and another vertical arrow pointing up labeled I₆. Also draw a left‑pointing arrow from the right side labeled I₄ and a down‑left arrow from the upper right labeled I₅."
+          },
+          {
+            "title": "state conservation",
+            "narration": "Now you can see that the sum of the arrows entering the dot equals the sum of those leaving, illustrating charge conservation."
+          }
+        ]
+      },
+      "blk_p001_r02": {
+        "narration": "Imagine the same junction as a plumbing fitting where water pipes meet. If the wires become pipes and the water is incompressible, the amount of water flowing in must match the amount flowing out, just like electrical current at the junction.",
+        "key_concept": "Electrical current analogous to incompressible fluid flow",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r04": {
+        "narration": "The loop rule says that around any closed circuit the algebraic sum of voltage changes is zero. In other words, the energy supplied by batteries must be fully accounted for by drops across resistors, because no energy can magically appear or disappear inside the loop.",
+        "key_concept": "Sum of potential differences around a closed loop equals zero",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r05": {
+        "narration": "Picture a rectangular loop traced clockwise. At the top left corner sits point a, a solid teal dot. From a, a vertical wire rises to the negative terminal of a 12‑volt battery, then the positive terminal connects to a horizontal resistor R1. Continue right to point b, another teal dot, where R1 meets the left side of resistor R2. Move down to point c, the bottom‑right dot, where R2 meets resistor R3 on its right side. Finally go left to point d, the bottom‑left dot, where R3 meets the left vertical wire that returns to point a, completing the loop.",
+        "key_concept": "Simple series loop for applying Kirchhoff's loop rule",
+        "glossary": [],
+        "tour_steps": [
+          {
+            "title": "draw rectangle",
+            "narration": "Begin with a wide rectangle, corners labeled a (top left), b (top right), c (bottom right), and d (bottom left)."
+          },
+          {
+            "title": "place battery",
+            "narration": "Along the left side between a and d, draw a short vertical line for the battery, marking its negative end near a and positive end near d, labeled V = 12 V."
+          },
+          {
+            "title": "add resistors",
+            "narration": "From the positive terminal, draw a horizontal resistor R1 to point b; from b continue down a second resistor R2 to point c; from c draw a third resistor R3 back to point d."
+          },
+          {
+            "title": "close loop",
+            "narration": "Connect d back up to a with a straight wire, completing the closed path."
+          },
+          {
+            "title": "apply loop rule",
+            "narration": "Now you can mentally sum the voltage rise across the battery and the drops across R1, R2, and R3; they must total zero."
+          }
+        ]
+      },
+      "blk_p001_r06": {
+        "narration": "Starting at point a, you add the battery’s 12‑volt rise, then subtract the drop across R1 as you move to b. From b to c you subtract the drop across R2, and from c to d you subtract the drop across R3. The final leg from d back to a contains only wire, so no voltage change occurs, leaving the total sum at zero.",
+        "key_concept": "Voltage contributions around loop abcda sum to zero",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r07": {
+        "narration": "Visualize a graph where the horizontal axis represents position along the loop and the vertical axis shows voltage. As you travel across the battery, the plot steps upward by 12 V; each resistor causes a linear downward slope proportional to its resistance, while the wire sections stay flat because they have negligible resistance.",
+        "key_concept": "Voltage graph reflects rises at sources and drops across resistors",
+        "glossary": [],
+        "tour_steps": []
+      }
+    }
+  },
+  "block_entries": {
+    "7bb4860eb60ebf611029722460925705": {
+      "block_id": "blk_p001_r01",
+      "narration": "Picture a small circle at the center of a page representing a junction. From the left side, a red arrow labeled I₁ points right into the center at the 9 o'clock position. Slightly lower, another red arrow I₂ comes from the 7:30 direction heading up‑right into the center. From the lower right, I₃ exits the center toward the 4:30 position. Directly right, I₄ points left into the center at 3 o'clock. From the upper right, I₅ heads down‑left into the center at 1:30. Finally, a vertical arrow I₆ rises from the top at 12 o'clock, exiting the center upward.",
+      "key_concept": "Current entering a junction equals current leaving",
+      "glossary": [
+        {
+          "term": "junction",
+          "simple_meaning": "a point where multiple wires meet"
+        }
+      ],
+      "tour_steps": [
+        {
+          "title": "draw central dot",
+          "narration": "Start with a tiny solid dot in the middle of your mental page; this is the junction where all wires converge."
+        },
+        {
+          "title": "add entering arrows",
+          "narration": "From the left, draw a short horizontal arrow pointing toward the dot and label it I₁; then from the lower left, draw an arrow angled up‑right and label I₂."
+        },
+        {
+          "title": "add exiting arrows",
+          "narration": "From the dot, extend an arrow down‑right labeled I₃, and another vertical arrow pointing up labeled I₆. Also draw a left‑pointing arrow from the right side labeled I₄ and a down‑left arrow from the upper right labeled I₅."
+        },
+        {
+          "title": "state conservation",
+          "narration": "Now you can see that the sum of the arrows entering the dot equals the sum of those leaving, illustrating charge conservation."
+        }
+      ],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "8625c35b9a9e2c27921692f74c26efce": {
+      "block_id": "blk_p001_r02",
+      "narration": "Imagine the same junction as a plumbing fitting where water pipes meet. If the wires become pipes and the water is incompressible, the amount of water flowing in must match the amount flowing out, just like electrical current at the junction.",
+      "key_concept": "Electrical current analogous to incompressible fluid flow",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "bae40fbca2813257846663049fe38be2": {
+      "block_id": "blk_p001_r04",
+      "narration": "The loop rule says that around any closed circuit the algebraic sum of voltage changes is zero. In other words, the energy supplied by batteries must be fully accounted for by drops across resistors, because no energy can magically appear or disappear inside the loop.",
+      "key_concept": "Sum of potential differences around a closed loop equals zero",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "f932d80ad5cd7c4bee9b6ba25d8f1c5f": {
+      "block_id": "blk_p001_r05",
+      "narration": "Picture a rectangular loop traced clockwise. At the top left corner sits point a, a solid teal dot. From a, a vertical wire rises to the negative terminal of a 12‑volt battery, then the positive terminal connects to a horizontal resistor R1. Continue right to point b, another teal dot, where R1 meets the left side of resistor R2. Move down to point c, the bottom‑right dot, where R2 meets resistor R3 on its right side. Finally go left to point d, the bottom‑left dot, where R3 meets the left vertical wire that returns to point a, completing the loop.",
+      "key_concept": "Simple series loop for applying Kirchhoff's loop rule",
+      "glossary": [],
+      "tour_steps": [
+        {
+          "title": "draw rectangle",
+          "narration": "Begin with a wide rectangle, corners labeled a (top left), b (top right), c (bottom right), and d (bottom left)."
+        },
+        {
+          "title": "place battery",
+          "narration": "Along the left side between a and d, draw a short vertical line for the battery, marking its negative end near a and positive end near d, labeled V = 12 V."
+        },
+        {
+          "title": "add resistors",
+          "narration": "From the positive terminal, draw a horizontal resistor R1 to point b; from b continue down a second resistor R2 to point c; from c draw a third resistor R3 back to point d."
+        },
+        {
+          "title": "close loop",
+          "narration": "Connect d back up to a with a straight wire, completing the closed path."
+        },
+        {
+          "title": "apply loop rule",
+          "narration": "Now you can mentally sum the voltage rise across the battery and the drops across R1, R2, and R3; they must total zero."
+        }
+      ],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "8457c6058c6ebc47215a4640508369f6": {
+      "block_id": "blk_p001_r06",
+      "narration": "Starting at point a, you add the battery’s 12‑volt rise, then subtract the drop across R1 as you move to b. From b to c you subtract the drop across R2, and from c to d you subtract the drop across R3. The final leg from d back to a contains only wire, so no voltage change occurs, leaving the total sum at zero.",
+      "key_concept": "Voltage contributions around loop abcda sum to zero",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "8c8d947accbccdbd5ea3f7b64dfc6583": {
+      "block_id": "blk_p001_r07",
+      "narration": "Visualize a graph where the horizontal axis represents position along the loop and the vertical axis shows voltage. As you travel across the battery, the plot steps upward by 12 V; each resistor causes a linear downward slope proportional to its resistance, while the wire sections stay flat because they have negligible resistance.",
+      "key_concept": "Voltage graph reflects rises at sources and drops across resistors",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    }
+  }
+}

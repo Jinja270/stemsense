@@ -674,6 +674,68 @@ def _write_page_cache(
     os.replace(tmp, target)
 
 
+def seed_tutor_cache_from_prewarmed(
+    prewarm_dir: Path | str,
+    cache_dir: Path | str = DEFAULT_TUTOR_CACHE_DIR,
+) -> int:
+    """Seed tutor page/block cache files from prewarmed narrations_{en,hi}.json if missing."""
+    src_dir = Path(prewarm_dir)
+    dst_dir = Path(cache_dir)
+    seeded = 0
+    for lang in ("en", "hi"):
+        bundle_path = src_dir / f"narrations_{lang}.json"
+        if not bundle_path.is_file():
+            continue
+        try:
+            bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(bundle, dict):
+            continue
+
+        page_key = bundle.get("page_cache_key")
+        page_entry = bundle.get("page_cache_entry")
+        if (
+            isinstance(page_key, str)
+            and page_key.startswith("page-")
+            and isinstance(page_entry, dict)
+            and isinstance(page_entry.get("blocks"), dict)
+        ):
+            target = dst_dir / f"{page_key}.json"
+            if not target.is_file():
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                tmp = dst_dir / f"{page_key}.tmp.{os.getpid()}.json"
+                tmp.write_text(json.dumps(page_entry, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, target)
+                seeded += 1
+
+        block_entries = bundle.get("block_entries")
+        if isinstance(block_entries, dict):
+            for bkey, bentry in block_entries.items():
+                if not isinstance(bkey, str) or not re.fullmatch(r"[0-9a-f]{32}", bkey):
+                    continue
+                if not isinstance(bentry, dict) or not str(bentry.get("narration") or "").strip():
+                    continue
+                target = dst_dir / f"{bkey}.json"
+                if target.is_file():
+                    continue
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                payload = {
+                    "narration": str(bentry["narration"]),
+                    "key_concept": str(bentry.get("key_concept", "")),
+                    "glossary": list(bentry.get("glossary", [])),
+                    "tour_steps": list(bentry.get("tour_steps", [])),
+                    "model": str(bentry.get("model", bundle.get("model", ""))),
+                    "lang": str(bentry.get("lang", lang)),
+                    "style": str(bentry.get("style", bundle.get("style", "teach"))),
+                }
+                tmp = dst_dir / f"{bkey}.tmp.{os.getpid()}.json"
+                tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, target)
+                seeded += 1
+    return seeded
+
+
 def _extract_page_blocks_map(parsed: dict[str, Any]) -> dict[str, dict[str, Any]]:
     raw_blocks = parsed.get("blocks")
     out: dict[str, dict[str, Any]] = {}
@@ -959,14 +1021,22 @@ async def narrate_block_async(
 
     from api.app.groq_pool import (
         available_keys,
+        create_async_groq_client,
         get_configured_keys,
+        get_groq_proxy_config,
         is_pool_rotation_error,
         mark_key_error,
     )
 
     explicit_key_arg = "" if (api_key is not None and not resolved_key) else (resolved_key or None)
     configured_keys = get_configured_keys(explicit_key=explicit_key_arg) if groq_client is None else []
-    if groq_client is None and not configured_keys:
+    proxy_available = (
+        groq_client is None
+        and not configured_keys
+        and explicit_key_arg != ""
+        and get_groq_proxy_config() is not None
+    )
+    if groq_client is None and not configured_keys and not proxy_available:
         logger.warning("No Groq API keys configured; returning deterministic fallback narration.")
         return NarrationResult(
             cache_key=cache_key,
@@ -1001,12 +1071,21 @@ async def narrate_block_async(
     for model_name in models_to_try:
         if groq_client is not None:
             clients_to_try: list[tuple[str | None, Any, bool]] = [(None, groq_client, False)]
-        else:
+        elif configured_keys:
             pool_keys = available_keys(model_name, explicit_key=resolved_key or None)
             if not pool_keys:
                 logger.warning("All Groq keys cooling down for %s; trying next model.", model_name)
                 continue
-            clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=timeout_s), True) for k in pool_keys]
+            clients_to_try = [
+                (k, c, True)
+                for k in pool_keys
+                if (c := create_async_groq_client(api_key=k, timeout=timeout_s)) is not None
+            ]
+        else:
+            proxy_client = create_async_groq_client(api_key=explicit_key_arg, timeout=timeout_s)
+            if proxy_client is None:
+                continue
+            clients_to_try = [(None, proxy_client, True)]
 
         for cur_key, client, owns_client in clients_to_try:
             try:
@@ -1250,14 +1329,22 @@ async def narrate_page_async(
 
     from api.app.groq_pool import (
         available_keys,
+        create_async_groq_client,
         get_configured_keys,
+        get_groq_proxy_config,
         is_pool_rotation_error,
         mark_key_error,
     )
 
     explicit_key_arg = "" if (api_key is not None and not resolved_key) else (resolved_key or None)
     configured_keys = get_configured_keys(explicit_key=explicit_key_arg) if groq_client is None else []
-    if groq_client is not None or configured_keys:
+    proxy_available = (
+        groq_client is None
+        and not configured_keys
+        and explicit_key_arg != ""
+        and get_groq_proxy_config() is not None
+    )
+    if groq_client is not None or configured_keys or proxy_available:
         messages = _build_page_lesson_messages(
             readable_blocks=readable_blocks,
             page_context=page_context,
@@ -1274,12 +1361,21 @@ async def narrate_page_async(
                 break
             if groq_client is not None:
                 clients_to_try: list[tuple[str | None, Any, bool]] = [(None, groq_client, False)]
-            else:
+            elif configured_keys:
                 pool_keys = available_keys(model_name, explicit_key=resolved_key or None)
                 if not pool_keys:
                     logger.warning("All Groq keys cooling down for %s; trying next model.", model_name)
                     continue
-                clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=timeout_s), True) for k in pool_keys]
+                clients_to_try = [
+                    (k, c, True)
+                    for k in pool_keys
+                    if (c := create_async_groq_client(api_key=k, timeout=timeout_s)) is not None
+                ]
+            else:
+                proxy_client = create_async_groq_client(api_key=explicit_key_arg, timeout=timeout_s)
+                if proxy_client is None:
+                    continue
+                clients_to_try = [(None, proxy_client, True)]
 
             for cur_key, client, owns_client in clients_to_try:
                 try:

@@ -1,0 +1,234 @@
+{
+  "sample_id": "openstax-chem-vsepr-phase",
+  "lang": "en",
+  "style": "teach",
+  "model": "openai/gpt-oss-120b",
+  "cache_schema_version": 6,
+  "fallback_count": 0,
+  "readable_blocks": 8,
+  "tour_steps_total": 9,
+  "page_cache_key": "page-efcf16fd20ac72c4088d56f152c63ed2",
+  "page_cache_entry": {
+    "model": "openai/gpt-oss-120b",
+    "lang": "en",
+    "style": "teach",
+    "blocks": {
+      "blk_p001_r01": {
+        "narration": "Picture a tiny three‑dimensional cross. A carbon atom sits at the exact center. From it extend four bonds: a solid vertical line straight up to a hydrogen at the 12 o’clock position, a solid diagonal line down‑left toward about 8 o’clock to another hydrogen, a horizontal dashed line to the right at 3 o’clock indicating a bond going into the page, and a solid wedge down‑right near 5 o’clock pointing out toward you. The four hydrogens form the corners of a tetrahedron around carbon.",
+        "key_concept": "Tetrahedral arrangement of methane bonds",
+        "glossary": [
+          {
+            "term": "VSEPR",
+            "simple_meaning": "Valence‑Shell Electron‑Pair Repulsion theory predicts molecular shapes from electron‑pair repulsions"
+          }
+        ],
+        "tour_steps": [
+          {
+            "title": "Place carbon",
+            "narration": "Mark a central point; this is the carbon atom that will connect to all four hydrogens."
+          },
+          {
+            "title": "Add top hydrogen",
+            "narration": "From the carbon draw a solid vertical line upward and place a hydrogen at the end, representing the bond in the plane."
+          },
+          {
+            "title": "Add lower‑left hydrogen",
+            "narration": "From the carbon draw a solid line slanting down‑left and attach a hydrogen at its tip."
+          },
+          {
+            "title": "Add dashed bond",
+            "narration": "From the carbon draw a horizontal dashed line to the right; at its end place a hydrogen, showing a bond receding into the page."
+          },
+          {
+            "title": "Add wedge bond",
+            "narration": "From the carbon draw a solid wedge slanting down‑right and put a hydrogen at its tip, indicating a bond coming out toward you."
+          }
+        ]
+      },
+      "blk_p001_r02": {
+        "narration": "Imagine three panels placed side by side. In panel (a) a nitrogen atom sits at the center of a dashed tetrahedron; four orange lobes radiate outward, the top lobe containing two black dots labeled lone pair and the three lower lobes pointing toward bond directions. Panel (b) replaces the lobes with a blue nitrogen sphere above three white hydrogen spheres forming a dashed triangular base, giving a trigonal‑pyramidal shape. Panel (c) adds curved arrows pushing down from the lone‑pair region onto the three N‑H bonds, showing the H‑N‑H angle compressed to 106.8° instead of the ideal 109.5°.",
+        "key_concept": "Lone‑pair repulsion distorts ammonia bond angles",
+        "glossary": [],
+        "tour_steps": [
+          {
+            "title": "Draw tetrahedral electron‑pair diagram",
+            "narration": "Start with a central nitrogen point inside a faint dashed tetrahedron; draw four orange lobes extending outward, one upward and three downward."
+          },
+          {
+            "title": "Mark lone pair",
+            "narration": "Inside the top orange lobe place two black dots and label them lone pair, indicating a non‑bonding electron region."
+          },
+          {
+            "title": "Show molecular shape",
+            "narration": "Next to the first panel, sketch a blue nitrogen sphere above three white hydrogen spheres arranged in a dashed triangle, forming a trigonal pyramid."
+          },
+          {
+            "title": "Add distortion arrows",
+            "narration": "Finally, draw curved arrows from the lone‑pair region down toward each N‑H bond and note the angle reduced to 106.8 degrees."
+          }
+        ]
+      },
+      "blk_p001_r03": {
+        "narration": "The ammonia diagram illustrates that small deviations from ideal angles arise because different electron‑density regions repel each other with varying strength. VSEPR theory captures these shifts by ranking repulsions and the space each type of electron pair occupies, then predicting the resulting geometry.",
+        "key_concept": "VSEPR links repulsion strength to bond‑angle distortions",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r04": {
+        "narration": "The hierarchy of repulsions reads: lone‑pair–lone‑pair greater than lone‑pair–bonding‑pair, which in turn exceeds bonding‑pair–bonding‑pair repulsion.",
+        "key_concept": "Order of electron‑pair repulsions",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r05": {
+        "narration": "Because stronger repulsions occupy more space, a lone pair spreads out more than a triple bond, which spreads more than a double bond, and so on. This ordering determines how much region each electron group claims around the central atom.",
+        "key_concept": "Space occupied follows repulsion strength",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r06": {
+        "narration": "Thus the size ranking is: lone pair larger than triple bond, which is larger than double bond, which exceeds single bond in spatial extent.",
+        "key_concept": "Size order of electron‑pair regions",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r07": {
+        "narration": "Formaldehyde (H₂CO) contains two single bonds and one double bond around carbon. Its basic trigonal‑planar shape would give 120° angles, but the double bond pushes its adjacent angles to about 121°, while the angle between the two single bonds shrinks slightly to 118°.",
+        "key_concept": "Double bond enlarges adjacent bond angles",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r08": {
+        "narration": "In ammonia, the three hydrogens sit not in a flat triangle but form the base of a three‑dimensional trigonal pyramid with nitrogen at the apex. Ideal tetrahedral angles of 109.5° are reduced because the lone pair repels bonding pairs more strongly, giving H‑N‑H angles a bit smaller than 109.5°.",
+        "key_concept": "Lone pair compresses H‑N‑H angles in NH₃",
+        "glossary": [],
+        "tour_steps": []
+      }
+    }
+  },
+  "block_entries": {
+    "8d7a8fbd33a83e0ba21570bb4769393b": {
+      "block_id": "blk_p001_r01",
+      "narration": "Picture a tiny three‑dimensional cross. A carbon atom sits at the exact center. From it extend four bonds: a solid vertical line straight up to a hydrogen at the 12 o’clock position, a solid diagonal line down‑left toward about 8 o’clock to another hydrogen, a horizontal dashed line to the right at 3 o’clock indicating a bond going into the page, and a solid wedge down‑right near 5 o’clock pointing out toward you. The four hydrogens form the corners of a tetrahedron around carbon.",
+      "key_concept": "Tetrahedral arrangement of methane bonds",
+      "glossary": [
+        {
+          "term": "VSEPR",
+          "simple_meaning": "Valence‑Shell Electron‑Pair Repulsion theory predicts molecular shapes from electron‑pair repulsions"
+        }
+      ],
+      "tour_steps": [
+        {
+          "title": "Place carbon",
+          "narration": "Mark a central point; this is the carbon atom that will connect to all four hydrogens."
+        },
+        {
+          "title": "Add top hydrogen",
+          "narration": "From the carbon draw a solid vertical line upward and place a hydrogen at the end, representing the bond in the plane."
+        },
+        {
+          "title": "Add lower‑left hydrogen",
+          "narration": "From the carbon draw a solid line slanting down‑left and attach a hydrogen at its tip."
+        },
+        {
+          "title": "Add dashed bond",
+          "narration": "From the carbon draw a horizontal dashed line to the right; at its end place a hydrogen, showing a bond receding into the page."
+        },
+        {
+          "title": "Add wedge bond",
+          "narration": "From the carbon draw a solid wedge slanting down‑right and put a hydrogen at its tip, indicating a bond coming out toward you."
+        }
+      ],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "729c3330d29e94dff77753497f9aaae0": {
+      "block_id": "blk_p001_r02",
+      "narration": "Imagine three panels placed side by side. In panel (a) a nitrogen atom sits at the center of a dashed tetrahedron; four orange lobes radiate outward, the top lobe containing two black dots labeled lone pair and the three lower lobes pointing toward bond directions. Panel (b) replaces the lobes with a blue nitrogen sphere above three white hydrogen spheres forming a dashed triangular base, giving a trigonal‑pyramidal shape. Panel (c) adds curved arrows pushing down from the lone‑pair region onto the three N‑H bonds, showing the H‑N‑H angle compressed to 106.8° instead of the ideal 109.5°.",
+      "key_concept": "Lone‑pair repulsion distorts ammonia bond angles",
+      "glossary": [],
+      "tour_steps": [
+        {
+          "title": "Draw tetrahedral electron‑pair diagram",
+          "narration": "Start with a central nitrogen point inside a faint dashed tetrahedron; draw four orange lobes extending outward, one upward and three downward."
+        },
+        {
+          "title": "Mark lone pair",
+          "narration": "Inside the top orange lobe place two black dots and label them lone pair, indicating a non‑bonding electron region."
+        },
+        {
+          "title": "Show molecular shape",
+          "narration": "Next to the first panel, sketch a blue nitrogen sphere above three white hydrogen spheres arranged in a dashed triangle, forming a trigonal pyramid."
+        },
+        {
+          "title": "Add distortion arrows",
+          "narration": "Finally, draw curved arrows from the lone‑pair region down toward each N‑H bond and note the angle reduced to 106.8 degrees."
+        }
+      ],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "1c6864744a914d75e2812057b2746011": {
+      "block_id": "blk_p001_r03",
+      "narration": "The ammonia diagram illustrates that small deviations from ideal angles arise because different electron‑density regions repel each other with varying strength. VSEPR theory captures these shifts by ranking repulsions and the space each type of electron pair occupies, then predicting the resulting geometry.",
+      "key_concept": "VSEPR links repulsion strength to bond‑angle distortions",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "1807d18205e47fdb89c95d00b02cb29a": {
+      "block_id": "blk_p001_r04",
+      "narration": "The hierarchy of repulsions reads: lone‑pair–lone‑pair greater than lone‑pair–bonding‑pair, which in turn exceeds bonding‑pair–bonding‑pair repulsion.",
+      "key_concept": "Order of electron‑pair repulsions",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "30c09381ed0255e6aba646b80b80ea00": {
+      "block_id": "blk_p001_r05",
+      "narration": "Because stronger repulsions occupy more space, a lone pair spreads out more than a triple bond, which spreads more than a double bond, and so on. This ordering determines how much region each electron group claims around the central atom.",
+      "key_concept": "Space occupied follows repulsion strength",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "2ae16487350237a08daa17ed29cd84ef": {
+      "block_id": "blk_p001_r06",
+      "narration": "Thus the size ranking is: lone pair larger than triple bond, which is larger than double bond, which exceeds single bond in spatial extent.",
+      "key_concept": "Size order of electron‑pair regions",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "cbd630339ae977a0cd2ee9822703d721": {
+      "block_id": "blk_p001_r07",
+      "narration": "Formaldehyde (H₂CO) contains two single bonds and one double bond around carbon. Its basic trigonal‑planar shape would give 120° angles, but the double bond pushes its adjacent angles to about 121°, while the angle between the two single bonds shrinks slightly to 118°.",
+      "key_concept": "Double bond enlarges adjacent bond angles",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "cac695139c4f442e8e285a9d104cf24d": {
+      "block_id": "blk_p001_r08",
+      "narration": "In ammonia, the three hydrogens sit not in a flat triangle but form the base of a three‑dimensional trigonal pyramid with nitrogen at the apex. Ideal tetrahedral angles of 109.5° are reduced because the lone pair repels bonding pairs more strongly, giving H‑N‑H angles a bit smaller than 109.5°.",
+      "key_concept": "Lone pair compresses H‑N‑H angles in NH₃",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    }
+  }
+}

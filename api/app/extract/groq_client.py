@@ -200,7 +200,12 @@ class GroqClient:
     def client(self) -> Any:
         """Lazily initialize AsyncGroq when no injected client is provided."""
         if self._client is None:
-            self._client = AsyncGroq(
+            from api.app.groq_pool import create_async_groq_client
+
+            self._client = create_async_groq_client(
+                api_key=self.api_key or None,
+                timeout=30.0,
+            ) or AsyncGroq(
                 api_key=self.api_key or None,
                 max_retries=0,
                 timeout=30.0,
@@ -315,7 +320,14 @@ class GroqClient:
             response = await self._call_with_retry(_request)
             return response.choices[0].message.content or ""
 
-        from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error, parse_cooldown_seconds
+        from api.app.groq_pool import (
+            available_keys,
+            create_async_groq_client,
+            get_configured_keys,
+            is_pool_rotation_error,
+            mark_key_error,
+            parse_cooldown_seconds,
+        )
 
         # Try all healthy keys in rotation; if every key hits a short transient 429,
         # wait for the shortest Retry-After (with jitter, capped) once before giving up.
@@ -324,6 +336,27 @@ class GroqClient:
         for pool_round in range(max_pool_rounds):
             keys = available_keys(self.vision_model, explicit_key=self.api_key or None)
             if not keys:
+                if pool_round == 0 and not get_configured_keys(explicit_key=self.api_key or None):
+                    proxy_client = create_async_groq_client(
+                        api_key=self.api_key or None,
+                        timeout=30.0,
+                    )
+                    if proxy_client is not None:
+                        try:
+                            response = await proxy_client.chat.completions.create(
+                                model=self.vision_model,
+                                messages=prepared_messages,
+                                response_format={"type": "json_object"},
+                                temperature=temperature,
+                                max_completion_tokens=max_tokens,
+                                reasoning_effort="none",
+                            )
+                            return response.choices[0].message.content or ""
+                        finally:
+                            try:
+                                await proxy_client.close()
+                            except Exception:  # noqa: BLE001
+                                pass
                 if pool_round + 1 < max_pool_rounds and last_exc is not None:
                     wait_s = min(30.0, max(1.0, parse_cooldown_seconds(last_exc)))
                     await asyncio.sleep(wait_s + random.uniform(0.15, 0.6))
@@ -334,7 +367,9 @@ class GroqClient:
 
             min_retry_after: float | None = None
             for key in keys:
-                temp_client = AsyncGroq(api_key=key, max_retries=0, timeout=30.0)
+                temp_client = create_async_groq_client(api_key=key, timeout=30.0)
+                if temp_client is None:
+                    continue
                 try:
                     response = await temp_client.chat.completions.create(
                         model=self.vision_model,
@@ -425,7 +460,13 @@ class GroqClient:
         last_output = ""
         last_error: Exception | None = None
 
-        from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
+        from api.app.groq_pool import (
+            available_keys,
+            create_async_groq_client,
+            get_configured_keys,
+            is_pool_rotation_error,
+            mark_key_error,
+        )
 
         for model_name, response_format in attempts:
             if self._client is not None:
@@ -474,6 +515,45 @@ class GroqClient:
 
             keys = available_keys(model_name, explicit_key=self.api_key or None)
             if not keys:
+                if not get_configured_keys(explicit_key=self.api_key or None):
+                    proxy_client = create_async_groq_client(
+                        api_key=self.api_key or None,
+                        timeout=30.0,
+                    )
+                    if proxy_client is not None:
+                        try:
+                            response = await proxy_client.chat.completions.create(
+                                model=model_name,
+                                messages=repair_messages,
+                                response_format=response_format,
+                                temperature=temperature,
+                                max_completion_tokens=max_tokens,
+                                reasoning_effort="low",
+                            )
+                            candidate = response.choices[0].message.content or ""
+                            last_output = candidate
+                            if _is_valid_for_model(candidate, target_model):
+                                return candidate
+                            logger.warning(
+                                "Repair output from %s (%s) via proxy still failed %s validation; trying next fallback.",
+                                model_name,
+                                response_format.get("type"),
+                                target_model.__name__,
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            last_error = exc
+                            logger.warning(
+                                "Repair model %s (%s) via proxy failed (%s); trying next fallback.",
+                                model_name,
+                                response_format.get("type"),
+                                exc,
+                            )
+                        finally:
+                            try:
+                                await proxy_client.close()
+                            except Exception:  # noqa: BLE001
+                                pass
+                        continue
                 logger.warning(
                     "No available Groq keys for repair model %s (%s); skipping.",
                     model_name,
@@ -482,7 +562,9 @@ class GroqClient:
                 continue
 
             for key in keys:
-                temp_client = AsyncGroq(api_key=key, max_retries=0, timeout=30.0)
+                temp_client = create_async_groq_client(api_key=key, timeout=30.0)
+                if temp_client is None:
+                    continue
                 try:
                     response = await temp_client.chat.completions.create(
                         model=model_name,

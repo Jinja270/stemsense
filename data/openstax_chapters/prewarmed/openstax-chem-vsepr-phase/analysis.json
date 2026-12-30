@@ -1,0 +1,622 @@
+{
+  "session_id": "prewarmed-openstax-chem-vsepr-phase",
+  "filename": "openstax-chem-vsepr-phase.pdf",
+  "page_count": 1,
+  "pages": [
+    {
+      "page_number": 1,
+      "width_px": 2550,
+      "height_px": 3300,
+      "clean_page_image_path": "page_001_clean.png",
+      "clean_page_url": "/api/v1/crops/{SESSION_ID}/page_001_clean.png",
+      "crops": [
+        {
+          "region_id": "p001_r01",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 264,
+            "y1": 213,
+            "x2": 2257,
+            "y2": 592
+          },
+          "image_path": "page_001_r01_diagram.png",
+          "image_width": 1993,
+          "image_height": 379,
+          "caption_text": "FIGURE 7.17 The molecular structure of the methane molecule, CH4, is shown with a tetrahedral arrangement of the hydrogen atoms.\nVSEPR structures like this one are often drawn using the wedge and dash notation, in which solid lines represent bonds in the plane of the\npage, solid wedges represent bonds coming up out of the plane, and dashed lines represent bonds going down into the plane.",
+          "text_hint": "FIGURE @(0.05,0.66); 7.17 @(0.10,0.66); The @(0.13,0.66); molecular @(0.18,0.66); structure @(0.25,0.66); of @(0.29,0.66); methane @(0.36,0.66); molecule, @(0.43,0.66); is @(0.51,0.66); shown @(0.55,0.66); with @(0.59,0.66); a @(0.61,0.66); tetrahedral @(0.66,0.66); arrangement @(0.75,0.66); hydrogen @(0.87,0.66); atoms. @(0.93,0.66); CH4, @(0.49,0.67); VSEPR @(0.04,0.76); structures @(0.10,0.76); like @(0.16,0.76); this @(0.19,0.76); one @(0.22,0.76); are @(0.24,0.76); often @(0.28,0.76); drawn @(0.32,0.76); using @(0.37,0.76); wedge @(0.44,0.76); and @(0.48,0.76); dash @(0.51,0.76); notation, @(0.56,0.76); in @(0.61,0.76); which @(0.64,0.76); solid @(0.68,0.76); lines @(0.72,0.76); represent @(0.77,0.76); bonds @(0.83,0.76); plane @(0.92,0.76); page, @(0.04,0.86); wedges @(0.12,0.86); coming @(0.30,0.86)",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r01_diagram.png",
+          "order_index": 0
+        },
+        {
+          "region_id": "p001_r02",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 266,
+            "y1": 562,
+            "x2": 2260,
+            "y2": 1218
+          },
+          "image_path": "page_001_r02_diagram.png",
+          "image_width": 1994,
+          "image_height": 656,
+          "caption_text": "FIGURE 7.18 (a) The electron-pair geometry for the ammonia molecule is tetrahedral with one lone pair and three single bonds. (b) The\ntrigonal pyramidal molecular structure is determined from the electron-pair geometry. (c) The actual bond angles deviate slightly from the\nidealized angles because the lone pair takes up a larger region of space than do the single bonds, causing the HNH angle to be slightly\nsmaller than 109.5°.",
+          "text_hint": "FIGURE @(0.05,0.75); 7.18 @(0.09,0.75); (a) @(0.12,0.75); The @(0.15,0.75); electron-pair @(0.21,0.75); geometry @(0.30,0.75); for @(0.34,0.75); ammonia @(0.42,0.75); molecule @(0.48,0.75); is @(0.53,0.75); tetrahedral @(0.58,0.75); with @(0.63,0.75); one @(0.67,0.75); lone @(0.70,0.75); pair @(0.73,0.75); and @(0.76,0.75); three @(0.80,0.75); single @(0.84,0.75); bonds. @(0.89,0.75); (b) @(0.92,0.75); trigonal @(0.04,0.81); pyramidal @(0.11,0.81); molecular @(0.18,0.81); structure @(0.25,0.81); determined @(0.35,0.81); from @(0.41,0.81); geometry. @(0.59,0.81); (c) @(0.63,0.81); actual @(0.70,0.81); bond @(0.74,0.81); angles @(0.79,0.81); deviate @(0.84,0.81); slightly @(0.89,0.81); idealized @(0.05,0.86); because @(0.16,0.86); takes @(0.31,0.86); up @(0.34,0.86); a @(0.36,0.86); larger @(0.38,0.86); region @(0.43,0.86)",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r02_diagram.png",
+          "order_index": 1
+        },
+        {
+          "region_id": "p001_r03",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 267,
+            "y1": 1183,
+            "x2": 2270,
+            "y2": 1450
+          },
+          "image_path": "page_001_r03_text.png",
+          "image_width": 2003,
+          "image_height": 267,
+          "caption_text": null,
+          "text_hint": "As seen in Figure 7.18, small distortions from the ideal angles in Figure 7.16 can result from differences in repulsion\nbetween various regions of electron density. VSEPR theory predicts these distortions by establishing an order of\nrepulsions and an order of the amount of space occupied by different kinds of electron pairs. The order of electron-\npair repulsions from greatest to least repulsion is:",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r03_text.png",
+          "order_index": 2
+        },
+        {
+          "region_id": "p001_r04",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 601,
+            "y1": 1410,
+            "x2": 1948,
+            "y2": 1523
+          },
+          "image_path": "page_001_r04_text.png",
+          "image_width": 1347,
+          "image_height": 113,
+          "caption_text": null,
+          "text_hint": null,
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r04_text.png",
+          "order_index": 3
+        },
+        {
+          "region_id": "p001_r05",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 268,
+            "y1": 1491,
+            "x2": 2232,
+            "y2": 1704
+          },
+          "image_path": "page_001_r05_text.png",
+          "image_width": 1964,
+          "image_height": 213,
+          "caption_text": null,
+          "text_hint": "This order of repulsions determines the amount of space occupied by different regions of electrons. A lone pair of\nelectrons occupies a larger region of space than the electrons in a triple bond; in turn, electrons in a triple bond\noccupy more space than those in a double bond, and so on. The order of sizes from largest to smallest is:",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r05_text.png",
+          "order_index": 4
+        },
+        {
+          "region_id": "p001_r06",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 776,
+            "y1": 1664,
+            "x2": 1773,
+            "y2": 1777
+          },
+          "image_path": "page_001_r06_text.png",
+          "image_width": 997,
+          "image_height": 113,
+          "caption_text": null,
+          "text_hint": null,
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r06_text.png",
+          "order_index": 5
+        },
+        {
+          "region_id": "p001_r07",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 267,
+            "y1": 1745,
+            "x2": 2268,
+            "y2": 2013
+          },
+          "image_path": "page_001_r07_text.png",
+          "image_width": 2001,
+          "image_height": 268,
+          "caption_text": null,
+          "text_hint": "Consider formaldehyde, H2CO, which is used as a preservative for biological and anatomical specimens (Figure\n7.14). This molecule has regions of high electron density that consist of two single bonds and one double bond. The\nbasic geometry is trigonal planar with 120° bond angles, but we see that the double bond causes slightly larger\nangles (121°), and the angle between the single bonds is slightly smaller (118°).",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r07_text.png",
+          "order_index": 6
+        },
+        {
+          "region_id": "p001_r08",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 265,
+            "y1": 1980,
+            "x2": 2241,
+            "y2": 2513
+          },
+          "image_path": "page_001_r08_text.png",
+          "image_width": 1976,
+          "image_height": 533,
+          "caption_text": null,
+          "text_hint": "In the ammonia molecule, the three hydrogen atoms attached to the central nitrogen are not arranged in a flat,\ntrigonal planar molecular structure, but rather in a three-dimensional trigonal pyramid (Figure 7.18) with the\nnitrogen atom at the apex and the three hydrogen atoms forming the base. The ideal bond angles in a trigonal\npyramid are based on the tetrahedral electron pair geometry. Again, there are slight deviations from the ideal\nbecause lone pairs occupy larger regions of space than do bonding electrons. The H–N–H bond angles in NH3 are\nslightly smaller than the 109.5° angle in a regular tetrahedron (Figure 7.16) because the lone pair-bonding pair\nrepulsion is greater than the bonding pair-bonding pair repulsion (Figure 7.18). Figure 7.19 illustrates the ideal\nmolecular structures, which are predicted based on the electron-pair geometries for various combinations of lone\npairs and bonding pairs.",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r08_text.png",
+          "order_index": 7
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "blk_p001_r01",
+          "page_number": 1,
+          "order_index": 0,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r01",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 264,
+              "y1": 213,
+              "x2": 2257,
+              "y2": 592
+            },
+            "image_path": "page_001_r01_diagram.png",
+            "image_width": 1993,
+            "image_height": 379,
+            "caption_text": "FIGURE 7.17 The molecular structure of the methane molecule, CH4, is shown with a tetrahedral arrangement of the hydrogen atoms.\nVSEPR structures like this one are often drawn using the wedge and dash notation, in which solid lines represent bonds in the plane of the\npage, solid wedges represent bonds coming up out of the plane, and dashed lines represent bonds going down into the plane.",
+            "text_hint": "FIGURE @(0.05,0.66); 7.17 @(0.10,0.66); The @(0.13,0.66); molecular @(0.18,0.66); structure @(0.25,0.66); of @(0.29,0.66); methane @(0.36,0.66); molecule, @(0.43,0.66); is @(0.51,0.66); shown @(0.55,0.66); with @(0.59,0.66); a @(0.61,0.66); tetrahedral @(0.66,0.66); arrangement @(0.75,0.66); hydrogen @(0.87,0.66); atoms. @(0.93,0.66); CH4, @(0.49,0.67); VSEPR @(0.04,0.76); structures @(0.10,0.76); like @(0.16,0.76); this @(0.19,0.76); one @(0.22,0.76); are @(0.24,0.76); often @(0.28,0.76); drawn @(0.32,0.76); using @(0.37,0.76); wedge @(0.44,0.76); and @(0.48,0.76); dash @(0.51,0.76); notation, @(0.56,0.76); in @(0.61,0.76); which @(0.64,0.76); solid @(0.68,0.76); lines @(0.72,0.76); represent @(0.77,0.76); bonds @(0.83,0.76); plane @(0.92,0.76); page, @(0.04,0.86); wedges @(0.12,0.86); coming @(0.30,0.86)",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r01_diagram.png",
+            "order_index": 0
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "biology_diagram",
+            "title": "FIGURE 7.17 The molecular structure of the methane molecule, CH₄",
+            "nodes": [
+              {
+                "id": "n1",
+                "label": "C",
+                "role": "central_atom",
+                "description": "Central carbon atom located at the geometric center of the diagram, serving as the junction for all four bonds."
+              },
+              {
+                "id": "n2",
+                "label": "H",
+                "role": "hydrogen_atom",
+                "description": "Hydrogen atom positioned directly above the central carbon (12 o'clock), connected by a vertical solid line."
+              },
+              {
+                "id": "n3",
+                "label": "H",
+                "role": "hydrogen_atom",
+                "description": "Hydrogen atom positioned to the lower-left of the central carbon (approx. 8 o'clock), connected by a diagonal solid line."
+              },
+              {
+                "id": "n4",
+                "label": "H",
+                "role": "hydrogen_atom",
+                "description": "Hydrogen atom positioned to the right of the central carbon (3 o'clock), connected by a horizontal dashed line (indicating a bond going into the page)."
+              },
+              {
+                "id": "n5",
+                "label": "H",
+                "role": "hydrogen_atom",
+                "description": "Hydrogen atom positioned to the lower-right of the central carbon (approx. 5 o'clock), connected by a solid wedge (indicating a bond coming out of the page)."
+              }
+            ],
+            "edges": [
+              {
+                "source": "n1",
+                "target": "n2",
+                "label": "solid line",
+                "directed": false
+              },
+              {
+                "source": "n1",
+                "target": "n3",
+                "label": "solid line",
+                "directed": false
+              },
+              {
+                "source": "n1",
+                "target": "n4",
+                "label": "dashed line",
+                "directed": false
+              },
+              {
+                "source": "n1",
+                "target": "n5",
+                "label": "solid wedge",
+                "directed": false
+              }
+            ],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "FIGURE 7.17 The molecular structure of the methane molecule, CH4, is shown with a tetrahedral arrangement of the hydrogen atoms.\nVSEPR structures like this one are often drawn using the wedge and dash notation, in which solid lines represent bonds in the plane of the\npage, solid wedges represent bonds coming up out of the plane, and dashed lines represent bonds going down into the plane. — Labeled elements: C, H.",
+            "summary_hi": ""
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r02",
+          "page_number": 1,
+          "order_index": 1,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r02",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 266,
+              "y1": 562,
+              "x2": 2260,
+              "y2": 1218
+            },
+            "image_path": "page_001_r02_diagram.png",
+            "image_width": 1994,
+            "image_height": 656,
+            "caption_text": "FIGURE 7.18 (a) The electron-pair geometry for the ammonia molecule is tetrahedral with one lone pair and three single bonds. (b) The\ntrigonal pyramidal molecular structure is determined from the electron-pair geometry. (c) The actual bond angles deviate slightly from the\nidealized angles because the lone pair takes up a larger region of space than do the single bonds, causing the HNH angle to be slightly\nsmaller than 109.5°.",
+            "text_hint": "FIGURE @(0.05,0.75); 7.18 @(0.09,0.75); (a) @(0.12,0.75); The @(0.15,0.75); electron-pair @(0.21,0.75); geometry @(0.30,0.75); for @(0.34,0.75); ammonia @(0.42,0.75); molecule @(0.48,0.75); is @(0.53,0.75); tetrahedral @(0.58,0.75); with @(0.63,0.75); one @(0.67,0.75); lone @(0.70,0.75); pair @(0.73,0.75); and @(0.76,0.75); three @(0.80,0.75); single @(0.84,0.75); bonds. @(0.89,0.75); (b) @(0.92,0.75); trigonal @(0.04,0.81); pyramidal @(0.11,0.81); molecular @(0.18,0.81); structure @(0.25,0.81); determined @(0.35,0.81); from @(0.41,0.81); geometry. @(0.59,0.81); (c) @(0.63,0.81); actual @(0.70,0.81); bond @(0.74,0.81); angles @(0.79,0.81); deviate @(0.84,0.81); slightly @(0.89,0.81); idealized @(0.05,0.86); because @(0.16,0.86); takes @(0.31,0.86); up @(0.34,0.86); a @(0.36,0.86); larger @(0.38,0.86); region @(0.43,0.86)",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r02_diagram.png",
+            "order_index": 1
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "biology_diagram",
+            "title": "FIGURE 7.18 Electron-pair and molecular geometry of ammonia (NH3)",
+            "nodes": [
+              {
+                "id": "panel_a",
+                "label": "(a) Tetrahedral electron-pair geometry",
+                "role": null,
+                "description": "Four orange hybrid orbital lobes around a central nitrogen atom inside a dashed tetrahedron: one top lobe holds a black dot lone pair, and three lower lobes form single bonds."
+              },
+              {
+                "id": "lone_pair",
+                "label": "Lone pair",
+                "role": null,
+                "description": "Two black dots inside the top orange lobe representing the nonbonding electron pair, which occupies a larger region of space than bonding pairs."
+              },
+              {
+                "id": "panel_b",
+                "label": "(b) Trigonal pyramidal molecular structure",
+                "role": null,
+                "description": "Blue central nitrogen sphere bonded to three white hydrogen spheres arranged in a triangular base shown with a dashed triangle."
+              },
+              {
+                "id": "panel_c",
+                "label": "(c) Distorted bond angle (106.8°)",
+                "role": null,
+                "description": "Curved arrows push from the larger lone-pair region downward against the three N-H bonding lobes, compressing the H-N-H bond angle from 109.5° to 106.8°."
+              }
+            ],
+            "edges": [
+              {
+                "source": "lone_pair",
+                "target": "panel_c",
+                "label": "repels bonding pairs",
+                "directed": true
+              }
+            ],
+            "components": [],
+            "connections": [],
+            "axes": [],
+            "curves": [],
+            "key_trends": [
+              "Lone pair occupies more space than bonding pairs, compressing the H-N-H angle from 109.5° to 106.8°."
+            ],
+            "labels": [
+              "Lone pair",
+              "(a)",
+              "(b)",
+              "(c)",
+              "106.8°"
+            ],
+            "summary_en": "FIGURE 7.18 shows three side-by-side views of the ammonia molecule, NH3. Panel (a) shows tetrahedral electron-pair geometry: four orange lobes radiate from the central nitrogen atom inside a dashed tetrahedron, with the top lobe labeled 'Lone pair' holding two black dots and three lower lobes pointing to bond directions. Panel (b) shows the resulting trigonal pyramidal molecular structure with a blue central nitrogen sphere above three white hydrogen spheres forming a dashed triangular base. Panel (c) shows the actual bond-angle distortion: curved arrows push down from the top lone pair toward the three bonding lobes, compressing the H-N-H angle to 106.8°, slightly smaller than the ideal 109.5° tetrahedral angle.",
+            "summary_hi": "चित्र 7.18 अमोनिया अणु (NH3) के तीन समानांतर दृश्य दिखाता है। (a) में चतुष्फलकीय इलेक्ट्रॉन-युग्म ज्यामिति है: केंद्रीय परमाणु के चारों ओर चार नारंगी पालियाँ हैं, जिनमें ऊपर वाली पाली पर एक एकाकी इलेक्ट्रॉन युग्म (Lone pair) है। (b) में त्रिकोणीय पिरामिडी आणविक संरचना है: ऊपर नीला नाइट्रोजन गोला और नीचे त्रिभुजाकार आधार पर तीन सफेद हाइड्रोजन गोले। (c) में वास्तविक बंध कोण 106.8° दर्शाया गया है, जो एकाकी युग्म के अधिक प्रतिकर्षण के कारण आदर्श 109.5° से थोड़ा छोटा हो जाता है।"
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r03",
+          "page_number": 1,
+          "order_index": 2,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r03",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 267,
+              "y1": 1183,
+              "x2": 2270,
+              "y2": 1450
+            },
+            "image_path": "page_001_r03_text.png",
+            "image_width": 2003,
+            "image_height": 267,
+            "caption_text": null,
+            "text_hint": "As seen in Figure 7.18, small distortions from the ideal angles in Figure 7.16 can result from differences in repulsion\nbetween various regions of electron density. VSEPR theory predicts these distortions by establishing an order of\nrepulsions and an order of the amount of space occupied by different kinds of electron pairs. The order of electron-\npair repulsions from greatest to least repulsion is:",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r03_text.png",
+            "order_index": 2
+          },
+          "text_en": "As seen in Figure 7.18, small distortions from the ideal angles in Figure 7.16 can result from differences in repulsion\nbetween various regions of electron density. VSEPR theory predicts these distortions by establishing an order of\nrepulsions and an order of the amount of space occupied by different kinds of electron pairs. The order of electron-\npair repulsions from greatest to least repulsion is:",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r04",
+          "page_number": 1,
+          "order_index": 3,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r04",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 601,
+              "y1": 1410,
+              "x2": 1948,
+              "y2": 1523
+            },
+            "image_path": "page_001_r04_text.png",
+            "image_width": 1347,
+            "image_height": 113,
+            "caption_text": null,
+            "text_hint": null,
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r04_text.png",
+            "order_index": 3
+          },
+          "text_en": "lone pair–lone pair > lone pair–bonding pair > bonding pair–bonding pair",
+          "text_hi": "एकाकी युग्म–एकाकी युग्म > एकाकी युग्म–आबंधन युग्म > आबंधन युग्म–आबंधन युग्म",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r05",
+          "page_number": 1,
+          "order_index": 4,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r05",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 268,
+              "y1": 1491,
+              "x2": 2232,
+              "y2": 1704
+            },
+            "image_path": "page_001_r05_text.png",
+            "image_width": 1964,
+            "image_height": 213,
+            "caption_text": null,
+            "text_hint": "This order of repulsions determines the amount of space occupied by different regions of electrons. A lone pair of\nelectrons occupies a larger region of space than the electrons in a triple bond; in turn, electrons in a triple bond\noccupy more space than those in a double bond, and so on. The order of sizes from largest to smallest is:",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r05_text.png",
+            "order_index": 4
+          },
+          "text_en": "This order of repulsions determines the amount of space occupied by different regions of electrons. A lone pair of\nelectrons occupies a larger region of space than the electrons in a triple bond; in turn, electrons in a triple bond\noccupy more space than those in a double bond, and so on. The order of sizes from largest to smallest is:",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r06",
+          "page_number": 1,
+          "order_index": 5,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r06",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 776,
+              "y1": 1664,
+              "x2": 1773,
+              "y2": 1777
+            },
+            "image_path": "page_001_r06_text.png",
+            "image_width": 997,
+            "image_height": 113,
+            "caption_text": null,
+            "text_hint": null,
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r06_text.png",
+            "order_index": 5
+          },
+          "text_en": "lone pair > triple bond > double bond > single bond",
+          "text_hi": "एकाकी युग्म > त्रि-आबंध > द्वि-आबंध > एकल आबंध",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r07",
+          "page_number": 1,
+          "order_index": 6,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r07",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 267,
+              "y1": 1745,
+              "x2": 2268,
+              "y2": 2013
+            },
+            "image_path": "page_001_r07_text.png",
+            "image_width": 2001,
+            "image_height": 268,
+            "caption_text": null,
+            "text_hint": "Consider formaldehyde, H2CO, which is used as a preservative for biological and anatomical specimens (Figure\n7.14). This molecule has regions of high electron density that consist of two single bonds and one double bond. The\nbasic geometry is trigonal planar with 120° bond angles, but we see that the double bond causes slightly larger\nangles (121°), and the angle between the single bonds is slightly smaller (118°).",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r07_text.png",
+            "order_index": 6
+          },
+          "text_en": "Consider formaldehyde, H2CO, which is used as a preservative for biological and anatomical specimens (Figure\n7.14). This molecule has regions of high electron density that consist of two single bonds and one double bond. The\nbasic geometry is trigonal planar with 120° bond angles, but we see that the double bond causes slightly larger\nangles (121°), and the angle between the single bonds is slightly smaller (118°).",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r08",
+          "page_number": 1,
+          "order_index": 7,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r08",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 265,
+              "y1": 1980,
+              "x2": 2241,
+              "y2": 2513
+            },
+            "image_path": "page_001_r08_text.png",
+            "image_width": 1976,
+            "image_height": 533,
+            "caption_text": null,
+            "text_hint": "In the ammonia molecule, the three hydrogen atoms attached to the central nitrogen are not arranged in a flat,\ntrigonal planar molecular structure, but rather in a three-dimensional trigonal pyramid (Figure 7.18) with the\nnitrogen atom at the apex and the three hydrogen atoms forming the base. The ideal bond angles in a trigonal\npyramid are based on the tetrahedral electron pair geometry. Again, there are slight deviations from the ideal\nbecause lone pairs occupy larger regions of space than do bonding electrons. The H–N–H bond angles in NH3 are\nslightly smaller than the 109.5° angle in a regular tetrahedron (Figure 7.16) because the lone pair-bonding pair\nrepulsion is greater than the bonding pair-bonding pair repulsion (Figure 7.18). Figure 7.19 illustrates the ideal\nmolecular structures, which are predicted based on the electron-pair geometries for various combinations of lone\npairs and bonding pairs.",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r08_text.png",
+            "order_index": 7
+          },
+          "text_en": "In the ammonia molecule, the three hydrogen atoms attached to the central nitrogen are not arranged in a flat,\ntrigonal planar molecular structure, but rather in a three-dimensional trigonal pyramid (Figure 7.18) with the\nnitrogen atom at the apex and the three hydrogen atoms forming the base. The ideal bond angles in a trigonal\npyramid are based on the tetrahedral electron pair geometry. Again, there are slight deviations from the ideal\nbecause lone pairs occupy larger regions of space than do bonding electrons. The H–N–H bond angles in NH3 are\nslightly smaller than the 109.5° angle in a regular tetrahedron (Figure 7.16) because the lone pair-bonding pair\nrepulsion is greater than the bonding pair-bonding pair repulsion (Figure 7.18). Figure 7.19 illustrates the ideal\nmolecular structures, which are predicted based on the electron-pair geometries for various combinations of lone\npairs and bonding pairs.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        }
+      ]
+    }
+  ],
+  "processing_ms": 16931.03,
+  "warnings": []
+}

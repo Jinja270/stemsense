@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import json
 import logging
 from pathlib import Path
+import re
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
@@ -14,7 +16,14 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from api.app.config import Settings, get_settings
-from api.app.groq_pool import available_keys, get_configured_keys, is_pool_rotation_error, mark_key_error
+from api.app.groq_pool import (
+    available_keys,
+    create_async_groq_client,
+    get_configured_keys,
+    get_groq_proxy_config,
+    is_pool_rotation_error,
+    mark_key_error,
+)
 from api.app.pipeline import (
     SessionResourceNotFoundError,
     UnsupportedMediaTypeError,
@@ -268,6 +277,7 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
     yolo_disabled = is_yolo_disabled()
     layout_model_path = None if yolo_disabled else resolve_onnx_model_path(allow_download=False)
     layout_model_ready = layout_model_path is not None
+    proxy_active = (not cfg_keys) and (get_groq_proxy_config() is not None)
 
     return {
         "status": "ok",
@@ -276,8 +286,10 @@ def health_check(cfg: Settings = Depends(get_settings)) -> dict[str, Any]:
         "render_dpi": cfg.RENDER_DPI,
         "crop_pad_px": cfg.CROP_PAD_PX,
         "max_pages": cfg.MAX_PAGES,
-        "groq_configured": bool(cfg_keys),
+        "groq_configured": bool(cfg_keys) or proxy_active,
         "groq_keys_configured": len(cfg_keys),
+        "groq_proxy_active": proxy_active,
+        "groq_mode": "direct" if cfg_keys else ("proxy" if proxy_active else "none"),
         "tts_preferred_provider": cfg.TTS_PREFERRED_PROVIDER,
         "tts_effective_provider": get_effective_tts_provider(cfg.TTS_PREFERRED_PROVIDER),
         "supertonic_available": is_supertonic_runtime_ready(),
@@ -541,14 +553,169 @@ def list_samples_endpoint() -> dict[str, Any]:
     return {"samples": list_available_samples()}
 
 
+_PREWARMED_OPENSTAX_DIR = (
+    Path(__file__).resolve().parents[2] / "data" / "openstax_chapters" / "prewarmed"
+)
+_SAFE_SAMPLE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$")
+
+
+def _hydrate_prewarmed_sample(
+    sample_id: str,
+    *,
+    include_base64: bool,
+    cfg: Settings,
+    tutor_cache_dir: Path | str,
+) -> DocumentAnalysisResponse | None:
+    """Hydrate a prewarmed OpenStax sample into a fresh session dir in <200 ms."""
+    import base64
+    import os
+    import shutil
+    import time
+    import uuid
+
+    from api.app.tutor.narrator import seed_tutor_cache_from_prewarmed
+
+    if not _SAFE_SAMPLE_ID_RE.match(sample_id):
+        return None
+    root = _PREWARMED_OPENSTAX_DIR.resolve()
+    prewarm_dir = (root / sample_id).resolve()
+    if prewarm_dir.parent != root:
+        return None
+    analysis_path = prewarm_dir / "analysis.json"
+    if not analysis_path.is_file():
+        return None
+
+    started = time.perf_counter()
+    raw = json.loads(analysis_path.read_text(encoding="utf-8"))
+    doc = DocumentAnalysisResponse.model_validate(raw)
+
+    temp_root = cfg.ensure_temp_dir()
+    session_id = uuid.uuid4().hex
+    session_dir = temp_root / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+    (session_dir / ".stemsense_session").write_text(session_id, encoding="utf-8")
+
+    crops_src_dir = prewarm_dir / "crops"
+    b64_cache: dict[str, str] = {}
+    if crops_src_dir.is_dir():
+        for src_file in crops_src_dir.iterdir():
+            if not src_file.is_file() or src_file.suffix.lower() != ".png":
+                continue
+            dst_file = session_dir / src_file.name
+            try:
+                os.link(src_file, dst_file)
+            except OSError:
+                shutil.copy2(src_file, dst_file)
+
+    def _read_b64(filename: str) -> str | None:
+        if not include_base64:
+            return None
+        if filename not in b64_cache:
+            target = session_dir / filename
+            if target.is_file():
+                b64_cache[filename] = base64.b64encode(target.read_bytes()).decode("ascii")
+            else:
+                b64_cache[filename] = ""
+        return b64_cache[filename] or None
+
+    hydrated_pages = []
+    for page in doc.pages:
+        clean_name = Path(page.clean_page_image_path).name if page.clean_page_image_path else ""
+        clean_url = f"/api/v1/crops/{session_id}/{clean_name}" if clean_name else None
+
+        crop_by_id = {}
+        new_crops = []
+        for crop in page.crops:
+            fname = Path(crop.image_path).name
+            updated_crop = crop.model_copy(
+                update={
+                    "image_path": fname,
+                    "crop_url": f"/api/v1/crops/{session_id}/{fname}",
+                    "image_base64": _read_b64(fname),
+                }
+            )
+            new_crops.append(updated_crop)
+            crop_by_id[updated_crop.region_id] = updated_crop
+
+        new_blocks = []
+        for blk in page.blocks:
+            if blk.source_crop is not None:
+                matched = crop_by_id.get(blk.source_crop.region_id)
+                if matched is not None:
+                    new_sc = matched
+                else:
+                    fname = Path(blk.source_crop.image_path).name
+                    new_sc = blk.source_crop.model_copy(
+                        update={
+                            "image_path": fname,
+                            "crop_url": f"/api/v1/crops/{session_id}/{fname}",
+                            "image_base64": _read_b64(fname),
+                        }
+                    )
+                new_blocks.append(blk.model_copy(update={"source_crop": new_sc}))
+            else:
+                new_blocks.append(blk)
+
+        hydrated_pages.append(
+            page.model_copy(
+                update={
+                    "clean_page_image_path": clean_url or clean_name,
+                    "clean_page_url": clean_url,
+                    "crops": new_crops,
+                    "blocks": new_blocks,
+                }
+            )
+        )
+
+    try:
+        seed_tutor_cache_from_prewarmed(prewarm_dir, cache_dir=tutor_cache_dir)
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "Failed to seed prewarmed tutor cache for %s: %s", sample_id, exc
+        )
+
+    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+    return _sanitize_response_paths(
+        doc.model_copy(
+            update={
+                "session_id": session_id,
+                "pages": hydrated_pages,
+                "processing_ms": elapsed_ms,
+            }
+        )
+    )
+
+
 @app.post("/api/v1/samples/{sample_id}/analyze", response_model=DocumentAnalysisResponse)
 async def analyze_sample_endpoint(
     sample_id: str,
     include_base64: bool = Query(default=False, description="Embed base64 PNG crops in response"),
     cfg: Settings = Depends(get_settings),
     deps: dict[str, Any] = Depends(get_pipeline_dependencies),
+    tutor_deps: dict[str, Any] = Depends(get_tutor_dependencies),
 ) -> DocumentAnalysisResponse:
-    """Analyze a bundled real NCERT single-page sample end-to-end."""
+    """Analyze a bundled real NCERT or OpenStax single-page sample end-to-end."""
+    if (
+        deps.get("ingest_fn") is None
+        and deps.get("extract_fn") is None
+        and deps.get("groq_client") is None
+    ):
+        try:
+            hydrated = _hydrate_prewarmed_sample(
+                sample_id,
+                include_base64=include_base64,
+                cfg=cfg,
+                tutor_cache_dir=tutor_deps.get("cache_dir", DEFAULT_TUTOR_CACHE_DIR),
+            )
+            if hydrated is not None:
+                return hydrated
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "Prewarmed hydration failed for %s (%s); falling back to live analysis.",
+                sample_id,
+                exc,
+            )
+
     try:
         filename, file_bytes = load_sample_pdf_bytes(sample_id)
     except FileNotFoundError as exc:
@@ -761,25 +928,32 @@ async def stt_transcribe_endpoint(
         if deps.get("groq_client") is not None
         else available_keys(stt_model, explicit_key=explicit_key)
     )
-    if deps.get("groq_client") is None and not pool_keys:
+    if deps.get("groq_client") is None and not pool_keys and (explicit_key or cfg.GROQ_API_KEYS.strip()):
         pool_keys = get_configured_keys()
+    proxy_client = None
     if deps.get("groq_client") is None and not pool_keys:
+        proxy_client = create_async_groq_client(api_key=None, timeout=20.0, allow_env_keys=False)
+    if deps.get("groq_client") is None and not pool_keys and proxy_client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="GROQ_API_KEY is required for voice transcription.",
         )
 
-    from groq import AsyncGroq
-
     logger = logging.getLogger(__name__)
     last_exc: Exception | None = None
-    clients_to_try: list[tuple[str | None, Any]]
+    clients_to_try: list[tuple[str | None, Any, bool]]
     if deps.get("groq_client") is not None:
-        clients_to_try = [(None, deps["groq_client"])]
+        clients_to_try = [(None, deps["groq_client"], False)]
+    elif pool_keys:
+        clients_to_try = [
+            (k, c, True)
+            for k in pool_keys
+            if k and (c := create_async_groq_client(api_key=k, timeout=20.0)) is not None
+        ]
     else:
-        clients_to_try = [(k, AsyncGroq(api_key=k, max_retries=0, timeout=20.0)) for k in pool_keys if k]
+        clients_to_try = [(None, proxy_client, True)] if proxy_client is not None else []
 
-    for cur_key, client in clients_to_try:
+    for cur_key, client, owns_client in clients_to_try:
         try:
             tr = await client.audio.transcriptions.create(
                 file=(filename, audio_bytes),
@@ -796,6 +970,12 @@ async def stt_transcribe_endpoint(
                 mark_key_error(cur_key, stt_model, exc)
                 continue
             break
+        finally:
+            if owns_client and hasattr(client, "close"):
+                try:
+                    await client.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     raise HTTPException(
         status_code=status.HTTP_502_BAD_GATEWAY,
@@ -958,24 +1138,31 @@ async def dictate_math_endpoint(
     fallback_latex = _fallback_spoken_to_latex(spoken)
 
     explicit_key = cfg.GROQ_API_KEY.strip()
-    if not explicit_key and not cfg.GROQ_API_KEYS.strip():
-        return {"latex": fallback_latex, "spoken": spoken, "source": "deterministic"}
-    pool_keys = (
-        available_keys(cfg.GROQ_TUTOR_MODEL, explicit_key=explicit_key or None)
-        or get_configured_keys(explicit_key=explicit_key or None)
-    )
-    if not pool_keys:
-        return {"latex": fallback_latex, "spoken": spoken, "source": "deterministic"}
+    clients_to_try: list[tuple[str | None, Any]] = []
+    if explicit_key or cfg.GROQ_API_KEYS.strip():
+        pool_keys = (
+            available_keys(cfg.GROQ_TUTOR_MODEL, explicit_key=explicit_key or None)
+            or get_configured_keys(explicit_key=explicit_key or None)
+        )
+        clients_to_try = [
+            (k, c)
+            for k in pool_keys
+            if (c := create_async_groq_client(api_key=k, timeout=12.0)) is not None
+        ]
+    else:
+        proxy_client = create_async_groq_client(api_key=None, timeout=12.0, allow_env_keys=False)
+        if proxy_client is not None:
+            clients_to_try = [(None, proxy_client)]
 
-    from groq import AsyncGroq
+    if not clients_to_try:
+        return {"latex": fallback_latex, "spoken": spoken, "source": "deterministic"}
 
     prompt = (
         "Convert the following spoken math/physics expression into ONLY raw LaTeX "
         "(no dollar signs, no markdown fences, no explanation).\n"
         f"Input: {spoken}"
     )
-    for cur_key in pool_keys:
-        client = AsyncGroq(api_key=cur_key, max_retries=0, timeout=12.0)
+    for cur_key, client in clients_to_try:
         try:
             resp = await client.chat.completions.create(
                 model=cfg.GROQ_TUTOR_MODEL,
@@ -988,7 +1175,7 @@ async def dictate_math_endpoint(
             if latex:
                 return {"latex": latex, "spoken": spoken, "source": "llm"}
         except Exception as exc:  # noqa: BLE001
-            if is_pool_rotation_error(exc):
+            if cur_key and is_pool_rotation_error(exc):
                 mark_key_error(cur_key, cfg.GROQ_TUTOR_MODEL, exc)
                 continue
             break

@@ -1,0 +1,300 @@
+{
+  "sample_id": "openstax-calculus-integrals",
+  "lang": "en",
+  "style": "teach",
+  "model": "openai/gpt-oss-20b",
+  "cache_schema_version": 6,
+  "fallback_count": 0,
+  "readable_blocks": 9,
+  "tour_steps_total": 15,
+  "page_cache_key": "page-2f2d0fd06987d370589a7558a2396c84",
+  "page_cache_entry": {
+    "model": "openai/gpt-oss-20b",
+    "lang": "en",
+    "style": "teach",
+    "blocks": {
+      "blk_p001_r01": {
+        "narration": "Picture a coordinate plane. A smooth blue curve rises from the left bottom and flattens toward the right. Four light‑blue rectangles sit under the curve, each touching the curve at its left edge. Their widths are equal and labeled ΔX.",
+        "key_concept": "left‑endpoint approximation",
+        "glossary": [
+          {
+            "term": "left‑endpoint approximation",
+            "simple_meaning": "using the function value at the left side of each subinterval to estimate area"
+          }
+        ],
+        "tour_steps": [
+          {
+            "title": "Draw the axes",
+            "narration": "Start with a horizontal line for the x‑axis and a vertical line for the y‑axis intersecting at the origin. Label the x‑axis ticks a=x₀, x₁, x₂, x₃, b=x₄. Keep the y‑axis unlabeled for simplicity."
+          },
+          {
+            "title": "Sketch the curve",
+            "narration": "From the point a=x₀ draw a smooth blue line that rises steeply, then levels off as it moves right toward b=x₄. The curve stays below the top of the rectangle tops."
+          },
+          {
+            "title": "Place the rectangles",
+            "narration": "Divide the x‑interval into four equal parts. At each left endpoint draw a rectangle of width ΔX and height equal to the curve’s value there. Stack them side by side under the curve."
+          },
+          {
+            "title": "Label ΔX",
+            "narration": "Write ΔX along each rectangle’s width, centered. The rectangles form a staircase that underestimates the true area."
+          },
+          {
+            "title": "Summarize",
+            "narration": "The sum of the four rectangle areas approximates the integral of f(x) from a to b using left‑endpoint values."
+          }
+        ]
+      },
+      "blk_p001_r02": {
+        "narration": "Figure 5.9 refines the picture by splitting the same interval into eight subintervals. With twice as many rectangles the gaps between the stepped tops and the curve shrink. The remaining white space represents the portion of the area not captured by the approximation.",
+        "key_concept": "improved approximation",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r03": {
+        "narration": "The left‑endpoint sum with eight rectangles is written as L sub 8 equals f of 0 times 0.25 plus f of 0.25 times 0.25 plus f of 0.5 times 0.25 plus f of 0.75 times 0.25 plus f of 1 times 0.25 plus f of 1.25 times 0.25 plus f of 1.5 times 0.25 plus f of 1.75 times 0.25, which equals 7.75.",
+        "key_concept": "Riemann sum expression",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r04": {
+        "narration": "Figure 5.9 shows the curve over a larger interval from a=x₀ to b=x₈, now with eight equal‑width light‑teal rectangles. Each rectangle touches the curve at its left endpoint, forming a left‑endpoint Riemann sum. The curve rises gently in the middle and steeply near the ends, creating small gaps.",
+        "key_concept": "left‑endpoint Riemann sum",
+        "glossary": [],
+        "tour_steps": [
+          {
+            "title": "Draw the axes",
+            "narration": "Begin with a horizontal x‑axis and a vertical y‑axis intersecting at the origin. Label the x‑axis ticks a=x₀, x₁, x₂, x₃, x₄, x₅, x₆, x₇, b=x₈."
+          },
+          {
+            "title": "Plot the curve",
+            "narration": "From a=x₀ draw a smooth blue line that rises from below the axis, levels near the middle, then climbs steeply toward b=x₈."
+          },
+          {
+            "title": "Divide the interval",
+            "narration": "Mark eight equal segments along the x‑axis. At each left endpoint draw a rectangle of width ΔX and height equal to the curve’s value there."
+          },
+          {
+            "title": "Shade the rectangles",
+            "narration": "Fill each rectangle with light‑teal shading, leaving a small triangular gap between the rectangle top and the curve above."
+          },
+          {
+            "title": "Explain the effect",
+            "narration": "Doubling the number of rectangles reduces the gaps, making the staircase closer to the true area under the curve."
+          }
+        ]
+      },
+      "blk_p001_r05": {
+        "narration": "Figure 5.10 pushes the idea further, using thirty‑two narrow rectangles. The stepped shape hugs the curve almost perfectly, leaving only tiny triangular gaps. The total area of these rectangles is close to the true integral.",
+        "key_concept": "convergence of Riemann sums",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r06": {
+        "narration": "The left‑endpoint sum with thirty‑two rectangles is L sub 32 equals f of 0 times 0.0625 plus f of 0.0625 times 0.0625 plus f of 0.125 times 0.0625 plus … up to f of 1.9375 times 0.0625, which equals 7.9375.",
+        "key_concept": "refined Riemann sum",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r07": {
+        "narration": "Figure 5.10 displays the same increasing curve from a=x₀ to b=x₃₂, now underlined by 32 very narrow left‑endpoint teal rectangles. The final two tick marks near the right edge are highlighted with small arrows and labeled x₃₁ and b=x₃₂. The rectangles almost seal the area under the curve.",
+        "key_concept": "dense left‑endpoint approximation",
+        "glossary": [],
+        "tour_steps": [
+          {
+            "title": "Set up the axes",
+            "narration": "Draw a horizontal x‑axis and a vertical y‑axis. Label the x‑axis ticks a=x₀, x₃₁, b=x₃₂."
+          },
+          {
+            "title": "Draw the curve",
+            "narration": "From a=x₀ plot a smooth blue line that rises steadily to b=x₃₂."
+          },
+          {
+            "title": "Add the rectangles",
+            "narration": "Mark thirty‑two equal segments along the x‑axis. At each left endpoint draw a narrow rectangle of width ΔX and height equal to the curve’s value there."
+          },
+          {
+            "title": "Shade and annotate",
+            "narration": "Fill each rectangle with teal shading. Near the right edge point out x₃₁ and b=x₃₂ with diagonal arrows."
+          },
+          {
+            "title": "Conclude the picture",
+            "narration": "The rectangles now cover almost all the area under the curve, illustrating how increasing the number of subintervals improves the approximation."
+          }
+        ]
+      },
+      "blk_p001_r08": {
+        "narration": "The text introduces the right‑endpoint method. Using four rectangles, the right‑endpoint approximation of the same curve yields an area that differs from the left‑endpoint result.",
+        "key_concept": "right‑endpoint approximation",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r09": {
+        "narration": "The right‑endpoint sum with four rectangles is R sub 4 equals f of 0.5 times 0.5 plus f of 1 times 0.5 plus f of 1.5 times 0.5 plus f of 2 times 0.5, which equals 8.5.",
+        "key_concept": "right‑endpoint Riemann sum",
+        "glossary": [],
+        "tour_steps": []
+      }
+    }
+  },
+  "block_entries": {
+    "27ee3d952b0bf3d1a439896bb2bfa67e": {
+      "block_id": "blk_p001_r01",
+      "narration": "Picture a coordinate plane. A smooth blue curve rises from the left bottom and flattens toward the right. Four light‑blue rectangles sit under the curve, each touching the curve at its left edge. Their widths are equal and labeled ΔX.",
+      "key_concept": "left‑endpoint approximation",
+      "glossary": [
+        {
+          "term": "left‑endpoint approximation",
+          "simple_meaning": "using the function value at the left side of each subinterval to estimate area"
+        }
+      ],
+      "tour_steps": [
+        {
+          "title": "Draw the axes",
+          "narration": "Start with a horizontal line for the x‑axis and a vertical line for the y‑axis intersecting at the origin. Label the x‑axis ticks a=x₀, x₁, x₂, x₃, b=x₄. Keep the y‑axis unlabeled for simplicity."
+        },
+        {
+          "title": "Sketch the curve",
+          "narration": "From the point a=x₀ draw a smooth blue line that rises steeply, then levels off as it moves right toward b=x₄. The curve stays below the top of the rectangle tops."
+        },
+        {
+          "title": "Place the rectangles",
+          "narration": "Divide the x‑interval into four equal parts. At each left endpoint draw a rectangle of width ΔX and height equal to the curve’s value there. Stack them side by side under the curve."
+        },
+        {
+          "title": "Label ΔX",
+          "narration": "Write ΔX along each rectangle’s width, centered. The rectangles form a staircase that underestimates the true area."
+        },
+        {
+          "title": "Summarize",
+          "narration": "The sum of the four rectangle areas approximates the integral of f(x) from a to b using left‑endpoint values."
+        }
+      ],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "066a3c699790b7656bb1c3a63b0c20ba": {
+      "block_id": "blk_p001_r02",
+      "narration": "Figure 5.9 refines the picture by splitting the same interval into eight subintervals. With twice as many rectangles the gaps between the stepped tops and the curve shrink. The remaining white space represents the portion of the area not captured by the approximation.",
+      "key_concept": "improved approximation",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "83ec2e59b52f3dca18de08ba7627302e": {
+      "block_id": "blk_p001_r03",
+      "narration": "The left‑endpoint sum with eight rectangles is written as L sub 8 equals f of 0 times 0.25 plus f of 0.25 times 0.25 plus f of 0.5 times 0.25 plus f of 0.75 times 0.25 plus f of 1 times 0.25 plus f of 1.25 times 0.25 plus f of 1.5 times 0.25 plus f of 1.75 times 0.25, which equals 7.75.",
+      "key_concept": "Riemann sum expression",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "7499ebef8527a52473eecd797963a99b": {
+      "block_id": "blk_p001_r04",
+      "narration": "Figure 5.9 shows the curve over a larger interval from a=x₀ to b=x₈, now with eight equal‑width light‑teal rectangles. Each rectangle touches the curve at its left endpoint, forming a left‑endpoint Riemann sum. The curve rises gently in the middle and steeply near the ends, creating small gaps.",
+      "key_concept": "left‑endpoint Riemann sum",
+      "glossary": [],
+      "tour_steps": [
+        {
+          "title": "Draw the axes",
+          "narration": "Begin with a horizontal x‑axis and a vertical y‑axis intersecting at the origin. Label the x‑axis ticks a=x₀, x₁, x₂, x₃, x₄, x₅, x₆, x₇, b=x₈."
+        },
+        {
+          "title": "Plot the curve",
+          "narration": "From a=x₀ draw a smooth blue line that rises from below the axis, levels near the middle, then climbs steeply toward b=x₈."
+        },
+        {
+          "title": "Divide the interval",
+          "narration": "Mark eight equal segments along the x‑axis. At each left endpoint draw a rectangle of width ΔX and height equal to the curve’s value there."
+        },
+        {
+          "title": "Shade the rectangles",
+          "narration": "Fill each rectangle with light‑teal shading, leaving a small triangular gap between the rectangle top and the curve above."
+        },
+        {
+          "title": "Explain the effect",
+          "narration": "Doubling the number of rectangles reduces the gaps, making the staircase closer to the true area under the curve."
+        }
+      ],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "eadb3e635572268a57ca446aee47c279": {
+      "block_id": "blk_p001_r05",
+      "narration": "Figure 5.10 pushes the idea further, using thirty‑two narrow rectangles. The stepped shape hugs the curve almost perfectly, leaving only tiny triangular gaps. The total area of these rectangles is close to the true integral.",
+      "key_concept": "convergence of Riemann sums",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "b31d503e6daca632d9ca577c2c68e4d9": {
+      "block_id": "blk_p001_r06",
+      "narration": "The left‑endpoint sum with thirty‑two rectangles is L sub 32 equals f of 0 times 0.0625 plus f of 0.0625 times 0.0625 plus f of 0.125 times 0.0625 plus … up to f of 1.9375 times 0.0625, which equals 7.9375.",
+      "key_concept": "refined Riemann sum",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "f54e0d6929b1bfa7d1c87b358819ab9d": {
+      "block_id": "blk_p001_r07",
+      "narration": "Figure 5.10 displays the same increasing curve from a=x₀ to b=x₃₂, now underlined by 32 very narrow left‑endpoint teal rectangles. The final two tick marks near the right edge are highlighted with small arrows and labeled x₃₁ and b=x₃₂. The rectangles almost seal the area under the curve.",
+      "key_concept": "dense left‑endpoint approximation",
+      "glossary": [],
+      "tour_steps": [
+        {
+          "title": "Set up the axes",
+          "narration": "Draw a horizontal x‑axis and a vertical y‑axis. Label the x‑axis ticks a=x₀, x₃₁, b=x₃₂."
+        },
+        {
+          "title": "Draw the curve",
+          "narration": "From a=x₀ plot a smooth blue line that rises steadily to b=x₃₂."
+        },
+        {
+          "title": "Add the rectangles",
+          "narration": "Mark thirty‑two equal segments along the x‑axis. At each left endpoint draw a narrow rectangle of width ΔX and height equal to the curve’s value there."
+        },
+        {
+          "title": "Shade and annotate",
+          "narration": "Fill each rectangle with teal shading. Near the right edge point out x₃₁ and b=x₃₂ with diagonal arrows."
+        },
+        {
+          "title": "Conclude the picture",
+          "narration": "The rectangles now cover almost all the area under the curve, illustrating how increasing the number of subintervals improves the approximation."
+        }
+      ],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "2450ecaa3e0adf34605c5b242892e27b": {
+      "block_id": "blk_p001_r08",
+      "narration": "The text introduces the right‑endpoint method. Using four rectangles, the right‑endpoint approximation of the same curve yields an area that differs from the left‑endpoint result.",
+      "key_concept": "right‑endpoint approximation",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "90c3545fa7c723b566823ab63e400e2a": {
+      "block_id": "blk_p001_r09",
+      "narration": "The right‑endpoint sum with four rectangles is R sub 4 equals f of 0.5 times 0.5 plus f of 1 times 0.5 plus f of 1.5 times 0.5 plus f of 2 times 0.5, which equals 8.5.",
+      "key_concept": "right‑endpoint Riemann sum",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-20b",
+      "lang": "en",
+      "style": "teach"
+    }
+  }
+}
