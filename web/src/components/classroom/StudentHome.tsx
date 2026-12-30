@@ -33,8 +33,14 @@ import {
   listJoinedCloudClasses,
 } from "@/lib/cloudSync";
 import { getSupabaseClient } from "@/lib/supabaseClient";
-import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmentsPanel";
-import { StudentDoubtsPanel } from "@/components/classroom/StudentDoubtsPanel";
+import {
+  StudentAssignmentsPanel,
+  type StudentAssignmentsPanelHandle,
+} from "@/components/classroom/StudentAssignmentsPanel";
+import {
+  StudentDoubtsPanel,
+  type StudentDoubtsPanelHandle,
+} from "@/components/classroom/StudentDoubtsPanel";
 import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
 import { isValidRoomCode, normalizeServerBaseUrl, sanitizeRoomCode } from "@/lib/classroomSync";
 import { playAlertClip } from "@/lib/alertAudio";
@@ -49,7 +55,7 @@ import {
   updateProfile,
 } from "@/lib/lmsClient";
 import { type VisionProfileId } from "@/lib/visionProfiles";
-import { getDefaultVoice, synthesizeSpeech } from "@/lib/ttsClient";
+import { UnifiedSpeechController, getDefaultVoice } from "@/lib/ttsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 const QUICK_VISION_OPTIONS: Array<{ id: VisionProfileId; labelEn: string; labelHi: string }> = [
@@ -73,6 +79,7 @@ export interface StudentHomeHandle {
   toggleDoubts: () => void;
   openAskTeacher: () => void;
   focusAssignments: () => void;
+  openFirstPendingQuiz: () => boolean;
   refreshClasses: () => void;
   announceHomeStatus: () => void;
 }
@@ -110,6 +117,7 @@ const ENROLLED_CLASS_STORAGE_KEY = "stemsense.enrolled_class.v1";
 const CLASS_ENDED_NOTICE_STORAGE_KEY = "stemsense.class_ended_notice.v1";
 const AUTO_JOIN_LIVE_STORAGE_KEY = "stemsense_auto_join_live";
 const MANUALLY_LEFT_ROOMS_SESSION_KEY = "stemsense.manually_left_rooms.v1";
+const STUDENT_HOME_GREETED_KEY = "stemsense.student_home_greeted.v1";
 
 function readManuallyLeftRooms(): Set<string> {
   if (typeof window === "undefined") return new Set();
@@ -200,7 +208,26 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
   const classEndedNoticeRef = useRef<HTMLOutputElement | null>(null);
   const lastFocusBeforeDoubtRef = useRef<HTMLElement | null>(null);
   const doubtRestoreTimerRef = useRef<number | null>(null);
-  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speechCtrlRef = useRef<UnifiedSpeechController | null>(null);
+  const assignmentsPanelRef = useRef<StudentAssignmentsPanelHandle | null>(null);
+  const doubtsPanelRef = useRef<StudentDoubtsPanelHandle | null>(null);
+  const guidesTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const doubtsTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onTeacherServerUrlChangeRef = useRef(onTeacherServerUrlChange);
+  const screenReaderModeRef = useRef(screenReaderMode);
+  const langRef = useRef(lang);
+
+  useEffect(() => {
+    onTeacherServerUrlChangeRef.current = onTeacherServerUrlChange;
+  }, [onTeacherServerUrlChange]);
+
+  useEffect(() => {
+    screenReaderModeRef.current = screenReaderMode;
+    langRef.current = lang;
+    if (screenReaderMode) {
+      speechCtrlRef.current?.stop();
+    }
+  }, [screenReaderMode, lang]);
 
   useEffect(() => {
     return () => {
@@ -245,71 +272,72 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
   }, []);
 
   const stopStudentHomeTts = useCallback(() => {
-    if (ttsAudioRef.current) {
-      try {
-        ttsAudioRef.current.pause();
-        ttsAudioRef.current.src = "";
-      } catch {
-        // ignore
-      }
-      ttsAudioRef.current = null;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
-      }
-    }
+    speechCtrlRef.current?.stop();
   }, []);
 
   useEffect(() => {
-    return () => stopStudentHomeTts();
-  }, [stopStudentHomeTts]);
+    return () => {
+      speechCtrlRef.current?.stop();
+      speechCtrlRef.current = null;
+    };
+  }, []);
 
   const handleSpeakText = useCallback(
     (text: string) => {
       const clean = (text || "").trim();
-      if (!clean || screenReaderMode) return;
-      stopStudentHomeTts();
-      const targetLang = lang === "hi" ? "hi" : "en";
-      const fallbackWebSpeech = () => {
-        if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-        try {
-          const utter = new SpeechSynthesisUtterance(clean);
-          utter.lang = targetLang === "hi" ? "hi-IN" : "en-US";
-          window.speechSynthesis.speak(utter);
-        } catch {
-          // ignore
+      if (!clean || screenReaderModeRef.current) return;
+      if (!speechCtrlRef.current) {
+        speechCtrlRef.current = new UnifiedSpeechController();
+      }
+      const targetLang = langRef.current === "hi" ? "hi" : "en";
+      void speechCtrlRef.current.play(
+        {
+          text: clean,
+          lang: targetLang,
+          voice: getDefaultVoice(targetLang),
+          rate: 1.0,
+          skipTimestamps: true,
+        },
+        {
+          onError: (errMsg, code) => {
+            if (code === "cancelled") return;
+            const visibleMsg =
+              code === "autoplay_blocked"
+                ? targetLang === "hi"
+                  ? "ऑडियो स्वतः चलना रुका है — सुनने के लिए कोई कुंजी दबाएँ।"
+                  : "Audio autoplay was blocked — press a key or click again to hear speech."
+                : errMsg ||
+                  (targetLang === "hi"
+                    ? "आवाज़ इंजन उपलब्ध नहीं है।"
+                    : "Speech engine is unavailable right now.");
+            setStatusMsg(visibleMsg);
+            playAlertClip(
+              code === "autoplay_blocked" ? "tts_autoplay_blocked" : "tts_unavailable",
+              targetLang,
+              {
+                earcon: "error",
+                srText: visibleMsg,
+                screenReaderMode: screenReaderModeRef.current,
+              }
+            );
+          },
         }
-      };
-      void synthesizeSpeech({
-        text: clean,
-        lang: targetLang,
-        voice: getDefaultVoice(targetLang),
-        rate: 1.0,
-        skipTimestamps: true,
-      })
-        .then((res) => {
-          if (!res?.audio_url) {
-            fallbackWebSpeech();
-            return;
-          }
-          const audio = new Audio(res.audio_url);
-          ttsAudioRef.current = audio;
-          audio.onended = () => {
-            if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
-          };
-          void audio.play().catch(() => {
-            if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
-            fallbackWebSpeech();
-          });
-        })
-        .catch(() => {
-          fallbackWebSpeech();
-        });
+      );
     },
-    [lang, screenReaderMode, stopStudentHomeTts]
+    []
+  );
+
+  const speakOrAnnounce = useCallback(
+    (text: string, priority: "polite" | "assertive" = "polite") => {
+      const clean = (text || "").trim();
+      if (!clean) return;
+      if (screenReaderModeRef.current) {
+        announceToScreenReader(clean, priority);
+      } else {
+        handleSpeakText(clean);
+      }
+    },
+    [handleSpeakText]
   );
 
   useEffect(() => {
@@ -380,7 +408,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
   );
 
   const syncStudentClasses = useCallback(
-    async (profileName?: string | null) => {
+    async (profileName?: string | null, announceResult = false) => {
       setCheckingClasses(true);
       try {
         // Automatically accept & claim every class added for this student's email
@@ -453,12 +481,29 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           if (!classSetChanged) {
             setCloudRefreshTick((n) => n + 1);
           }
+        } else if (announceResult) {
+          const liveCount = nextLiveMap.size;
+          const summaryMsg = isHi
+            ? `अपडेट पूर्ण: ${classes.length} कक्षाएँ, ${liveCount} लाइव।`
+            : `Updated: ${classes.length} ${classes.length === 1 ? "class" : "classes"}, ${liveCount} live.`;
+          setStatusMsg(summaryMsg);
+          playEarcon("success");
+          speakOrAnnounce(summaryMsg, "polite");
+        }
+      } catch {
+        if (announceResult) {
+          const errText = isHi
+            ? "कक्षाएँ अपडेट नहीं हो सकीं।"
+            : "Could not refresh classes. Check your connection.";
+          setErrorMsg(errText);
+          playEarcon("error");
+          speakOrAnnounce(errText, "assertive");
         }
       } finally {
         setCheckingClasses(false);
       }
     },
-    [announceClassLive, isHi, lang, screenReaderMode]
+    [announceClassLive, isHi, lang, screenReaderMode, speakOrAnnounce]
   );
 
   const handleCloudAuthChange = useCallback(
@@ -639,14 +684,21 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         "postgres_changes",
         { event: "*", schema: "public", table: "custom_quizzes" },
         (payload) => {
-          const newRow = payload.new as { is_published?: boolean } | null;
-          const oldRow = payload.old as { is_published?: boolean } | null;
+          const newRow = payload.new as { is_published?: boolean; class_id?: string } | null;
+          const oldRow = payload.old as { is_published?: boolean; class_id?: string } | null;
+          const rowClassId = newRow?.class_id || oldRow?.class_id;
+          const isEnrolledClass =
+            Boolean(rowClassId) &&
+            (joinedClassesRef.current.some((cls) => cls.id === rowClassId) ||
+              enrolledClassRef.current?.id === rowClassId);
+          if (!isEnrolledClass) return;
           if (
             (payload.eventType === "INSERT" && newRow?.is_published !== false) ||
             (payload.eventType === "UPDATE" && newRow?.is_published === true && oldRow?.is_published !== true)
           ) {
             playAlertClip("new_quiz", lang, {
               earcon: "tick",
+              srText: isHi ? "नई प्रश्नोत्तरी मिली। Q दबाएँ।" : "New quiz posted. Press Q.",
               screenReaderMode,
               politeness: "polite",
             });
@@ -658,9 +710,18 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         "postgres_changes",
         { event: "*", schema: "public", table: "assignments" },
         (payload) => {
+          const newRow = payload.new as { class_id?: string } | null;
+          const oldRow = payload.old as { class_id?: string } | null;
+          const rowClassId = newRow?.class_id || oldRow?.class_id;
+          const isEnrolledClass =
+            Boolean(rowClassId) &&
+            (joinedClassesRef.current.some((cls) => cls.id === rowClassId) ||
+              enrolledClassRef.current?.id === rowClassId);
+          if (!isEnrolledClass) return;
           if (payload.eventType === "INSERT") {
             playAlertClip("new_assignment", lang, {
               earcon: "tick",
+              srText: isHi ? "नया असाइनमेंट मिला। Q दबाएँ।" : "New assignment posted. Press Q.",
               screenReaderMode,
               politeness: "polite",
             });
@@ -818,7 +879,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       await navigator.clipboard.writeText(cloudProfile.email);
       setCopiedAccountEmail(true);
       playEarcon("success");
-      announceToScreenReader(
+      speakOrAnnounce(
         isHi
           ? `ईमेल ${cloudProfile.email} कॉपी हो गया।`
           : `Copied email ${cloudProfile.email}.`,
@@ -827,7 +888,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       window.setTimeout(() => setCopiedAccountEmail(false), 1800);
     } catch {
       playEarcon("error");
+      const msg = isHi
+        ? `क्लिपबोर्ड कॉपी विफल। ईमेल: ${cloudProfile.email}`
+        : `Could not copy email. Email is ${cloudProfile.email}.`;
       setStatusMsg(cloudProfile.email);
+      speakOrAnnounce(msg, "assertive");
     }
   };
   const [storedClassEndedNotice, setStoredClassEndedNotice] = useState<string | null>(null);
@@ -928,23 +993,23 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         if (profile.display_name) setStudentName(profile.display_name);
         if (profile.teacher_server_url) {
           setServerAddress(profile.teacher_server_url);
-          onTeacherServerUrlChange?.(normalizeServerBaseUrl(profile.teacher_server_url));
+          onTeacherServerUrlChangeRef.current?.(normalizeServerBaseUrl(profile.teacher_server_url));
         } else if (defaultTeacherServerUrl) {
           setServerAddress(defaultTeacherServerUrl);
-          onTeacherServerUrlChange?.(normalizeServerBaseUrl(defaultTeacherServerUrl));
+          onTeacherServerUrlChangeRef.current?.(normalizeServerBaseUrl(defaultTeacherServerUrl));
         }
       })
       .catch(() => {
         // Offline / backend not running yet — keep port-3001 teacher default if applicable
         if (active && defaultTeacherServerUrl) {
           setServerAddress((prev) => prev || defaultTeacherServerUrl);
-          onTeacherServerUrlChange?.(normalizeServerBaseUrl(defaultTeacherServerUrl));
+          onTeacherServerUrlChangeRef.current?.(normalizeServerBaseUrl(defaultTeacherServerUrl));
         }
       });
     return () => {
       active = false;
     };
-  }, [onTeacherServerUrlChange]);
+  }, []);
 
   const handleJoinSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -957,9 +1022,20 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       typeof window !== "undefined" && window.location.port === "3001"
         ? `${window.location.protocol}//${window.location.hostname}:8000`
         : "";
-    const serverBaseUrl = normalizeServerBaseUrl(serverAddress || defaultTeacherServerUrl);
+    const rawServerInput = serverAddress.trim();
+    if (rawServerInput && !normalizeServerBaseUrl(rawServerInput)) {
+      const msg = isHi
+        ? "अमान्य शिक्षक सर्वर पता। उदाहरण: http://192.168.1.42:8000"
+        : "Invalid teacher server address. Use format http://192.168.1.42:8000.";
+      setShowServerOptions(true);
+      setErrorMsg(msg);
+      playEarcon("error");
+      speakOrAnnounce(msg, "assertive");
+      return;
+    }
+    const serverBaseUrl = normalizeServerBaseUrl(rawServerInput || defaultTeacherServerUrl);
     if (serverBaseUrl) {
-      onTeacherServerUrlChange?.(serverBaseUrl);
+      onTeacherServerUrlChangeRef.current?.(serverBaseUrl);
     }
 
     if (!trimmedRaw) {
@@ -1233,6 +1309,69 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     void handleJoinLiveClass(cleanRoom, live.serverUrl);
   }, [autoJoinLive, busy, findFirstLiveRoom, handleJoinLiveClass, joinedClasses, joiningRoomCode, localLiveRoom]);
 
+  // Once-per-app-launch cold-start cue when SR First is OFF
+  useEffect(() => {
+    if (screenReaderModeRef.current || typeof window === "undefined") return;
+    try {
+      if (window.sessionStorage.getItem(STUDENT_HOME_GREETED_KEY) === "1") return;
+    } catch {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (screenReaderModeRef.current) return;
+      try {
+        if (window.sessionStorage.getItem(STUDENT_HOME_GREETED_KEY) === "1") return;
+        window.sessionStorage.setItem(STUDENT_HOME_GREETED_KEY, "1");
+      } catch {
+        return;
+      }
+      const live = findFirstLiveRoom();
+      const base =
+        langRef.current === "hi"
+          ? "छात्र गृह। स्थिति के लिए I या सहायता के लिए 0 दबाएँ।"
+          : "Student Home. Press I for status, or 0 for help.";
+      const livePart = live
+        ? langRef.current === "hi"
+          ? " लाइव कक्षा तैयार है, J दबाएँ।"
+          : " Live class ready, press J."
+        : "";
+      playEarcon("start");
+      handleSpeakText(`${base}${livePart}`);
+    }, 650);
+    return () => window.clearTimeout(timer);
+    // Intentionally fire only once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Escape closes inline My Doubts / My Saved Study Guides panels and restores focus to trigger
+  useEffect(() => {
+    if (activeQuickTab === "none") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')) return;
+      e.preventDefault();
+      const closing = activeQuickTab;
+      setActiveQuickTab("none");
+      speakOrAnnounce(
+        closing === "guides"
+          ? isHi
+            ? "अध्ययन गाइड बंद किए गए।"
+            : "My Saved Study Guides closed."
+          : isHi
+            ? "मेरे प्रश्न पैनल बंद किया गया।"
+            : "My Doubts panel closed.",
+        "polite"
+      );
+      window.setTimeout(() => {
+        const trigger =
+          closing === "guides" ? guidesTriggerBtnRef.current : doubtsTriggerBtnRef.current;
+        trigger?.focus();
+      }, 0);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeQuickTab, isHi, speakOrAnnounce]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -1246,7 +1385,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             // ignore
           }
         }
-        announceToScreenReader(
+        speakOrAnnounce(
           isHi
             ? "कक्षा या लाइव रूम कोड बॉक्स पर फ़ोकस किया गया।"
             : "Focused on Class or Live Room Code input.",
@@ -1256,7 +1395,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       joinLiveClass: () => {
         const live = findFirstLiveRoom();
         if (live) {
-          announceToScreenReader(
+          speakOrAnnounce(
             isHi
               ? `${live.className} की लाइव कक्षा रूम ${live.roomCode} से जुड़ रहे हैं।`
               : `Joining live class ${live.className}, room ${live.roomCode}.`,
@@ -1277,8 +1416,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         const msg = isHi
           ? "अभी कोई लाइव कक्षा नहीं चल रही है। कोड दर्ज करने के लिए बॉक्स पर फ़ोकस किया गया।"
           : "No live class is active right now. Focused on the class code box.";
-        announceToScreenReader(msg, "polite");
-        if (!screenReaderMode) handleSpeakText(msg);
+        speakOrAnnounce(msg, "polite");
         return false;
       },
       toggleGuides: () => {
@@ -1288,7 +1426,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         }
         setActiveQuickTab((prev) => {
           const next = prev === "guides" ? "none" : "guides";
-          announceToScreenReader(
+          speakOrAnnounce(
             next === "guides"
               ? isHi
                 ? "मेरे सहेजे गए अध्ययन गाइड खोले गए।"
@@ -1300,6 +1438,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           );
           if (next === "guides") {
             focusHeadingById("saved-guides-heading");
+          } else {
+            window.setTimeout(() => guidesTriggerBtnRef.current?.focus(), 0);
           }
           return next;
         });
@@ -1311,48 +1451,73 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         }
         setActiveQuickTab((prev) => {
           const next = prev === "doubts" ? "none" : "doubts";
-          announceToScreenReader(
-            next === "doubts"
-              ? isHi
-                ? "मेरे प्रश्न पैनल खोला गया।"
-                : "My Doubts panel opened."
-              : isHi
-                ? "मेरे प्रश्न पैनल बंद किया गया।"
-                : "My Doubts panel closed.",
-            "polite"
-          );
           if (next === "doubts") {
-            focusHeadingById("student-doubts-heading");
+            speakOrAnnounce(
+              isHi ? "मेरे प्रश्न पैनल खोला गया।" : "My Doubts panel opened.",
+              "polite"
+            );
+            window.setTimeout(() => {
+              const jumped = doubtsPanelRef.current?.focusNewestAnswered();
+              if (!jumped) focusHeadingById("student-doubts-heading");
+            }, 120);
+          } else {
+            speakOrAnnounce(
+              isHi ? "मेरे प्रश्न पैनल बंद किया गया।" : "My Doubts panel closed.",
+              "polite"
+            );
+            window.setTimeout(() => doubtsTriggerBtnRef.current?.focus(), 0);
           }
           return next;
         });
       },
       openAskTeacher: () => {
         openAskDoubtWithFocusCapture();
-        announceToScreenReader(
-          isHi ? "शिक्षक से पूछें संवाद खोला गया।" : "Ask Teacher dialog opened.",
-          "polite"
-        );
+        if (screenReaderModeRef.current) {
+          announceToScreenReader(
+            isHi ? "शिक्षक से पूछें संवाद खोला गया।" : "Ask Teacher dialog opened.",
+            "polite"
+          );
+        }
       },
       focusAssignments: () => {
+        const focusedQuiz = assignmentsPanelRef.current?.focusNewestQuiz() ?? false;
+        if (focusedQuiz) return;
+        const focusedTask = assignmentsPanelRef.current?.focusNewestAssignment() ?? false;
+        if (focusedTask) return;
         focusHeadingById("student-work-heading");
-        announceToScreenReader(
+        speakOrAnnounce(
           isHi
             ? "असाइनमेंट और क्विज़ अनुभाग पर फ़ोकस किया गया।"
             : "Focused on Assignments and Quizzes section.",
           "polite"
         );
       },
-      refreshClasses: () => {
-        if (cloudProfile) {
-          void syncStudentClasses(cloudProfile.full_name);
+      openFirstPendingQuiz: () => {
+        const opened = assignmentsPanelRef.current?.openFirstPendingQuiz() ?? false;
+        if (!opened) {
+          const msg = isHi
+            ? "अभी कोई लंबित प्रश्नोत्तरी नहीं है।"
+            : "No pending quizzes right now.";
+          speakOrAnnounce(msg, "polite");
         }
+        return opened;
+      },
+      refreshClasses: () => {
         setCloudRefreshTick((n) => n + 1);
-        const msg = isHi ? "कक्षाएँ और कार्य रीफ्रेश हो रहे हैं।" : "Refreshing classes and assignments.";
-        setStatusMsg(msg);
         playEarcon("tick");
-        announceToScreenReader(msg, "polite");
-        if (!screenReaderMode) handleSpeakText(msg);
+        if (cloudProfile) {
+          const startMsg = isHi
+            ? "कक्षाएँ और कार्य रीफ्रेश हो रहे हैं।"
+            : "Refreshing classes and assignments.";
+          setStatusMsg(startMsg);
+          void syncStudentClasses(cloudProfile.full_name, true);
+        } else {
+          const msg = isHi
+            ? "असाइनमेंट और प्रश्न रीफ्रेश किए जा रहे हैं।"
+            : "Refreshed assignments and doubts.";
+          setStatusMsg(msg);
+          speakOrAnnounce(msg, "polite");
+        }
       },
       announceHomeStatus: () => {
         const live = findFirstLiveRoom();
@@ -1378,8 +1543,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           ? `छात्र गृह। ${classSummary}${liveSummary}। ${notesCount} अध्ययन गाइड, ${studentDoubtsCount} प्रश्न। शॉर्टकट: ${mod}J लाइव कक्षा या कोड, ${mod}L पुस्तकालय, ${mod}N गाइड, ${mod}D प्रश्न, ${mod}A शिक्षक से पूछें, ${mod}Q असाइनमेंट, ${mod}R रीफ्रेश, ${mod}P दृष्टि प्रोफ़ाइल, ${mod}V वॉइस कमांड, ${mod}0 सहायता।`
           : `Student Home. ${classSummary}${liveSummary}. ${notesCount} saved study guides, ${studentDoubtsCount} doubts. Shortcuts: ${mod}J join live class or code box, ${mod}L library, ${mod}N study guides, ${mod}D doubts, ${mod}A ask teacher, ${mod}Q assignments, ${mod}R refresh, ${mod}P vision profile, ${mod}V voice commands, ${mod}0 help.`;
         setStatusMsg(msg);
-        announceToScreenReader(msg, "polite");
-        if (!screenReaderMode) handleSpeakText(msg);
+        speakOrAnnounce(msg, "polite");
       },
     }),
     [
@@ -1388,13 +1552,13 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       findFirstLiveRoom,
       focusHeadingById,
       handleJoinLiveClass,
-      handleSpeakText,
       isHi,
       notesCount,
       onOpenDoubts,
       onOpenStudyGuides,
       openAskDoubtWithFocusCapture,
       screenReaderMode,
+      speakOrAnnounce,
       studentDoubtsCount,
       syncStudentClasses,
     ]
@@ -1500,7 +1664,13 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <CloudAuthButton defaultRole="student" lang={lang} onAuthChange={handleCloudAuthChange} />
+            <CloudAuthButton
+              defaultRole="student"
+              lang={lang}
+              screenReaderMode={screenReaderMode}
+              onSpeakText={handleSpeakText}
+              onAuthChange={handleCloudAuthChange}
+            />
 
             <div className="inline-flex items-center gap-1.5">
               <Eye className="w-3.5 h-3.5 text-[var(--ink-secondary)] shrink-0" aria-hidden="true" />
@@ -1556,9 +1726,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
 
       <main
         id="reader-main"
-        data-no-focus-frame="true"
         tabIndex={-1}
-        className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6"
+        className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
       >
         {resolvedClassEndedNotice && (
           <output
@@ -1725,7 +1894,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
               <button
                 type="button"
                 disabled={checkingClasses}
-                onClick={() => void syncStudentClasses(cloudProfile.full_name)}
+                onClick={() => void syncStudentClasses(cloudProfile.full_name, true)}
                 className="min-h-8 px-3 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-bold hover:border-[var(--accent)] disabled:opacity-60 cursor-pointer"
               >
                 {checkingClasses
@@ -1952,40 +2121,51 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                   </output>
                 )}
 
-                <label
-                  htmlFor="student-auto-join-live"
-                  className="flex items-center gap-2.5 min-h-9 px-3 py-1.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer select-none"
-                >
-                  <input
-                    id="student-auto-join-live"
-                    type="checkbox"
-                    checked={autoJoinLive}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setAutoJoinLive(next);
-                      playEarcon(next ? "toggleOn" : "toggleOff");
-                      try {
-                        window.localStorage.setItem(AUTO_JOIN_LIVE_STORAGE_KEY, String(next));
-                      } catch {
-                        // ignore storage errors
-                      }
-                      announceToScreenReader(
-                        next
-                          ? isHi
-                            ? "लाइव कक्षा में स्वतः जुड़ना चालू।"
-                            : "Auto-join live classes enabled."
-                          : isHi
-                            ? "लाइव कक्षा में स्वतः जुड़ना बंद।"
-                            : "Auto-join live classes disabled.",
-                        "polite"
-                      );
-                    }}
-                    className="h-4 w-4 accent-[var(--accent)] shrink-0 cursor-pointer"
-                  />
-                  <span>
-                    {isHi ? "लाइव कक्षा में स्वतः जुड़ें" : "Auto-join live classes"}
-                  </span>
-                </label>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="student-auto-join-live"
+                    className="flex items-center gap-2.5 min-h-9 px-3 py-1.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer select-none"
+                  >
+                    <input
+                      id="student-auto-join-live"
+                      type="checkbox"
+                      aria-describedby="student-auto-join-live-desc"
+                      checked={autoJoinLive}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setAutoJoinLive(next);
+                        playEarcon(next ? "toggleOn" : "toggleOff");
+                        try {
+                          window.localStorage.setItem(AUTO_JOIN_LIVE_STORAGE_KEY, String(next));
+                        } catch {
+                          // ignore storage errors
+                        }
+                        speakOrAnnounce(
+                          next
+                            ? isHi
+                              ? "लाइव कक्षा में स्वतः जुड़ना चालू। कक्षा शुरू होने पर आप स्वतः प्रवेश करेंगे।"
+                              : "Auto-join live classes enabled. You will join automatically when a class goes live."
+                            : isHi
+                              ? "लाइव कक्षा में स्वतः जुड़ना बंद।"
+                              : "Auto-join live classes disabled.",
+                          "polite"
+                        );
+                      }}
+                      className="h-4 w-4 accent-[var(--accent)] shrink-0 cursor-pointer"
+                    />
+                    <span>
+                      {isHi ? "लाइव कक्षा में स्वतः जुड़ें" : "Auto-join live classes"}
+                    </span>
+                  </label>
+                  <p
+                    id="student-auto-join-live-desc"
+                    className="text-[11px] text-[var(--ink-secondary)] px-1"
+                  >
+                    {isHi
+                      ? "चालू होने पर शिक्षक की लाइव कक्षा शुरू होते ही स्वतः जुड़ जाएंगे। बाहर निकलने के लिए लाइव बार में Leave दबाएँ।"
+                      : "When enabled, you enter automatically when your teacher starts a live class. Press Leave in the live bar to exit."}
+                  </p>
+                </div>
 
                 <button
                   type="submit"
@@ -2031,6 +2211,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <button
+                  ref={guidesTriggerBtnRef}
                   type="button"
                   onClick={() => {
                     if (onOpenStudyGuides) {
@@ -2057,6 +2238,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 </button>
 
                 <button
+                  ref={doubtsTriggerBtnRef}
                   type="button"
                   onClick={() => {
                     if (onOpenDoubts) {
@@ -2087,6 +2269,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 <StudentNotesPanel
                   key={`notes-${cloudRefreshTick}`}
                   lang={lang}
+                  screenReaderMode={screenReaderMode}
                   serverBaseUrl={
                     typeof window !== "undefined" && window.location.port === "3001"
                       ? null
@@ -2099,8 +2282,10 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
 
               {activeQuickTab === "doubts" && (
                 <StudentDoubtsPanel
+                  ref={doubtsPanelRef}
                   key={`doubts-${cloudRefreshTick}`}
                   lang={lang}
+                  screenReaderMode={screenReaderMode}
                   serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
                   refreshTick={cloudRefreshTick}
                   onSpeakText={handleSpeakText}
@@ -2122,9 +2307,13 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         </div>
 
         <StudentAssignmentsPanel
+          ref={assignmentsPanelRef}
           lang={lang}
           studentName={studentName || cloudProfile?.full_name || "Student"}
           serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+          screenReaderMode={screenReaderMode}
+          onSpeakText={handleSpeakText}
+          onStopSpeech={stopStudentHomeTts}
           isEnrolled={Boolean(enrolledClass)}
           refreshTick={cloudRefreshTick}
         />
@@ -2135,6 +2324,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         lang={lang}
         studentName={studentName || cloudProfile?.full_name || "Student"}
         serverBaseUrl={normalizeServerBaseUrl(serverAddress)}
+        screenReaderMode={screenReaderMode}
+        onSpeakText={handleSpeakText}
         onClose={closeAskDoubtAndRestoreFocus}
         onSubmitted={() => {
           setActiveQuickTab("doubts");

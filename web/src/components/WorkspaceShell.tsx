@@ -147,6 +147,7 @@ import {
   isLocalOfflineVoice,
   prefetchSpeech,
   splitIntoSpeechChunks,
+  stopAllAppAudio,
   synthesizeSpeech,
   UnifiedSpeechController,
 } from "@/lib/ttsClient";
@@ -835,8 +836,24 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     if (!errorMessage) return;
-    announceToScreenReader(errorMessage, "assertive");
+    if (!screenReaderModeRef.current) {
+      speakAnnouncementRef.current(errorMessage);
+    } else {
+      announceToScreenReader(errorMessage, "assertive");
+    }
   }, [errorMessage]);
+
+  const prevOfflineErrorRef = useRef(false);
+  useEffect(() => {
+    const isOffline = Boolean(editionInfo.offlineError);
+    if (isOffline && !prevOfflineErrorRef.current) {
+      playAlertClip("sync_dropped", langRef.current, {
+        earcon: "error",
+        screenReaderMode: screenReaderModeRef.current,
+      });
+    }
+    prevOfflineErrorRef.current = isOffline;
+  }, [editionInfo.offlineError]);
   const pausedAtDiagramRef = useRef(pausedAtDiagram);
   pausedAtDiagramRef.current = pausedAtDiagram;
   const isPlayingRef = useRef(isPlaying);
@@ -1151,7 +1168,7 @@ export function WorkspaceShell() {
 
   // Automatically prepare simplified teacher text for readable blocks when Teach: AI is ON
   useEffect(() => {
-    if (narrationMode !== "teach" || blocks.length === 0) {
+    if (appScreen !== "reader" || narrationMode !== "teach" || blocks.length === 0) {
       setIsPreparingTutorPage(false);
       return;
     }
@@ -1195,7 +1212,7 @@ export function WorkspaceShell() {
     return () => {
       cancelled = true;
     };
-  }, [doc.session_id, doc.filename, currentPage?.page_number, lang, narrationMode, blocks]);
+  }, [appScreen, doc.session_id, doc.filename, currentPage?.page_number, lang, narrationMode, blocks]);
 
   // Sequential sentence-chunk TTS pre-warming (matches TtsAudioController cache keys,
   // avoids ONNX contention, and prioritizes the first chunks of upcoming blocks).
@@ -2787,6 +2804,7 @@ export function WorkspaceShell() {
     };
   }, [editionInfo.isResolved, isTeacherEdition, isStudentInLiveRoom, appScreen, visionSettings.screenReaderMode, askOpen, quizOpen, bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
 
+  const speakAnnouncementRef = useRef<(text: string, preserveStatus?: boolean, forceSpeak?: boolean) => void>(() => {});
   const speakAnnouncement = useCallback((text: string, preserveStatus = false, forceSpeak = false) => {
     const clean = text.trim();
     if (!clean) return;
@@ -2838,14 +2856,26 @@ export function WorkspaceShell() {
           setIsSynthesizing(false);
           setIsPlaying(false);
         },
-        onError: () => {
+        onError: (_err, code) => {
           if (requestId !== playRequestIdRef.current) return;
           setIsSynthesizing(false);
           setIsPlaying(false);
+          if (code === "autoplay_blocked") {
+            playAlertClip("tts_autoplay_blocked", curLang, {
+              earcon: "error",
+              screenReaderMode: screenReaderModeRef.current,
+            });
+          } else if (code === "unavailable") {
+            playAlertClip("tts_unavailable", curLang, {
+              earcon: "error",
+              screenReaderMode: screenReaderModeRef.current,
+            });
+          }
         },
       }
     );
   }, []);
+  speakAnnouncementRef.current = speakAnnouncement;
 
   const whereAmIToggleRef = useRef(false);
 
@@ -3092,8 +3122,24 @@ export function WorkspaceShell() {
           });
         }
         break;
+      case "open_quiz_smart":
+        if (acts.isInLiveRoom()) {
+          acts.openPushedQuiz();
+        } else if (acts.isStudentHome()) {
+          const opened = studentHomeRef.current?.openFirstPendingQuiz() ?? false;
+          if (!opened) {
+            acts.focusAssignments();
+          }
+        } else if (appScreenRef.current === "reader") {
+          openQuizDialog();
+        } else {
+          acts.focusAssignments();
+        }
+        break;
       case "open_auth": {
-        const authBtn = document.querySelector<HTMLButtonElement>("[data-cloud-auth-btn], button[aria-label*='Sign in' i], button[aria-label*='Account' i]");
+        const authBtn = document.querySelector<HTMLButtonElement>(
+          '[data-cloud-auth-btn="true"], [data-cloud-auth-btn], button[aria-label*="Sign in" i], button[aria-label*="Account" i]'
+        );
         if (authBtn) {
           authBtn.click();
         } else {
@@ -3106,22 +3152,71 @@ export function WorkspaceShell() {
           classroomBarRef.current?.dismissReplyBanner();
         }
         break;
-      case "sonify":
-        handleSonifyActive();
+      case "sonify": {
+        const targetDiagram =
+          (inspectedBlock?.block_type === "diagram" ? inspectedBlock : null) ??
+          blocksRef.current.find((b) => b.block_type === "diagram") ??
+          (inspectedBlock && isInspectableBlock(inspectedBlock) ? inspectedBlock : null) ??
+          blocksRef.current.find(isInspectableBlock) ??
+          null;
+        if (targetDiagram) {
+          if (targetDiagram.block_id !== inspectedBlock?.block_id) {
+            setInspectedBlockId(targetDiagram.block_id);
+          }
+          setSonifyTrigger((n) => n + 1);
+        } else {
+          handleSonifyActive();
+        }
         break;
-      case "sonify_speed":
-        handleCycleRate();
+      }
+      case "sonify_speed": {
+        const speedBtn = document.querySelector<HTMLButtonElement>(
+          'button[aria-keyshortcuts="Alt+Shift+S"], button[aria-label*="sonify sweep" i], button[aria-label*="सोनो गति" i]'
+        );
+        if (speedBtn) {
+          speedBtn.click();
+        } else {
+          window.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "s",
+              code: "KeyS",
+              altKey: true,
+              shiftKey: true,
+              bubbles: true,
+            })
+          );
+        }
         break;
+      }
       case "math_tree":
         if (appScreenRef.current !== "reader") {
           playEarcon("error");
-          announceToScreenReader(
-            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
-            "polite"
+          speakAnnouncement(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first."
           );
         } else {
-          jumpToBlockType("equation");
-          setInspectorFocusTrigger((v) => v + 1);
+          const targetEq =
+            (inspectedBlock?.equation ? inspectedBlock : null) ??
+            (blocksRef.current[activeBlockIndexRef.current]?.equation
+              ? blocksRef.current[activeBlockIndexRef.current]
+              : null) ??
+            blocksRef.current.find((b) => Boolean(b.equation)) ??
+            null;
+          if (!targetEq) {
+            playEarcon("error");
+            speakAnnouncement(
+              langRef.current === "hi"
+                ? "इस पृष्ठ पर कोई समीकरण नहीं मिला।"
+                : "No equation found on this page to explore."
+            );
+          } else {
+            setActiveBlockId(targetEq.block_id);
+            setExternalMathSync((prev) => ({
+              equationId: targetEq.block_id,
+              nodePath: null,
+              tick: prev.tick + 1,
+            }));
+          }
         }
         break;
       case "dictionary":
@@ -3214,7 +3309,9 @@ export function WorkspaceShell() {
         playEarcon("tick");
         break;
       case "toggle_table_view": {
-        const tblBtn = document.querySelector<HTMLButtonElement>("button[aria-label*='table view' i], button[aria-label*='grid view' i], button[aria-label*='तालिका दृश्य' i]");
+        const tblBtn = document.querySelector<HTMLButtonElement>(
+          'button[aria-label*="table view" i], button[aria-label*="grid view" i], button[aria-label*="तालिका दृश्य" i]'
+        );
         if (tblBtn) {
           tblBtn.click();
           playEarcon("tick");
@@ -3271,21 +3368,46 @@ export function WorkspaceShell() {
         if (cb) cb.click();
         break;
       }
-      case "sync_doubts":
-        acts.toggleDoubts();
+      case "sync_doubts": {
+        const syncBtn = document.querySelector<HTMLButtonElement>(
+          '[data-sync-doubts-btn], button[aria-label*="Sync Now" i], button[aria-label*="सिंक" i]'
+        );
+        if (syncBtn) {
+          syncBtn.click();
+        } else {
+          acts.toggleDoubts();
+        }
         break;
+      }
       case "toggle_auto_speak": {
-        const cb = document.querySelector<HTMLInputElement>("input[type='checkbox']");
-        if (cb && acts.isStudentHome()) cb.click();
+        const cb = document.querySelector<HTMLInputElement>("[data-auto-speak-toggle]");
+        if (cb) {
+          cb.click();
+        } else {
+          playEarcon("toggleOff");
+          speakAnnouncement(
+            langRef.current === "hi"
+              ? "पहले मेरे प्रश्न पैनल खोलें।"
+              : "Open the My Doubts panel first to toggle auto-speak."
+          );
+        }
         break;
       }
       case "upload_file": {
-        const fileBtn = document.querySelector<HTMLButtonElement>("[aria-label*='Upload' i], [aria-label*='Import' i]");
-        if (fileBtn) fileBtn.click();
+        const fileBtn = document.querySelector<HTMLButtonElement>(
+          'button[aria-label*="Upload" i], button[aria-label*="अपलोड" i], button[aria-label*="Import" i]'
+        );
+        if (fileBtn) {
+          fileBtn.click();
+        } else if (fileInputRef.current) {
+          fileInputRef.current.click();
+        }
         break;
       }
       case "voice_search": {
-        const micBtn = document.querySelector<HTMLButtonElement>("[aria-label*='Voice search' i], [aria-label*='Mic (M)' i]");
+        const micBtn = document.querySelector<HTMLButtonElement>(
+          'button[aria-label*="Voice search" i], button[aria-label*="Mic (M)" i], button[aria-label*="Stop voice search" i], button[aria-label*="रोकें" i]'
+        );
         if (micBtn) micBtn.click();
         break;
       }
@@ -3293,21 +3415,27 @@ export function WorkspaceShell() {
         const dialog = document.querySelector("[role='dialog']");
         const k = String(cmd.option);
         if (dialog) {
-          dialog.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: `Digit${k}`, bubbles: true }));
+          const ev = new KeyboardEvent("keydown", { key: k, code: `Digit${k}`, bubbles: true });
+          dialog.dispatchEvent(ev);
+          window.dispatchEvent(ev);
         }
         break;
       }
       case "quiz_repeat": {
         const dialog = document.querySelector("[role='dialog']");
         if (dialog) {
-          dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR", bubbles: true }));
+          const ev = new KeyboardEvent("keydown", { key: "r", code: "KeyR", bubbles: true });
+          dialog.dispatchEvent(ev);
+          window.dispatchEvent(ev);
         }
         break;
       }
       case "quiz_next": {
         const dialog = document.querySelector("[role='dialog']");
         if (dialog) {
-          dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }));
+          const ev = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true });
+          dialog.dispatchEvent(ev);
+          window.dispatchEvent(ev);
         }
         break;
       }
@@ -3467,6 +3595,9 @@ export function WorkspaceShell() {
         : "Hands-free voice commands ON. Say home, library, next, repeat, raise hand, ask teacher, or help.";
     setStatusMessage(onMsg);
     announceToScreenReader(onMsg, "polite");
+    // Stop any app audio/TTS BEFORE opening the microphone so we never transcribe our own voice.
+    stopAllAppAudio();
+    playEarcon("micReady");
     const listener = createVoiceCommandListener(
       studyLang,
       (action, raw) => {
@@ -4214,10 +4345,37 @@ export function WorkspaceShell() {
   }, [playBlock]);
 
   const speakNumberHelp = useCallback(() => {
+    const isHi = langRef.current === "hi";
+    const sr = screenReaderModeRef.current;
+    const prefix = sr ? "Alt+Shift+" : "";
+    if (classroomRoleRef.current === "student" && Boolean(classroomRoomCodeRef.current)) {
+      speakAnnouncement(
+        isHi
+          ? `लाइव कक्षा शॉर्टकट। Alt+H हाथ उठाएँ, Alt+M माइक, Ctrl+Shift+M शिक्षक म्यूट, Alt+F अनुसरण, Alt+N ऑटो नोट्स, Alt+S नोट सहेजें, Alt+Q लाइव क्विज़, Alt+R उत्तर सुनें, Alt+D प्रश्न पैनल, Alt+U ऑडियो चालू, Alt+P दोहराएँ, Alt+L कक्षा छोड़ें। ${prefix}0 सहायता, Escape बंद करें।`
+          : `Live class shortcuts. Alt+H raise hand, Alt+M toggle mic, Ctrl+Shift+M mute teacher, Alt+F follow teacher, Alt+N auto notes, Alt+S save note, Alt+Q live quiz, Alt+R read reply, Alt+D doubts drawer, Alt+U enable audio, Alt+P request repeat, Alt+L leave class. ${prefix}0 help menu, Escape close or stop.`
+      );
+      return;
+    }
+    if (isStudentHomeActiveRef.current) {
+      speakAnnouncement(
+        isHi
+          ? `छात्र गृह शॉर्टकट। ${prefix}J लाइव कक्षा जुड़ें, ${prefix}Q असाइनमेंट और क्विज़, ${prefix}D मेरे प्रश्न, ${prefix}A शिक्षक से पूछें, ${prefix}N नोट्स और गाइड, ${prefix}L पुस्तकालय, ${prefix}R रीफ्रेश, ${prefix}P प्रोफ़ाइल बदलें, ${prefix}I स्थिति, ${prefix}V वॉइस कमांड, ${prefix}0 यह मेनू।`
+          : `Student Home shortcuts. ${prefix}J join live class, ${prefix}Q assignments and quizzes, ${prefix}D my doubts, ${prefix}A ask teacher, ${prefix}N notes and guides, ${prefix}L library, ${prefix}R refresh, ${prefix}P cycle profile, ${prefix}I status, ${prefix}V voice commands, ${prefix}0 this help menu.`
+      );
+      return;
+    }
+    if (appScreenRef.current === "library") {
+      speakAnnouncement(
+        isHi
+          ? `पुस्तकालय शॉर्टकट। तीर कुंजियाँ किताबें बदलें, Enter खोलें, 1 से 9 तेज़ लॉन्च, स्लैश खोजें, ${prefix}M वॉइस खोज, ${prefix}U फ़ाइल अपलोड, ${prefix}S सुइट, Ctrl+Shift+K कमांड पैलेट, ${prefix}V वॉइस कमांड, ${prefix}0 यह सहायता मेनू।`
+          : `Library shortcuts. Arrows browse, Enter open, 1 to 9 quick launch, Slash search chapters, ${prefix}M voice search, ${prefix}U upload PDF or photo, ${prefix}S parity suite, Ctrl+Shift+K command palette, ${prefix}V voice commands, ${prefix}0 this help menu.`
+      );
+      return;
+    }
     speakAnnouncement(
-      langRef.current === "hi"
-        ? "नंबर की गाइड। स्पेस या 5 से पढ़ें या रोकें। 1 पिछला, 2 दोहराएँ, 3 अगला। 4 प्रश्न पूछें। 6 क्विज़। 7 अगला आरेख। 8 भाषा बदलें। 9 अगला पृष्ठ, शिफ्ट 9 पिछला पृष्ठ। 0 यह सहायता मेनू। एस्केप से बंद करें।"
-        : "Number key guide. Space or 5 to play or pause. 1 previous, 2 repeat, 3 next. 4 ask this page. 6 quick check quiz. 7 next diagram. 8 switch English or Hindi. 9 next page, Shift 9 previous page. 0 help menu. Escape to stop or close."
+      isHi
+        ? `रीडर शॉर्टकट। ${prefix}Space या 5 पढ़ें/रोकें, 1 पिछला, 2 दोहराएँ, 3 अगला, 4 प्रश्न पूछें, 6 क्विज़, 7 आरेख, 8 भाषा बदलें, 9 अगला पृष्ठ, Shift+9 पिछला पृष्ठ, ${prefix}S ध्वनि ग्राफ, ${prefix}E समीकरण ट्री, ${prefix}I मैं कहाँ हूँ, ${prefix}H पुस्तकालय, ${prefix}0 यह मेनू, Escape रोकें।`
+        : `Reader shortcuts. ${prefix}Space or 5 play or pause, 1 previous, 2 repeat, 3 next, 4 ask this page, 6 quiz, 7 next diagram, 8 switch language, 9 next page, Shift+9 previous page, ${prefix}S sonify, ${prefix}E math tree, ${prefix}I where am I, ${prefix}H library, ${prefix}0 this help menu, Escape stop or close.`
     );
   }, [speakAnnouncement]);
 
@@ -4463,6 +4621,7 @@ export function WorkspaceShell() {
       },
       {
         id: "lang",
+        isSetting: true,
         group: lang === "hi" ? "सुलभता व दृश्य" : "Accessibility & Appearance",
         voicePhrase: lang === "hi" ? "अंग्रेज़ी" : "switch to hindi",
         label: lang === "hi" ? "अंग्रेज़ी / हिंदी बदलें" : "Switch English / Hindi",
@@ -4549,6 +4708,7 @@ export function WorkspaceShell() {
       },
       {
         id: "toggle-voice-commands",
+        isSetting: true,
         group: lang === "hi" ? "सुलभता व दृश्य" : "Accessibility & Appearance",
         voicePhrase: lang === "hi" ? "वॉइस बंद" : "voice off",
         label:
@@ -4564,6 +4724,7 @@ export function WorkspaceShell() {
       },
       {
         id: "study-tools-bookmarks",
+        isSetting: true,
         label: lang === "hi" ? "अध्ययन उपकरण (बुकमार्क, उच्चारण, गणित, निर्यात)" : "Study Tools Hub (Bookmarks, Pronunciation, Shelf, Math, Export)",
         shortcut: "T",
         description:
@@ -4594,6 +4755,7 @@ export function WorkspaceShell() {
       },
       {
         id: "toggle-reading-ruler",
+        isSetting: true,
         label:
           lang === "hi"
             ? `रीडिंग रूलर (स्क्रीन मास्क): ${readingRuler ? "चालू" : "बंद"}`
@@ -4607,6 +4769,7 @@ export function WorkspaceShell() {
       },
       {
         id: "open-pronunciation",
+        isSetting: true,
         label: lang === "hi" ? "उच्चारण शब्दकोश संपादित करें" : "Pronunciation Dictionary Editor",
         shortcut: lang === "hi" ? "उपकरण" : "Tools",
         description:
@@ -4617,6 +4780,7 @@ export function WorkspaceShell() {
       },
       {
         id: "open-dictate-math",
+        isSetting: true,
         label: lang === "hi" ? "बोलकर गणित समीकरण लिखें" : "Dictate Math (Speech to LaTeX)",
         shortcut: lang === "hi" ? "उपकरण" : "Tools",
         description:
@@ -4627,6 +4791,7 @@ export function WorkspaceShell() {
       },
       {
         id: "export-mp3",
+        isSetting: true,
         label: lang === "hi" ? "पृष्ठ ऑडियो MP3 डाउनलोड करें" : "Export Page Audio (MP3)",
         shortcut: lang === "hi" ? "निर्यात" : "Export",
         description:
@@ -4637,6 +4802,7 @@ export function WorkspaceShell() {
       },
       {
         id: "open-braille-export",
+        isSetting: true,
         label: lang === "hi" ? "ब्रेल व निर्यात सुइट खोलें" : "Open Braille & Export Suite",
         shortcut: lang === "hi" ? "निर्यात" : "Export",
         description:
@@ -4651,6 +4817,7 @@ export function WorkspaceShell() {
       },
       {
         id: "export-brf",
+        isSetting: true,
         label: lang === "hi" ? "ब्रेल फ़ाइल डाउनलोड करें (.BRF)" : "Export Braille Ready File (.BRF)",
         shortcut: lang === "hi" ? "निर्यात" : "Export",
         description:
@@ -4667,6 +4834,7 @@ export function WorkspaceShell() {
       },
       {
         id: "flag-teacher-review",
+        isSetting: true,
         label: lang === "hi" ? "शिक्षक समीक्षा टिकट सहेजें" : "Flag Block for Teacher Review (JSON)",
         shortcut: lang === "hi" ? "निर्यात" : "Export",
         description:
@@ -4684,6 +4852,7 @@ export function WorkspaceShell() {
       },
       ...VISION_PROFILES.map((prof) => ({
         id: `vision-${prof.id}`,
+        isSetting: true,
         group: lang === "hi" ? "सुलभता व दृश्य" : "Accessibility & Appearance",
         voicePhrase: prof.id === "antiglare" ? "cycle profile" : undefined,
         label:
@@ -4696,6 +4865,7 @@ export function WorkspaceShell() {
       })),
       {
         id: "toggle-invert-diagrams",
+        isSetting: true,
         label:
           lang === "hi"
             ? `आरेख उलटें: ${visionSettings.invertDiagrams ? "चालू" : "बंद"}`
@@ -4709,6 +4879,7 @@ export function WorkspaceShell() {
       },
       {
         id: "toggle-single-column",
+        isSetting: true,
         label:
           lang === "hi"
             ? `एकल कॉलम (टनल विज़न): ${visionSettings.singleColumn ? "चालू" : "बंद"}`
@@ -4722,6 +4893,7 @@ export function WorkspaceShell() {
       },
       {
         id: "cycle-lens-style",
+        isSetting: true,
         label:
           lang === "hi"
             ? `लेंस प्रकार: ${visionSettings.lensStyle === "glass" ? "तैरता ग्लास" : visionSettings.lensStyle === "band" ? "स्थिर पट्टी" : "बंद"}`
@@ -4741,6 +4913,7 @@ export function WorkspaceShell() {
       },
       {
         id: "toggle-reduced-motion",
+        isSetting: true,
         label:
           lang === "hi"
             ? `कम एनीमेशन: ${visionSettings.reducedMotion ? "चालू" : "बंद"}`
@@ -4754,6 +4927,7 @@ export function WorkspaceShell() {
       },
       {
         id: "toggle-screen-reader-mode",
+        isSetting: true,
         group: lang === "hi" ? "सुलभता व दृश्य" : "Accessibility & Appearance",
         voicePhrase: lang === "hi" ? "स्क्रीन रीडर मोड" : "screen reader mode",
         label:
@@ -4769,6 +4943,7 @@ export function WorkspaceShell() {
       },
       {
         id: "toggle-auto-pause-diagrams",
+        isSetting: true,
         group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
         label:
           lang === "hi"
@@ -4783,6 +4958,7 @@ export function WorkspaceShell() {
       },
       {
         id: "export-study-pack",
+        isSetting: true,
         label:
           lang === "hi"
             ? "ऑफ़लाइन स्टडी पैक डाउनलोड करें"
@@ -4804,6 +4980,7 @@ export function WorkspaceShell() {
       },
       {
         id: "export-tactile-svg",
+        isSetting: true,
         label:
           lang === "hi"
             ? "स्पर्श आरेख SVG डाउनलोड करें"
@@ -4849,6 +5026,7 @@ export function WorkspaceShell() {
       },
       {
         id: "theme",
+        isSetting: true,
         label: lang === "hi" ? "पेपर / उच्च कंट्रास्ट थीम" : "Switch Paper / High Contrast Theme",
         shortcut: lang === "hi" ? "मेनू" : "Menu",
         description:
@@ -4859,6 +5037,7 @@ export function WorkspaceShell() {
       },
       {
         id: "scale",
+        isSetting: true,
         label:
           lang === "hi"
             ? `टेक्स्ट आकार बदलें (${textScale}%)`
@@ -4872,6 +5051,7 @@ export function WorkspaceShell() {
       },
       {
         id: "magnifier",
+        isSetting: true,
         label:
           lang === "hi"
             ? `HD मैग्निफायर (${magnifierOpen ? "चालू" : "बंद"})`
@@ -4885,6 +5065,7 @@ export function WorkspaceShell() {
       },
       {
         id: "number-shortcuts",
+        isSetting: true,
         label:
           lang === "hi"
             ? `नंबर शॉर्टकट (1–9): ${numberShortcutsOn ? "चालू" : "बंद"}`
@@ -4943,6 +5124,7 @@ export function WorkspaceShell() {
       },
       {
         id: "voice",
+        isSetting: true,
         label: lang === "hi" ? "आवाज़ बदलें" : "Cycle Voice",
         shortcut: lang === "hi" ? "मेनू" : "Menu",
         description:
@@ -4953,16 +5135,18 @@ export function WorkspaceShell() {
       },
       {
         id: "rate",
+        isSetting: true,
         label: lang === "hi" ? "वाचन गति बदलें" : "Cycle Speech Speed",
         shortcut: lang === "hi" ? "मेनू" : "Menu",
         description:
           lang === "hi"
-            ? "0.8x, 1.0x, 1.15x और 1.3x के बीच गति बदलें"
-            : "Cycle between 0.8x, 1.0x, 1.15x, and 1.3x",
+            ? "0.75x से 2.0x के बीच वाचन गति बदलें"
+            : "Cycle speech speed between 0.75x and 2.0x",
         run: handleCycleRate,
       },
       {
         id: "mode",
+        isSetting: true,
         label: lang === "hi" ? "शिक्षक / मूल पाठ मोड बदलें" : "Switch Teacher / Exact Text Mode",
         shortcut: lang === "hi" ? "मेनू" : "Menu",
         description:
@@ -4973,6 +5157,7 @@ export function WorkspaceShell() {
       },
       {
         id: "earcons",
+        isSetting: true,
         label:
           lang === "hi"
             ? `ध्वनि संकेत (${earconsOn ? "चालू" : "बंद"})`
@@ -4983,6 +5168,68 @@ export function WorkspaceShell() {
             ? "मृदु ध्वनि संकेत चालू या बंद करें"
             : "Mute or enable chimes for diagrams, equations, and page ends",
         run: handleToggleEarcons,
+      },
+      {
+        id: "go-library-reader",
+        group: lang === "hi" ? "नेविगेशन" : "Navigation",
+        voicePhrase: lang === "hi" ? "लाइब्रेरी" : "open library",
+        label: lang === "hi" ? "पुस्तकालय पर वापस जाएँ" : "Back to Library",
+        shortcut: visionSettings.screenReaderMode ? "Alt+Shift+H" : "H",
+        description:
+          lang === "hi"
+            ? "वर्तमान पुस्तक छोड़कर पुस्तकालय खोलें"
+            : "Return to the Library screen",
+        run: () => {
+          stopPlayback();
+          setAppScreen("library");
+          speakAnnouncement(
+            langRef.current === "hi" ? "पुस्तकालय खुल गया।" : "Returned to Library."
+          );
+        },
+      },
+      {
+        id: "sonify-shortcut",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "सोनिफाई" : "sonify",
+        label: lang === "hi" ? "सक्रिय आरेख / ग्राफ़ ध्वनि" : "Sonify Active Diagram",
+        shortcut: visionSettings.screenReaderMode ? "Alt+Shift+S" : "S",
+        description:
+          lang === "hi"
+            ? "आरेख की बाएँ-से-दाएँ ध्वनि सुनें (धीमी गति: Alt+Shift+S)"
+            : "Play diagram left-to-right sonification (slow speed: Alt+Shift+S)",
+        run: () => dispatchVoiceActionRef.current({ type: "sonify" }),
+      },
+      {
+        id: "math-tree-shortcut",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        voicePhrase: lang === "hi" ? "समीकरण ट्री" : "math tree",
+        label: lang === "hi" ? "समीकरण ट्री एक्सप्लोरर खोलें" : "Explore Math Equation Tree",
+        shortcut: visionSettings.screenReaderMode ? "Alt+Shift+E" : "E",
+        description:
+          lang === "hi"
+            ? "वर्तमान समीकरण को भाग-दर-भाग समझें"
+            : "Open interactive Math Tree Explorer on the active equation",
+        run: () => dispatchVoiceActionRef.current({ type: "math_tree" }),
+      },
+      {
+        id: "landmark-cycle-shortcut",
+        group: lang === "hi" ? "नेविगेशन" : "Navigation",
+        label: lang === "hi" ? "पैन / मुख्य भाग बदलें" : "Switch Landmark / Pane",
+        shortcut: "F6",
+        description:
+          lang === "hi"
+            ? "पुस्तक पृष्ठ और निरीक्षक पैनल के बीच फ़ोकस बदलें"
+            : "Move keyboard focus between main textbook page and inspector panel",
+        run: () => {
+          const insp = document.querySelector<HTMLElement>(
+            'aside[aria-label], [aria-label*="Inspector" i], [aria-label*="निरीक्षक"]'
+          );
+          if (insp && !insp.contains(document.activeElement)) {
+            insp.focus({ preventScroll: true });
+          } else {
+            document.getElementById("reader-main")?.focus({ preventScroll: true });
+          }
+        },
       },
     ],
     [
@@ -5117,7 +5364,15 @@ export function WorkspaceShell() {
           restoreFocus(lensBtnRef.current);
           return;
         }
+        stopAllAppAudio();
         stopPlayback(false);
+        if (errorMessage) {
+          setErrorMessage(null);
+          setFailedPageRequest(null);
+          speakAnnouncement(
+            langRef.current === "hi" ? "त्रुटि संदेश हटाया गया।" : "Error dismissed."
+          );
+        }
         return;
       }
 
@@ -5162,8 +5417,26 @@ export function WorkspaceShell() {
             e.preventDefault();
             void handleDictionaryLookup();
           } else if (lower === "r") {
+            if (errorMessage && failedPageRequest) {
+              e.preventDefault();
+              void loadBookPage(
+                failedPageRequest.sessionId,
+                failedPageRequest.filename,
+                failedPageRequest.totalPages,
+                failedPageRequest.targetPage
+              );
+            } else {
+              e.preventDefault();
+              setReadingRuler((v) => !v);
+            }
+          } else if (lower === "p" && errorMessage && failedPageRequest && failedPageRequest.targetPage > 1) {
             e.preventDefault();
-            setReadingRuler((v) => !v);
+            void loadBookPage(
+              failedPageRequest.sessionId,
+              failedPageRequest.filename,
+              failedPageRequest.totalPages,
+              failedPageRequest.targetPage - 1
+            );
           } else if (lower === "t") {
             e.preventDefault();
             handleOpenStudyTools("bookmarks");
@@ -5201,7 +5474,7 @@ export function WorkspaceShell() {
                   ? "इस पृष्ठ पर कोई समीकरण नहीं मिला।"
                   : "No equation found on this page to explore.";
               setStatusMessage(msg);
-              announceToScreenReader(msg, "polite");
+              speakAnnouncement(msg);
               return;
             }
             setActiveBlockId(targetEq.block_id);
@@ -5280,6 +5553,10 @@ export function WorkspaceShell() {
     jumpPageOpen,
     uploadOpen,
     samplesOpen,
+    errorMessage,
+    failedPageRequest,
+    loadBookPage,
+    speakAnnouncement,
     visionSettings.screenReaderMode,
     handleTogglePlay,
     handleContinueAfterDiagram,
@@ -5739,8 +6016,8 @@ export function WorkspaceShell() {
       setAppScreen("library");
     }
     setStatusMessage(notice);
-    announceToScreenReader(notice, "polite");
-  }, [editionInfo.edition]);
+    speakAnnouncement(notice);
+  }, [editionInfo.edition, speakAnnouncement]);
 
   useEffect(() => {
     return () => {
@@ -5779,7 +6056,12 @@ export function WorkspaceShell() {
         const flushPromise =
           rec && (rec.isRecording || rec.autoRecordEnabled)
             ? Promise.race([
-                rec.flushAndStop().catch(() => {}),
+                rec.flushAndStop().catch(() => {
+                  playAlertClip("note_save_failed", langRef.current, {
+                    earcon: "error",
+                    screenReaderMode: screenReaderModeRef.current,
+                  });
+                }),
                 new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
               ]).finally(() => {
                 rec.setAutoRecordEnabled(false);
@@ -5797,7 +6079,7 @@ export function WorkspaceShell() {
               ? "नोट्स सहेज लिए गए हैं। छात्र गृह पर लौट रहे हैं..."
               : "Notes saved. Returning to Student Home...";
             setClassEndingState("saved");
-            announceToScreenReader(savedMsg, "polite");
+            speakAnnouncement(savedMsg);
             classEndingTimerRef.current = window.setTimeout(() => {
               finalizeStudentClassEnd();
             }, 1100);
@@ -5812,10 +6094,10 @@ export function WorkspaceShell() {
             ? "कक्षा समाप्त हो गई। डैशबोर्ड पर वापस लौट रहे हैं।"
             : "Class ended. Returned to Teacher Dashboard.";
         setStatusMessage(msg);
-        announceToScreenReader(msg, "polite");
+        speakAnnouncement(msg);
       }
     },
-    [editionInfo.edition, finalizeStudentClassEnd, stopPlayback]
+    [editionInfo.edition, finalizeStudentClassEnd, speakAnnouncement, stopPlayback]
   );
 
   const applySyncedSnapshotToStudent = useCallback((snapshot: SyncedPageContent) => {
@@ -5923,7 +6205,11 @@ export function WorkspaceShell() {
     onRoomEnded: handleRoomEnded,
     onNotice: (msg) => {
       setStatusMessage(msg);
-      announceToScreenReader(msg, "polite");
+      if (!screenReaderModeRef.current) {
+        speakAnnouncementRef.current(msg);
+      } else {
+        announceToScreenReader(msg, "polite");
+      }
     },
   });
   classroomRoleRef.current = classroom.role;
@@ -6201,6 +6487,8 @@ export function WorkspaceShell() {
       open={classroom.modalOpen}
       lang={lang}
       edition={editionInfo.edition}
+      screenReaderMode={visionSettings.screenReaderMode}
+      onSpeakText={speakAnnouncement}
       role={classroom.role}
       roomCode={classroom.roomCode}
       joinUrl={classroom.joinUrl}
@@ -6467,8 +6755,12 @@ export function WorkspaceShell() {
         ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
         : "Screen-Reader First mode OFF. Single-key shortcuts enabled.";
     setStatusMessage(msg);
-    announceToScreenReader(msg, "polite");
-  }, [updateVisionSetting]);
+    if (!next) {
+      speakAnnouncement(msg);
+    } else {
+      announceToScreenReader(msg, "polite");
+    }
+  }, [speakAnnouncement, updateVisionSetting]);
 
   const handleToggleVoiceCmdsShared = useCallback(() => {
     setVoiceCmdsOn((prev) => {
@@ -6479,16 +6771,20 @@ export function WorkspaceShell() {
             ? "हैंड्स-फ़्री वॉइस कमांड बंद।"
             : "Hands-free voice commands OFF.";
         setStatusMessage(msg);
-        announceToScreenReader(msg, "polite");
+        speakAnnouncement(msg);
       }
       return next;
     });
-  }, []);
+  }, [speakAnnouncement]);
 
   const handleOpenCommandPaletteShared = useCallback(() => {
     captureFocus();
     setPaletteMode("commands");
   }, [captureFocus]);
+
+  const handleTeacherServerUrlChange = useCallback((url: string | null) => {
+    setActiveTeacherServerUrl(normalizeServerBaseUrl(url));
+  }, []);
 
   const cycleQuickVisionProfile = useCallback(() => {
     const order: VisionProfileId[] = ["standard", "antiglare", "dyslexia", "steady"];
@@ -6498,14 +6794,13 @@ export function WorkspaceShell() {
     const found = VISION_PROFILES.find((p) => p.id === next);
     if (found) {
       const label = langRef.current === "hi" ? found.labelHi : found.labelEn;
-      announceToScreenReader(
+      speakAnnouncement(
         langRef.current === "hi"
           ? `दृष्टि प्रोफ़ाइल बदली गई: ${label}`
-          : `Vision profile changed to ${label}`,
-        "polite"
+          : `Vision profile changed to ${label}`
       );
     }
-  }, [applyVisionProfile]);
+  }, [applyVisionProfile, speakAnnouncement]);
 
   const goToStudentHome = useCallback(() => {
     stopPlayback();
@@ -6589,9 +6884,8 @@ export function WorkspaceShell() {
       } else {
         captureFocus();
         setSelfStudyDoubt({ open: true, question: "", aiAnswer: "" });
-        announceToScreenReader(
-          langRef.current === "hi" ? "शिक्षक से पूछें संवाद खोला गया।" : "Ask Teacher dialog opened.",
-          "polite"
+        speakAnnouncement(
+          langRef.current === "hi" ? "शिक्षक से पूछें संवाद खोला गया।" : "Ask Teacher dialog opened."
         );
       }
     },
@@ -6790,11 +7084,10 @@ export function WorkspaceShell() {
             if (ok) {
               setEditionHomeDismissed(true);
               setAppScreen("reader");
-              announceToScreenReader(
+              speakAnnouncement(
                 langRef.current === "hi"
                   ? `लाइव कक्षा ${live.roomCode} खुल गई।`
-                  : `Joined live classroom ${live.roomCode}.`,
-                "polite"
+                  : `Joined live classroom ${live.roomCode}.`
               );
               focusMainLandmark();
             } else {
@@ -6865,15 +7158,15 @@ export function WorkspaceShell() {
       const sr = visionSettings.screenReaderMode;
       const lower = e.key.toLowerCase();
 
-      // Command Palette: Ctrl+K on StudentHome & Reader (LibraryHub keeps Ctrl+K for search); Alt+Shift+K everywhere in SR mode
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && lower === "k") {
+      // Command Palette: Ctrl+K on StudentHome & Reader, Ctrl+Shift+K on LibraryHub; Alt+Shift+K everywhere in SR mode
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && lower === "k") {
         const isLibView = appScreen === "library" && !isStudentHomeActive;
-        if (!isLibView) {
+        if (isLibView ? e.shiftKey : !e.shiftKey) {
           e.preventDefault();
           e.stopPropagation();
           handleOpenCommandPaletteShared();
+          return;
         }
-        return;
       }
       if (sr && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && lower === "k") {
         e.preventDefault();
@@ -6893,6 +7186,7 @@ export function WorkspaceShell() {
       // Live Classroom shortcuts (active whenever Student is inside a live room)
       if (isAnyStudentLiveRoom && !isTextTyping) {
         if (e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          stopAllAppAudio();
           if (classroomBarRef.current?.handleEscape()) {
             e.preventDefault();
             e.stopPropagation();
@@ -7059,6 +7353,10 @@ export function WorkspaceShell() {
     studyToolsOpen,
     uploadOpen,
     samplesOpen,
+    errorMessage,
+    failedPageRequest,
+    loadBookPage,
+    speakAnnouncement,
     selfStudyDoubt.open,
     classroom.modalOpen,
     visionSettings.screenReaderMode,
@@ -7168,6 +7466,7 @@ export function WorkspaceShell() {
       },
       {
         id: "student-cycle-profile",
+        isSetting: true,
         group: isHi ? "सुलभता व दृश्य" : "Accessibility & Appearance",
         label: isHi ? "दृष्टि प्रोफ़ाइल बदलें (Dark / Dyslexia / Steady)" : "Cycle Vision Profile (Paper / Dark / Dyslexia / Steady)",
         shortcut: sc("P"),
@@ -7176,6 +7475,17 @@ export function WorkspaceShell() {
           ? "Standard, Dark Anti-Glare, Dyslexia और Steady Reader में बदलें"
           : "Cycle through Standard, Dark Anti-Glare, Dyslexia & Focus, and Steady Reader",
         run: () => studentActionsRef.current.cycleQuickVisionProfile(),
+      },
+      {
+        id: "student-home-status",
+        group: isHi ? "नेविगेशन" : "Navigation",
+        label: isHi ? "स्थिति सुनें (छात्र गृह)" : "Where Am I / Home Status",
+        shortcut: sc("I"),
+        voicePhrase: isHi ? "मैं कहाँ हूँ" : "where am i",
+        description: isHi
+          ? "वर्तमान लाइव कक्षा, लंबित क्विज़ और उत्तर स्थिति सुनें"
+          : "Hear current live class, pending quizzes, and reply status",
+        run: () => studentActionsRef.current.announceHomeStatus(),
       },
     ];
 
@@ -7219,6 +7529,7 @@ export function WorkspaceShell() {
         },
         {
           id: "live-auto-notes",
+          isSetting: true,
           group: isHi ? "लाइव कक्षा" : "Live Classroom",
           label: isHi ? "ऑटो-रिकॉर्ड कक्षा नोट्स चालू / बंद" : "Toggle Auto-Record Class Notes",
           shortcut: "Alt+N",
@@ -7292,7 +7603,7 @@ export function WorkspaceShell() {
         }
       );
     } else {
-      // Keep core live-class keywords discoverable from anywhere
+      // Keep core live-class shortcuts discoverable even before joining a room
       list.push(
         {
           id: "live-join-any-screen",
@@ -7313,6 +7624,24 @@ export function WorkspaceShell() {
           voicePhrase: isHi ? "हाथ उठाओ" : "raise hand",
           description: isHi ? "लाइव कक्षा में शामिल होने के बाद सक्रिय" : "Active while joined in a live class",
           run: () => studentActionsRef.current.raiseHand(),
+        },
+        {
+          id: "live-unlock-audio-hint",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "शिक्षक ऑडियो चालू करें (लाइव कक्षा में)" : "Enable Teacher Audio (Live Class)",
+          shortcut: "Alt+U",
+          voicePhrase: isHi ? "ऑडियो चालू" : "enable audio",
+          description: isHi ? "ऑडियो रुका हो तो तुरंत चालू करें" : "Unblock teacher audio inside a live class",
+          run: () => dispatchVoiceActionRef.current({ type: "enable_audio" }),
+        },
+        {
+          id: "live-request-repeat-hint",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "दोहराने का अनुरोध (लाइव कक्षा में)" : "Request Repeat from Teacher (Live Class)",
+          shortcut: "Alt+P",
+          voicePhrase: isHi ? "फिर से बताएं" : "repeat please",
+          description: isHi ? "शिक्षक को पिछली बात दोहराने का संकेत भेजें" : "Signal the teacher to repeat the last explanation",
+          run: () => studentActionsRef.current.requestRepeat(),
         }
       );
     }
@@ -7352,9 +7681,44 @@ export function WorkspaceShell() {
       onClose={() => {
         setPaletteMode("closed");
       }}
-      onAnnounce={setStatusMessage}
+      onAnnounce={(msg) => {
+        setStatusMessage(msg);
+        if (!screenReaderModeRef.current) {
+          speakAnnouncement(msg);
+        } else {
+          announceToScreenReader(msg, "polite");
+        }
+      }}
     />
   );
+
+  const bgLiveRoomBannerEl =
+    !isTeacherEdition && !isAnyStudentLiveRoom && bgLiveRoom ? (
+      <section
+        aria-label={
+          lang === "hi"
+            ? `लाइव कक्षा जारी है: ${bgLiveRoom.className}`
+            : `Live class active: ${bgLiveRoom.className}`
+        }
+        className="w-full border-b-2 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] px-4 py-2 shrink-0"
+      >
+        <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-bold">
+            {lang === "hi"
+              ? `लाइव कक्षा चालू है: ${bgLiveRoom.className} (कमरा ${bgLiveRoom.roomCode})`
+              : `Live class in progress: ${bgLiveRoom.className} (Room ${bgLiveRoom.roomCode})`}
+          </p>
+          <button
+            type="button"
+            onClick={() => studentActionsRef.current.joinBgLiveClass()}
+            aria-keyshortcuts="Alt+J"
+            className="min-h-8 px-3 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold mono-data hover:opacity-90 whitespace-nowrap"
+          >
+            {lang === "hi" ? "लाइव कक्षा से जुड़ें (Alt+J)" : "Join Live Class (Alt+J)"}
+          </button>
+        </div>
+      </section>
+    ) : null;
 
   const classroomMeetBarBottomEl =
     classroom.role === "teacher" && classroom.roomCode ? (
@@ -7598,6 +7962,8 @@ export function WorkspaceShell() {
         blockId={activeBlockId}
         initialQuestion={selfStudyDoubt.question}
         aiAttempt={selfStudyDoubt.aiAnswer}
+        screenReaderMode={visionSettings.screenReaderMode}
+        onSpeakText={speakAnnouncement}
         onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
       />
       </>
@@ -7635,9 +8001,7 @@ export function WorkspaceShell() {
           }}
           onSelectVisionProfile={(id) => applyVisionProfile(id)}
           onToggleScreenReaderMode={handleToggleScreenReaderModeShared}
-          onTeacherServerUrlChange={(url) => {
-            setActiveTeacherServerUrl(normalizeServerBaseUrl(url));
-          }}
+          onTeacherServerUrlChange={handleTeacherServerUrlChange}
           onJoinLiveRoom={async (code, serverBaseUrl, identity) => {
             const normalized = normalizeServerBaseUrl(serverBaseUrl);
             if (normalized) setActiveTeacherServerUrl(normalized);
@@ -7646,11 +8010,10 @@ export function WorkspaceShell() {
             if (ok) {
               setEditionHomeDismissed(true);
               setAppScreen("reader");
-              announceToScreenReader(
+              speakAnnouncement(
                 langRef.current === "hi"
                   ? `लाइव कक्षा ${code} खुल गई।`
-                  : `Joined live classroom ${code}.`,
-                "polite"
+                  : `Joined live classroom ${code}.`
               );
               focusMainLandmark();
             }
@@ -7693,6 +8056,8 @@ export function WorkspaceShell() {
         blockId={activeBlockId}
         initialQuestion={selfStudyDoubt.question}
         aiAttempt={selfStudyDoubt.aiAnswer}
+        screenReaderMode={visionSettings.screenReaderMode}
+        onSpeakText={speakAnnouncement}
         onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
       />
       </>
@@ -7702,6 +8067,7 @@ export function WorkspaceShell() {
   return appScreen === "library" ? (
     <>
       {persistentRemoteAudioEl}
+      {bgLiveRoomBannerEl}
       {classroomMeetBarEl}
       {classroomStudentBarEl}
       <LibraryHub
@@ -7746,6 +8112,7 @@ export function WorkspaceShell() {
         onSelectVisionProfile={(id) => applyVisionProfile(id)}
         onResumeLast={() => {
           setAppScreen("reader");
+          focusMainLandmark();
           void speakAnnouncement(
             langRef.current === "hi"
               ? `${bookSession?.filename || doc.filename} खोला गया। पढ़ने के लिए 5 या स्पेस दबाएँ।`
@@ -7754,10 +8121,12 @@ export function WorkspaceShell() {
         }}
         onOpenSample={(s) => {
           setAppScreen("reader");
+          focusMainLandmark();
           void handleSampleSelect(s);
         }}
         onOpenShelfEntry={(entry) => {
           setAppScreen("reader");
+          focusMainLandmark();
           if (entry.sessionId && entry.totalPages > 1) {
             void loadBookPage(entry.sessionId, entry.filename, entry.totalPages, entry.lastPage);
           }
@@ -7830,6 +8199,7 @@ export function WorkspaceShell() {
       <ParitySuiteModal
         open={parityOpen}
         initialTab={parityTab}
+        screenReaderMode={visionSettings.screenReaderMode}
         docId={doc.filename || bookSession?.filename || "document"}
         docTitle={doc.filename || bookSession?.filename || "STEMSense Document"}
         pageNumber={bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}
@@ -7918,6 +8288,8 @@ export function WorkspaceShell() {
         blockId={activeBlockId}
         initialQuestion={selfStudyDoubt.question}
         aiAttempt={selfStudyDoubt.aiAnswer}
+        screenReaderMode={visionSettings.screenReaderMode}
+        onSpeakText={speakAnnouncement}
         onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
       />
     </>
@@ -7925,6 +8297,7 @@ export function WorkspaceShell() {
     <>
     {persistentRemoteAudioEl}
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      {bgLiveRoomBannerEl}
       {/* Top Utility Header */}
       <header
         aria-label={lang === "hi" ? "रीडर शीर्ष पट्टी" : "Reader header"}
@@ -7965,7 +8338,11 @@ export function WorkspaceShell() {
                       ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
                       : "Screen-Reader First mode OFF. Single-key shortcuts enabled.";
                   setStatusMessage(msg);
-                  announceToScreenReader(msg, "polite");
+                  if (!next) {
+                    speakAnnouncement(msg);
+                  } else {
+                    announceToScreenReader(msg, "polite");
+                  }
                 }}
                 aria-pressed={visionSettings.screenReaderMode}
                 title={
@@ -8171,7 +8548,7 @@ export function WorkspaceShell() {
                 e.currentTarget.blur();
               }}
               className={`h-9 px-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs mono-data font-bold max-w-[140px] shrink-0 ${
-                !isTeacherEdition && isStudentLiveClass ? "hidden lg:inline-block" : ""
+                !isTeacherEdition && isStudentLiveClass ? "max-w-[112px] lg:max-w-[140px]" : ""
               }`}
             >
               <option value="en">English</option>
@@ -8802,6 +9179,8 @@ export function WorkspaceShell() {
                 inspectedBlockId={inspectedBlock?.block_id ?? null}
                 isPlaying={isPlaying}
                 screenReaderMode={visionSettings.screenReaderMode}
+                studyLang={studyLang}
+                onSpeakText={speakAnnouncement}
                 onSelectBlock={handleSelectBlockFromPage}
                 onInspectBlock={handleInspectBlock}
                 onOpenMathBraille={(blk) => {
@@ -8844,6 +9223,8 @@ export function WorkspaceShell() {
                 block={inspectedBlock}
                 inspectableBlocks={inspectableBlocks}
                 lang={lang}
+                screenReaderMode={visionSettings.screenReaderMode}
+                onSpeakText={speakAnnouncement}
                 tourSteps={getTourStepsForBlock(
                   inspectedBlock,
                   inspectedBlock ? tutorNotes[inspectedBlock.block_id] : undefined,
@@ -9091,6 +9472,7 @@ export function WorkspaceShell() {
         open={askOpen}
         lang={lang}
         studyLang={studyLang}
+        screenReaderMode={visionSettings.screenReaderMode}
         pageKey={`${doc.session_id}:${currentPage?.page_number ?? 0}`}
         pageContext={pageContext}
         activeBlockText={
@@ -9208,8 +9590,12 @@ export function WorkspaceShell() {
                 answers: result.answers,
               },
               serverBase
-            ).catch(() => {
-              // ignore transient submission errors
+            ).catch((err) => {
+              console.warn("submitQuizAnswers failed:", err);
+              playAlertClip("quiz_save_failed", langRef.current, {
+                earcon: "error",
+                screenReaderMode: screenReaderModeRef.current,
+              });
             });
           } else if (pushedQuizForDialog.class_id) {
             void submitClassWork(
@@ -9220,8 +9606,12 @@ export function WorkspaceShell() {
                 answers: result.answers,
               },
               serverBase
-            ).catch(() => {
-              // ignore transient submission errors
+            ).catch((err) => {
+              console.warn("submitClassWork failed:", err);
+              playAlertClip("quiz_save_failed", langRef.current, {
+                earcon: "error",
+                screenReaderMode: screenReaderModeRef.current,
+              });
             });
           }
         }}
@@ -9250,6 +9640,8 @@ export function WorkspaceShell() {
           totalPages={bookSession.totalPages}
           currentPage={bookSession.currentPage}
           lang={lang}
+          screenReaderMode={visionSettings.screenReaderMode}
+          onSpeakText={speakAnnouncement}
           onJump={(pg) =>
             void loadBookPage(
               bookSession.sessionId,
@@ -9268,6 +9660,7 @@ export function WorkspaceShell() {
       <ParitySuiteModal
         open={parityOpen}
         initialTab={parityTab}
+        screenReaderMode={visionSettings.screenReaderMode}
         docId={doc.filename || bookSession?.filename || "document"}
         docTitle={doc.filename || bookSession?.filename || "STEMSense Document"}
         pageNumber={bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}
@@ -9351,6 +9744,7 @@ export function WorkspaceShell() {
         open={studyToolsOpen}
         initialTab={studyToolsTab}
         lang={lang}
+        screenReaderMode={visionSettings.screenReaderMode}
         fontId={fontId}
         readingRuler={readingRuler}
         bookmarks={bookmarks}
@@ -9455,6 +9849,8 @@ export function WorkspaceShell() {
         blockId={activeBlockId}
         initialQuestion={selfStudyDoubt.question}
         aiAttempt={selfStudyDoubt.aiAnswer}
+        screenReaderMode={visionSettings.screenReaderMode}
+        onSpeakText={speakAnnouncement}
         onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
       />
     </div>

@@ -9,7 +9,7 @@ import {
   FileText,
   Play,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   type AssignmentDetailItem,
   AssignmentDetailModal,
@@ -31,10 +31,19 @@ import {
 } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
+export interface StudentAssignmentsPanelHandle {
+  openFirstPendingQuiz: () => boolean;
+  focusNewestQuiz: () => boolean;
+  focusNewestAssignment: () => boolean;
+}
+
 interface StudentAssignmentsPanelProps {
   lang: LanguageCode;
   studentName?: string;
   serverBaseUrl?: string | null;
+  screenReaderMode?: boolean;
+  onSpeakText?: (text: string) => void;
+  onStopSpeech?: () => void;
   isEnrolled?: boolean;
   refreshTick?: number;
 }
@@ -81,17 +90,62 @@ function formatDueShort(raw: string | null | undefined, lang: LanguageCode): str
   });
 }
 
-export function StudentAssignmentsPanel({
-  lang,
-  studentName = "Student",
-  serverBaseUrl,
-  isEnrolled = false,
-  refreshTick = 0,
-}: StudentAssignmentsPanelProps) {
+function formatTimeLimit(sec: number, lang: LanguageCode): string {
+  if (sec < 60) {
+    return lang === "hi" ? "<1 मिनट" : "<1 min";
+  }
+  const mins = Math.max(1, Math.round(sec / 60));
+  return lang === "hi" ? `${mins} मिनट` : `${mins} min`;
+}
+
+function isItemOverdue(rawDue: string | null | undefined, isSubmitted: boolean): boolean {
+  if (!rawDue || isSubmitted) return false;
+  const d = new Date(rawDue);
+  if (Number.isNaN(d.getTime())) return false;
+  return d.getTime() < Date.now();
+}
+
+export const StudentAssignmentsPanel = forwardRef<
+  StudentAssignmentsPanelHandle,
+  StudentAssignmentsPanelProps
+>(function StudentAssignmentsPanel(
+  {
+    lang,
+    studentName = "Student",
+    serverBaseUrl,
+    screenReaderMode = false,
+    onSpeakText,
+    onStopSpeech,
+    isEnrolled = false,
+    refreshTick = 0,
+  },
+  ref
+) {
   const isHi = lang === "hi";
   const [items, setItems] = useState<StudentWorkItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const onSpeakTextRef = useRef(onSpeakText);
+  const screenReaderModeRef = useRef(screenReaderMode);
+
+  useEffect(() => {
+    onSpeakTextRef.current = onSpeakText;
+    screenReaderModeRef.current = screenReaderMode;
+  }, [onSpeakText, screenReaderMode]);
+
+  const speakOrAnnounce = useCallback((txt: string, priority: "polite" | "assertive" = "polite") => {
+    const clean = (txt || "").trim();
+    if (!clean) return;
+    if (screenReaderModeRef.current) {
+      announceToScreenReader(clean, priority);
+      return;
+    }
+    if (onSpeakTextRef.current) {
+      onSpeakTextRef.current(clean);
+    } else {
+      announceToScreenReader(clean, priority);
+    }
+  }, []);
 
   // Active timed quiz snapshot (frozen on click so background refreshes never reset it)
   const [activeQuizItem, setActiveQuizItem] = useState<StudentWorkItem | null>(null);
@@ -149,20 +203,33 @@ export function StudentAssignmentsPanel({
         (item) => !(item.kind === "assignment" && item.quiz_id && quizIds.has(item.quiz_id))
       );
       setItems(deduped);
+      if (!silent && deduped.length === 0) {
+        speakOrAnnounce(
+          isEnrolled
+            ? isHi
+              ? "अभी कोई असाइनमेंट या प्रश्नोत्तरी प्रकाशित नहीं है।"
+              : "No assigned quizzes or tasks posted yet."
+            : isHi
+              ? "अभी कोई प्रकाशित कार्य नहीं है।"
+              : "No assigned quizzes or tasks yet.",
+          "polite"
+        );
+      }
     } catch (err) {
       if (!silent) {
-        setErrorMsg(
+        const msg =
           err instanceof LmsApiError
             ? err.message
             : isHi
               ? "कार्य लोड नहीं हो सके।"
-              : "Could not load assigned work."
-        );
+              : "Could not load assigned work.";
+        setErrorMsg(msg);
+        speakOrAnnounce(msg, "assertive");
       }
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [isHi, serverBaseUrl]);
+  }, [isEnrolled, isHi, serverBaseUrl, speakOrAnnounce]);
 
   useEffect(() => {
     void loadWork();
@@ -179,7 +246,7 @@ export function StudentAssignmentsPanel({
     void loadWork(true);
   }, [refreshTick, activeQuizSnapshot, loadWork]);
 
-  const openQuiz = (item: StudentWorkItem) => {
+  const openQuiz = useCallback((item: StudentWorkItem) => {
     if (!item.questions || item.questions.length === 0) return;
     setQuizSaveStatus("idle");
     setQuizSaveError(null);
@@ -198,7 +265,59 @@ export function StudentAssignmentsPanel({
         points: typeof q.points === "number" && q.points > 0 ? q.points : 1,
       })),
     });
-  };
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openFirstPendingQuiz: () => {
+        const pendingQuiz =
+          items.find(
+            (it) => it.questions && it.questions.length > 0 && !it.latest_submission
+          ) ?? items.find((it) => it.questions && it.questions.length > 0);
+        if (!pendingQuiz) return false;
+        openQuiz(pendingQuiz);
+        return true;
+      },
+      focusNewestQuiz: () => {
+        const list = listRef.current;
+        if (!list) return false;
+        const btn =
+          list.querySelector<HTMLButtonElement>(
+            "button[data-work-kind='quiz'][data-work-submitted='false']"
+          ) ?? list.querySelector<HTMLButtonElement>("button[data-work-kind='quiz']");
+        if (!btn) return false;
+        btn.focus();
+        try {
+          btn.scrollIntoView({ behavior: "auto", block: "center" });
+        } catch {
+          // ignore scroll errors
+        }
+        const label = btn.getAttribute("aria-label") || btn.textContent || "";
+        if (label) speakOrAnnounce(label, "polite");
+        return true;
+      },
+      focusNewestAssignment: () => {
+        const list = listRef.current;
+        if (!list) return false;
+        const btn =
+          list.querySelector<HTMLButtonElement>(
+            "button[data-work-kind='assignment'][data-work-submitted='false']"
+          ) ?? list.querySelector<HTMLButtonElement>("button[data-work-kind='assignment']");
+        if (!btn) return false;
+        btn.focus();
+        try {
+          btn.scrollIntoView({ behavior: "auto", block: "center" });
+        } catch {
+          // ignore scroll errors
+        }
+        const label = btn.getAttribute("aria-label") || btn.textContent || "";
+        if (label) speakOrAnnounce(label, "polite");
+        return true;
+      },
+    }),
+    [items, openQuiz, speakOrAnnounce]
+  );
 
   const handleQuizSubmit = useCallback(
     async (result: StudentTimedQuizResult) => {
@@ -238,12 +357,14 @@ export function StudentAssignmentsPanel({
           );
         }
         setQuizSaveStatus("saved");
-        announceToScreenReader(
-          isHi
-            ? `उत्तर जमा किए गए। स्कोर: ${result.earnedPoints} / ${result.totalPoints} अंक।`
-            : `Submission saved. Score: ${result.earnedPoints} out of ${result.totalPoints} points.`,
-          "polite"
-        );
+        if (screenReaderModeRef.current) {
+          announceToScreenReader(
+            isHi
+              ? `उत्तर जमा किए गए। स्कोर: ${result.earnedPoints} / ${result.totalPoints} अंक।`
+              : `Submission saved. Score: ${result.earnedPoints} out of ${result.totalPoints} points.`,
+            "polite"
+          );
+        }
       } catch (err) {
         const msg =
           err instanceof LmsApiError
@@ -305,9 +426,12 @@ export function StudentAssignmentsPanel({
     [loadWork, serverBaseUrl, studentName]
   );
 
-  const speakText = useCallback((txt: string) => {
-    announceToScreenReader(txt, "polite");
-  }, []);
+  const speakText = useCallback(
+    (txt: string) => {
+      speakOrAnnounce(txt, "polite");
+    },
+    [speakOrAnnounce]
+  );
 
   return (
     <section
@@ -367,6 +491,37 @@ export function StudentAssignmentsPanel({
             const dueShort = formatDueShort(item.due_at, lang);
 
             if (hasQuestions) {
+              const quizOverdue = isItemOverdue(item.due_at, Boolean(sub));
+              const timeLabel = item.time_limit_sec
+                ? formatTimeLimit(item.time_limit_sec, lang)
+                : null;
+              const quizAria = [
+                sub ? (isHi ? "पुनः दें" : "Retake quiz") : isHi ? "प्रश्नोत्तरी शुरू करें" : "Start quiz",
+                item.title,
+                item.class_name,
+                timeLabel,
+                dueShort
+                  ? isHi
+                    ? `अंतिम तिथि ${dueShort}`
+                    : `Due ${dueShort}`
+                  : null,
+                quizOverdue ? (isHi ? "समय-सीमा पार" : "Overdue") : null,
+                sub
+                  ? isHi
+                    ? `अंकित ${sub.score ?? "—"} में से ${sub.max_score ?? "—"}`
+                    : `Graded ${sub.score ?? "—"} of ${sub.max_score ?? "—"}`
+                  : isHi
+                    ? "शुरू नहीं हुआ"
+                    : "Not started",
+                sub?.teacher_feedback
+                  ? isHi
+                    ? `टिप्पणी: ${sub.teacher_feedback}`
+                    : `Feedback: ${sub.teacher_feedback}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(". ");
+
               return (
                 <li
                   key={`${item.class_id}-${item.kind}-${item.id}`}
@@ -386,6 +541,10 @@ export function StudentAssignmentsPanel({
                             {sub.max_score ?? "—"}
                           </span>
                         </span>
+                      ) : quizOverdue ? (
+                        <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)]">
+                          {isHi ? "समय-सीमा पार" : "Overdue"}
+                        </span>
                       ) : (
                         <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
                           {isHi ? "शुरू नहीं हुआ" : "Not Started"}
@@ -398,12 +557,12 @@ export function StudentAssignmentsPanel({
                       </p>
                     )}
                     <div className="flex flex-wrap items-center gap-3 text-[11px] mono-data text-[var(--ink-secondary)]">
-                      {item.time_limit_sec ? (
+                      {timeLabel && (
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3 h-3" aria-hidden="true" />
-                          {Math.round(item.time_limit_sec / 60)} min
+                          {timeLabel}
                         </span>
-                      ) : null}
+                      )}
                       {dueShort && (
                         <span className="inline-flex items-center gap-1">
                           <Calendar className="w-3 h-3" aria-hidden="true" />
@@ -420,6 +579,9 @@ export function StudentAssignmentsPanel({
 
                   <button
                     type="button"
+                    data-work-kind="quiz"
+                    data-work-submitted={sub ? "true" : "false"}
+                    aria-label={quizAria}
                     onClick={() => openQuiz(item)}
                     className="min-h-9 px-3.5 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
                   >
@@ -439,11 +601,51 @@ export function StudentAssignmentsPanel({
               textSub?.status === "graded" || (score !== null && score !== undefined)
             );
             const isSubmitted = Boolean(textSub || sub);
+            const taskOverdue = isItemOverdue(item.due_at, isSubmitted);
+            const feedbackText = textSub?.feedback || sub?.teacher_feedback || null;
+            const taskAria = [
+              isGraded
+                ? isHi
+                  ? "असाइनमेंट देखें"
+                  : "View assignment"
+                : isHi
+                  ? "असाइनमेंट खोलें"
+                  : "Open assignment",
+              item.title,
+              item.class_name,
+              dueShort
+                ? isHi
+                  ? `अंतिम तिथि ${dueShort}`
+                  : `Due ${dueShort}`
+                : null,
+              taskOverdue ? (isHi ? "समय-सीमा पार" : "Overdue") : null,
+              isGraded
+                ? isHi
+                  ? `अंकित ${score ?? "—"}${maxScore !== null ? ` में से ${maxScore}` : ""}`
+                  : `Graded ${score ?? "—"}${maxScore !== null ? ` of ${maxScore}` : ""}`
+                : isSubmitted
+                  ? isHi
+                    ? "जमा किया गया"
+                    : "Submitted"
+                  : isHi
+                    ? "शुरू नहीं हुआ"
+                    : "Not started",
+              feedbackText
+                ? isHi
+                  ? `टिप्पणी: ${feedbackText}`
+                  : `Feedback: ${feedbackText}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(". ");
 
             return (
               <li key={`${item.class_id}-${item.kind}-${item.id}`}>
                 <button
                   type="button"
+                  data-work-kind="assignment"
+                  data-work-submitted={isSubmitted ? "true" : "false"}
+                  aria-label={taskAria}
                   onClick={() => setActiveAssignment(toAssignmentDetail(item))}
                   className="w-full text-left p-3.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)] hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] transition-colors flex flex-wrap items-center justify-between gap-3 cursor-pointer"
                 >
@@ -473,6 +675,10 @@ export function StudentAssignmentsPanel({
                           <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                           <span>{isHi ? "जमा किया गया" : "Submitted"}</span>
                         </span>
+                      ) : taskOverdue ? (
+                        <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)]">
+                          {isHi ? "समय-सीमा पार" : "Overdue"}
+                        </span>
                       ) : (
                         <span className="lms-pill px-2 py-0.5 text-[10px] font-bold mono-data border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
                           {isHi ? "शुरू नहीं हुआ" : "Not Started"}
@@ -486,7 +692,7 @@ export function StudentAssignmentsPanel({
                       </p>
                     )}
 
-                    {(dueShort || textSub?.feedback || sub?.teacher_feedback) && (
+                    {(dueShort || feedbackText) && (
                       <div className="flex flex-wrap items-center gap-3 text-[11px] mono-data text-[var(--ink-secondary)]">
                         {dueShort && (
                           <span className="inline-flex items-center gap-1">
@@ -494,10 +700,9 @@ export function StudentAssignmentsPanel({
                             {isHi ? "अंतिम तिथि:" : "Due:"} {dueShort}
                           </span>
                         )}
-                        {(textSub?.feedback || sub?.teacher_feedback) && (
+                        {feedbackText && (
                           <span className="text-[var(--ink-primary)] line-clamp-1">
-                            {isHi ? "टिप्पणी:" : "Feedback:"}{" "}
-                            {textSub?.feedback || sub?.teacher_feedback}
+                            {isHi ? "टिप्पणी:" : "Feedback:"} {feedbackText}
                           </span>
                         )}
                       </div>
@@ -531,6 +736,7 @@ export function StudentAssignmentsPanel({
         open={Boolean(activeQuizSnapshot)}
         quiz={activeQuizSnapshot}
         lang={lang}
+        screenReaderMode={screenReaderMode}
         saveStatus={quizSaveStatus}
         saveError={quizSaveError}
         onSubmitResult={handleQuizSubmit}
@@ -543,9 +749,13 @@ export function StudentAssignmentsPanel({
         open={Boolean(activeAssignment)}
         assignment={activeAssignment}
         lang={lang}
+        screenReaderMode={screenReaderMode}
+        serverBaseUrl={serverBaseUrl}
+        onSpeakText={speakText}
+        onStopSpeech={onStopSpeech}
         onSubmitText={handleAssignmentSubmitText}
         onClose={() => setActiveAssignment(null)}
       />
     </section>
   );
-}
+});

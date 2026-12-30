@@ -294,7 +294,6 @@ export function ReaderDock({
                   e.currentTarget.blur();
                 }}
                 disabled={langVoices.length === 0}
-                aria-keyshortcuts="Alt+V"
                 className={`w-full min-w-0 max-w-full sm:w-auto sm:max-w-[96px] xl:max-w-[200px] min-h-8 h-8 px-1.5 xl:px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold truncate disabled:opacity-60 ${FOCUS_RING_CLS}`}
               >
                 {langVoices.length === 0 ? (
@@ -317,7 +316,6 @@ export function ReaderDock({
                   onRateChange(Number(e.target.value) as SpeechRate);
                   e.currentTarget.blur();
                 }}
-                aria-keyshortcuts="Alt+P"
                 className={`min-h-8 h-8 px-1 xl:px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold ${FOCUS_RING_CLS}`}
               >
                 {SPEED_OPTIONS.map((sp) => (
@@ -333,7 +331,6 @@ export function ReaderDock({
               onClick={onToggleNarrationMode}
               aria-pressed={narrationMode === "teach"}
               aria-label={modeFullLabel}
-              aria-keyshortcuts="Alt+T"
               className={`inline-flex items-center gap-1 min-h-8 h-8 px-1.5 xl:px-2.5 border-[1.5px] text-xs mono-data font-bold transition-colors whitespace-nowrap shrink-0 ${FOCUS_RING_CLS} ${
                 narrationMode === "teach"
                   ? "border-[var(--footer-ink)] bg-[var(--footer-btn-bg)] text-[var(--footer-btn-ink)]"

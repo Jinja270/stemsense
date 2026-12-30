@@ -19,13 +19,16 @@ import { MathView } from "@/components/MathView";
 import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import { buildMathTree } from "@/lib/mathTree";
 import { getDefaultVoice, synthesizeSpeech } from "@/lib/ttsClient";
-import type { LanguageCode } from "@/types/stemsense";
+import type { LanguageCode, StudyLanguageCode } from "@/types/stemsense";
 
 interface MathTreeExplorerProps {
   latex: string;
   spokenLabel?: string;
   caption?: string | null;
   lang: LanguageCode;
+  studyLang?: StudyLanguageCode;
+  screenReaderMode?: boolean;
+  onSpeakText?: (text: string) => void;
   returnFocusEl?: HTMLElement | null;
   externalNodeId?: string | null;
   onNodeChange?: (nodeId: string) => void;
@@ -37,11 +40,16 @@ export function MathTreeExplorer({
   spokenLabel,
   caption,
   lang,
+  studyLang,
+  screenReaderMode = false,
+  onSpeakText,
   returnFocusEl,
   externalNodeId,
   onNodeChange,
   onClose,
 }: MathTreeExplorerProps) {
+  const activeSpeechLang: StudyLanguageCode = studyLang ?? lang;
+  const isHi = lang === "hi";
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -79,13 +87,6 @@ export function MathTreeExplorer({
       audioRef.current.src = "";
       audioRef.current = null;
     }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore speechSynthesis cancel errors
-      }
-    }
     setIsSpeaking(false);
   }, []);
 
@@ -93,6 +94,10 @@ export function MathTreeExplorer({
     async (text: string) => {
       const cleaned = text.trim();
       if (!cleaned) return;
+      if (onSpeakText) {
+        onSpeakText(cleaned);
+        return;
+      }
       stopSpeech();
       setIsSpeaking(true);
 
@@ -102,8 +107,8 @@ export function MathTreeExplorer({
       try {
         const res = await synthesizeSpeech({
           text: cleaned,
-          lang: "en",
-          voice: getDefaultVoice("en"),
+          lang: activeSpeechLang,
+          voice: getDefaultVoice(activeSpeechLang),
           rate: 1.0,
           skipTimestamps: true,
           signal: controller.signal,
@@ -127,23 +132,24 @@ export function MathTreeExplorer({
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
-        // Offline fallback to Web Speech API
-        if (typeof window !== "undefined" && "speechSynthesis" in window) {
-          try {
-            const utter = new SpeechSynthesisUtterance(cleaned);
-            utter.lang = "en-US";
-            utter.onend = () => setIsSpeaking(false);
-            utter.onerror = () => setIsSpeaking(false);
-            window.speechSynthesis.speak(utter);
-            return;
-          } catch {
-            // fall through
-          }
-        }
         setIsSpeaking(false);
       }
     },
-    [stopSpeech]
+    [activeSpeechLang, onSpeakText, stopSpeech]
+  );
+
+  const emitNodeMessage = useCallback(
+    (msg: string) => {
+      if (screenReaderMode) {
+        announceToScreenReader(msg, "assertive");
+      } else if (onSpeakText) {
+        onSpeakText(msg);
+      } else {
+        announceToScreenReader(msg, "assertive");
+        void speakText(msg);
+      }
+    },
+    [onSpeakText, screenReaderMode, speakText]
   );
 
   const onNodeChangeRef = useRef(onNodeChange);
@@ -159,10 +165,10 @@ export function MathTreeExplorer({
     const initialNode = tree.byId[initialId] ?? tree.root;
     onNodeChangeRef.current?.(initialNode.id);
     const hint = tree.getNavigationHint(initialNode.id);
-    announceToScreenReader(
-      `${initialNode.roleLabel}: ${initialNode.spoken}${hint ? `. ${hint}` : ""}`,
-      "assertive"
-    );
+    const intro = isHi
+      ? `${initialNode.roleLabel}: ${initialNode.spoken}${hint ? `। तीर कुंजियों से नेविगेट करें।` : ""}`
+      : `${initialNode.roleLabel}: ${initialNode.spoken}${hint ? `. ${hint}` : ""}`;
+    emitNodeMessage(intro);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree]);
 
@@ -195,12 +201,12 @@ export function MathTreeExplorer({
       setActiveId(node.id);
       onNodeChangeRef.current?.(node.id);
       const hint = tree.getNavigationHint(node.id);
-      announceToScreenReader(
-        `${node.roleLabel}: ${node.spoken}${hint ? `. ${hint}` : ""}`,
-        "assertive"
-      );
+      const msg = isHi
+        ? `${node.roleLabel}: ${node.spoken}`
+        : `${node.roleLabel}: ${node.spoken}${hint ? `. ${hint}` : ""}`;
+      emitNodeMessage(msg);
     },
-    [tree]
+    [emitNodeMessage, isHi, tree]
   );
 
   const handleClose = useCallback(() => {
@@ -252,7 +258,11 @@ export function MathTreeExplorer({
         if (firstChild) {
           navigateTo(firstChild.id);
         } else {
-          announceToScreenReader(`No sub-terms inside ${activeNode.roleLabel}`, "assertive");
+          emitNodeMessage(
+            isHi
+              ? `${activeNode.roleLabel} के अंदर कोई उप-पद नहीं है।`
+              : `No sub-terms inside ${activeNode.roleLabel}`
+          );
         }
         return;
       }
@@ -263,7 +273,9 @@ export function MathTreeExplorer({
         if (parentNode) {
           navigateTo(parentNode.id);
         } else {
-          announceToScreenReader("Already at full equation", "assertive");
+          emitNodeMessage(
+            isHi ? "पहले से ही पूर्ण समीकरण पर हैं।" : "Already at full equation"
+          );
         }
         return;
       }
@@ -274,7 +286,9 @@ export function MathTreeExplorer({
         if (prevSibling) {
           navigateTo(prevSibling.id);
         } else {
-          announceToScreenReader("First term in this group", "assertive");
+          emitNodeMessage(
+            isHi ? "इस समूह का पहला पद।" : "First term in this group"
+          );
         }
         return;
       }
@@ -285,7 +299,9 @@ export function MathTreeExplorer({
         if (nextSibling) {
           navigateTo(nextSibling.id);
         } else {
-          announceToScreenReader("Last term in this group", "assertive");
+          emitNodeMessage(
+            isHi ? "इस समूह का अंतिम पद।" : "Last term in this group"
+          );
         }
         return;
       }
@@ -305,8 +321,10 @@ export function MathTreeExplorer({
     },
     [
       activeNode,
+      emitNodeMessage,
       firstChild,
       handleClose,
+      isHi,
       navigateTo,
       nextSibling,
       parentNode,
@@ -358,7 +376,9 @@ export function MathTreeExplorer({
               {caption || (lang === "hi" ? "गणित ट्री एक्सप्लोरर" : "Math Tree Explorer")}
             </h2>
             <p id={descId} className="mono-data text-xs text-[var(--ink-secondary)] mt-0.5">
-              ↓ Into · ↑ Out · ← → Siblings · Home Root · Space Speak · Esc Close
+              {isHi
+                ? "↓ अंदर · ↑ बाहर · ← → पद · Home मूल · Space सुनें · Esc बंद करें"
+                : "↓ Into · ↑ Out · ← → Siblings · Home Root · Space Speak · Esc Close"}
             </p>
           </div>
           <button
@@ -412,7 +432,7 @@ export function MathTreeExplorer({
                 latex={tree.root.latex}
                 displayMode={true}
                 spokenLabel={tree.root.spoken}
-                lang="en"
+                lang={lang}
               />
             </div>
           </div>
@@ -421,7 +441,11 @@ export function MathTreeExplorer({
           <div
             ref={stageRef}
             tabIndex={0}
-            aria-label={`${activeNode.roleLabel}: ${activeNode.spoken}. Use arrow keys to navigate, Space to speak, Escape to close.`}
+            aria-label={
+              isHi
+                ? `${activeNode.roleLabel}: ${activeNode.spoken}। नेविगेट करने के लिए तीर कुंजियाँ, बोलने के लिए Space, बंद करने के लिए Escape दबाएँ।`
+                : `${activeNode.roleLabel}: ${activeNode.spoken}. Use arrow keys to navigate, Space to speak, Escape to close.`
+            }
             className="border-2 border-[var(--accent)] bg-[var(--accent-soft)] p-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] motion-safe:transition-colors"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -434,7 +458,7 @@ export function MathTreeExplorer({
                 className="min-h-8 inline-flex items-center gap-1.5 px-3 py-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] motion-safe:transition-colors"
               >
                 <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{isSpeaking ? (lang === "hi" ? "बोल रहा है…" : "Speaking…") : (lang === "hi" ? "सुनें (Space)" : "Speak (Space)")}</span>
+                <span>{isSpeaking ? (isHi ? "बोल रहा है…" : "Speaking…") : (isHi ? "सुनें (Space)" : "Speak (Space)")}</span>
               </button>
             </div>
 
@@ -443,11 +467,11 @@ export function MathTreeExplorer({
                 latex={activeNode.latex || "\\text{ }"}
                 displayMode={true}
                 spokenLabel={activeNode.spoken}
-                lang="en"
+                lang={lang}
               />
             </div>
 
-            <p lang="en" className="mt-2 text-base font-medium text-[var(--ink-primary)] leading-relaxed">
+            <p lang={lang} className="mt-2 text-base font-medium text-[var(--ink-primary)] leading-relaxed">
               {activeNode.spoken}
             </p>
           </div>
@@ -456,10 +480,14 @@ export function MathTreeExplorer({
           <div className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="mono-data text-[11px] font-bold uppercase tracking-wide text-[var(--ink-secondary)]">
-                Nemeth Braille
+                {isHi ? "नेमेथ ब्रेल" : "Nemeth Braille"}
               </div>
               <div
-                aria-label={`Nemeth Braille for ${activeNode.roleLabel}`}
+                aria-label={
+                  isHi
+                    ? `${activeNode.roleLabel} के लिए नेमेथ ब्रेल`
+                    : `Nemeth Braille for ${activeNode.roleLabel}`
+                }
                 className="mt-1 font-mono text-2xl tracking-wider text-[var(--ink-primary)] break-all select-all"
               >
                 {activeNode.nemeth || "—"}

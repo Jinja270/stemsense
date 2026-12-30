@@ -54,6 +54,7 @@ export type ParityTab = "math" | "braille" | "import" | "search" | "account" | "
 interface ParitySuiteModalProps {
   open: boolean;
   initialTab?: ParityTab;
+  screenReaderMode?: boolean;
   docId: string;
   docTitle: string;
   pageNumber: number;
@@ -119,6 +120,7 @@ function trapTabKey(e: React.KeyboardEvent, container: HTMLElement | null): void
 export function ParitySuiteModal({
   open,
   initialTab = "math",
+  screenReaderMode = false,
   docId,
   docTitle,
   pageNumber,
@@ -149,6 +151,16 @@ export function ParitySuiteModal({
   const baseId = useId();
 
   useBackgroundInert(open);
+
+  const speakIfVoice = useCallback(
+    (msg: string) => {
+      if (!screenReaderMode) onSpeakText(msg);
+    },
+    [onSpeakText, screenReaderMode]
+  );
+
+  const speakIfVoiceRef = useRef(speakIfVoice);
+  speakIfVoiceRef.current = speakIfVoice;
 
   // Math tree + Nemeth/UEB state
   const [latexInput, setLatexInput] = useState(activeLatex || "\\frac{\\sin i}{\\sin r} = \\frac{v_1}{v_2}");
@@ -201,6 +213,7 @@ export function ParitySuiteModal({
           : null;
       setTab(initialTab);
       if (activeLatex) setLatexInput(activeLatex);
+      speakIfVoiceRef.current("Parity Suite opened.");
       const timer = window.setTimeout(() => headingRef.current?.focus(), 0);
       return () => {
         window.clearTimeout(timer);
@@ -243,15 +256,15 @@ export function ParitySuiteModal({
       const r = await convertMathAccessible(latexInput, mathLang, mathVerbosity);
       setMathRes(r);
       setNavPath([]);
-      onSpeakText(r.speech);
+      speakIfVoice(r.speech);
       setStatusMsg(`Converted (${mathLang.toUpperCase()} · ${mathVerbosity}) to MathML, Nemeth, UEB & semantic tree.`);
       window.setTimeout(() => treeContainerRef.current?.focus(), 0);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Conversion failed.";
       setStatusMsg(msg);
-      onSpeakText(msg);
+      speakIfVoice(msg);
     }
-  }, [latexInput, mathLang, mathVerbosity, onSpeakText]);
+  }, [latexInput, mathLang, mathVerbosity, speakIfVoice]);
 
   const currentTreeNode = ((): MathTreeNode | null => {
     if (!mathRes) return null;
@@ -267,14 +280,14 @@ export function ParitySuiteModal({
     if (!mathRes || !currentTreeNode) return;
     const announce = (msg: string) => {
       setStatusMsg(msg);
-      onSpeakText(msg);
+      speakIfVoice(msg);
     };
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (currentTreeNode.children.length > 0) {
         const next = [...navPath, 0];
         setNavPath(next);
-        onSpeakText(currentTreeNode.children[0].speech);
+        speakIfVoice(currentTreeNode.children[0].speech);
       } else {
         announce("No smaller parts");
       }
@@ -285,7 +298,7 @@ export function ParitySuiteModal({
         setNavPath(next);
         let parent = mathRes.tree;
         for (const idx of next) parent = parent.children[idx];
-        onSpeakText(parent.speech);
+        speakIfVoice(parent.speech);
       } else {
         announce("Top of expression");
       }
@@ -301,7 +314,7 @@ export function ParitySuiteModal({
       const target = e.key === "ArrowRight" ? curIdx + 1 : curIdx - 1;
       if (target >= 0 && target < parent.children.length) {
         setNavPath([...navPath.slice(0, -1), target]);
-        onSpeakText(parent.children[target].speech);
+        speakIfVoice(parent.children[target].speech);
       } else {
         announce(e.key === "ArrowLeft" ? "First item" : "Last item");
       }
@@ -317,7 +330,7 @@ export function ParitySuiteModal({
         announce("First item");
       } else {
         setNavPath([...navPath.slice(0, -1), 0]);
-        onSpeakText(parent.children[0].speech);
+        speakIfVoice(parent.children[0].speech);
       }
     } else if (e.key === "End") {
       e.preventDefault();
@@ -332,7 +345,7 @@ export function ParitySuiteModal({
         announce("Last item");
       } else {
         setNavPath([...navPath.slice(0, -1), lastIdx]);
-        onSpeakText(parent.children[lastIdx].speech);
+        speakIfVoice(parent.children[lastIdx].speech);
       }
     }
   };
@@ -410,11 +423,11 @@ export function ParitySuiteModal({
         );
         const msg = "Generated BANA-compliant tactile SVG.";
         setStatusMsg(msg);
-        if (announce) onSpeakText(msg);
+        if (announce) speakIfVoice(msg);
       } catch (e) {
         const msg = e instanceof Error ? e.message : "Tactile SVG generation failed.";
         setStatusMsg(msg);
-        if (announce) onSpeakText(msg);
+        if (announce) speakIfVoice(msg);
       } finally {
         setTactileLoading(false);
       }
@@ -424,8 +437,8 @@ export function ParitySuiteModal({
       activeDiagramLabelsKey,
       activeDiagramTitle,
       docTitle,
-      onSpeakText,
       pageNumber,
+      speakIfVoice,
       tactileDotGrid,
       tactilePageSize,
       tactileShowBrailleLegend,
@@ -453,7 +466,7 @@ export function ParitySuiteModal({
     if (!frameDoc) {
       document.body.removeChild(iframe);
       setStatusMsg("Unable to open print frame.");
-      onSpeakText("Unable to open print frame.");
+      speakIfVoice("Unable to open print frame.");
       return;
     }
     frameDoc.open();
@@ -471,15 +484,15 @@ export function ParitySuiteModal({
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
         setStatusMsg("Opened tactile SVG print preview.");
-        onSpeakText("Opened tactile SVG print preview.");
+        speakIfVoice("Opened tactile SVG print preview.");
       } catch {
         setStatusMsg("Print dialog could not be opened.");
-        onSpeakText("Print dialog could not be opened.");
+        speakIfVoice("Print dialog could not be opened.");
       } finally {
         window.setTimeout(cleanup, 1500);
       }
     }, 100);
-  }, [onSpeakText, tactilePhysSize, tactileSvg]);
+  }, [speakIfVoice, tactilePhysSize, tactileSvg]);
 
   const handleWebSerialConnect = async () => {
     const nav = navigator as Navigator & { serial?: { requestPort: () => Promise<unknown> } };
@@ -518,6 +531,7 @@ export function ParitySuiteModal({
       const target = tabs[nextIdx];
       setTab(target.id);
       tabRefs.current[target.id]?.focus();
+      speakIfVoice(target.label);
     }
   };
 
@@ -528,11 +542,11 @@ export function ParitySuiteModal({
       setSearchResults(results);
       const msg = `Found ${results.length} result${results.length === 1 ? "" : "s"}.`;
       setStatusMsg(msg);
-      onSpeakText(msg);
+      speakIfVoice(msg);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Search failed.";
       setStatusMsg(msg);
-      onSpeakText(msg);
+      speakIfVoice(msg);
     }
   };
 
@@ -593,7 +607,10 @@ export function ParitySuiteModal({
               aria-selected={tab === t.id}
               aria-controls={`${baseId}-panel-${t.id}`}
               tabIndex={tab === t.id ? 0 : -1}
-              onClick={() => setTab(t.id)}
+              onClick={() => {
+                setTab(t.id);
+                speakIfVoice(t.label);
+              }}
               onKeyDown={(e) => handleTabBarKeyDown(e, idx)}
               className={`px-2.5 py-1.5 text-xs font-bold mono-data border transition-colors ${
                 tab === t.id
@@ -847,7 +864,7 @@ export function ParitySuiteModal({
                         a.click();
                         setTimeout(() => URL.revokeObjectURL(url), 1000);
                         setStatusMsg("Downloaded embosser-ready tactile SVG.");
-                        onSpeakText("Downloaded embosser-ready tactile SVG.");
+                        speakIfVoice("Downloaded embosser-ready tactile SVG.");
                       }}
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
                     >
@@ -940,11 +957,11 @@ export function ParitySuiteModal({
                       setImportedDoc(doc);
                       setImportPreview(`Imported "${String(doc.title)}" (${String(doc.total_pages)} pages) and indexed for search.`);
                       setStatusMsg("Document imported & indexed.");
-                      onSpeakText("Document imported and indexed.");
+                      speakIfVoice("Document imported and indexed.");
                     } catch (err) {
                       const msg = err instanceof Error ? err.message : "Import failed.";
                       setStatusMsg(msg);
-                      onSpeakText(msg);
+                      speakIfVoice(msg);
                     }
                   }}
                   className="text-xs"
@@ -974,11 +991,11 @@ export function ParitySuiteModal({
                         setImportedDoc(doc);
                         setImportPreview(`Imported "${String(doc.title)}" (${String(doc.total_pages)} pages) and indexed for search.`);
                         setStatusMsg("Web article imported & indexed.");
-                        onSpeakText("Web article imported and indexed.");
+                        speakIfVoice("Web article imported and indexed.");
                       } catch (err) {
                         const msg = err instanceof Error ? err.message : "URL import failed.";
                         setStatusMsg(msg);
-                        onSpeakText(msg);
+                        speakIfVoice(msg);
                       }
                     }}
                     className="px-3 py-1.5 text-xs font-bold bg-[var(--accent)] text-[var(--accent-ink)] border border-[var(--border-strong)]"
@@ -1042,11 +1059,11 @@ export function ParitySuiteModal({
                       const r = await indexAllNcertChapters();
                       const msg = `Indexed ${r.indexed_docs} NCERT chapters (${r.indexed_entries} pages).`;
                       setStatusMsg(msg);
-                      onSpeakText(msg);
+                      speakIfVoice(msg);
                     } catch (err) {
                       const msg = err instanceof Error ? err.message : "Indexing failed.";
                       setStatusMsg(msg);
-                      onSpeakText(msg);
+                      speakIfVoice(msg);
                     }
                   }}
                   className="px-2.5 py-2 text-xs font-bold border border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
@@ -1169,11 +1186,11 @@ export function ParitySuiteModal({
                           try {
                             await syncPreferencesUp(currentPreferences);
                             setStatusMsg("Preferences synced to cloud DB.");
-                            onSpeakText("Preferences synced to cloud DB.");
+                            speakIfVoice("Preferences synced to cloud DB.");
                           } catch (err) {
                             const msg = err instanceof Error ? err.message : "Push sync failed.";
                             setStatusMsg(msg);
-                            onSpeakText(msg);
+                            speakIfVoice(msg);
                           }
                         }}
                         className="px-2.5 py-1 text-xs font-bold border border-[var(--border-strong)]"
@@ -1187,11 +1204,11 @@ export function ParitySuiteModal({
                             const prefs = await syncPreferencesDown();
                             onPreferencesPulled?.(prefs);
                             setStatusMsg("Pulled preferences from cloud DB.");
-                            onSpeakText("Pulled preferences from cloud DB.");
+                            speakIfVoice("Pulled preferences from cloud DB.");
                           } catch (err) {
                             const msg = err instanceof Error ? err.message : "Pull sync failed.";
                             setStatusMsg(msg);
-                            onSpeakText(msg);
+                            speakIfVoice(msg);
                           }
                         }}
                         className="px-2.5 py-1 text-xs font-bold border border-[var(--border-strong)]"
@@ -1212,11 +1229,11 @@ export function ParitySuiteModal({
                             const b = await triggerDbBackup();
                             const msg = `Backup created (${Math.round(b.size_bytes / 1024)} KB).`;
                             setStatusMsg(msg);
-                            onSpeakText(msg);
+                            speakIfVoice(msg);
                           } catch (err) {
                             const msg = err instanceof Error ? err.message : "Backup failed.";
                             setStatusMsg(msg);
-                            onSpeakText(msg);
+                            speakIfVoice(msg);
                           }
                         }}
                         className="px-2.5 py-1 text-xs font-bold border border-[var(--border-strong)]"
@@ -1231,11 +1248,11 @@ export function ParitySuiteModal({
                             setUser(null);
                             setAnnotations([]);
                             setStatusMsg("Signed out.");
-                            onSpeakText("Signed out.");
+                            speakIfVoice("Signed out.");
                           } catch (err) {
                             const msg = err instanceof Error ? err.message : "Sign out failed.";
                             setStatusMsg(msg);
-                            onSpeakText(msg);
+                            speakIfVoice(msg);
                           }
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-[var(--border-strong)]"
@@ -1276,11 +1293,11 @@ export function ParitySuiteModal({
                             setAnnotations((prev) => [...prev, ann]);
                             setNoteInput("");
                             setStatusMsg("Saved annotation.");
-                            onSpeakText("Saved annotation.");
+                            speakIfVoice("Saved annotation.");
                           } catch (err) {
                             const msg = err instanceof Error ? err.message : "Failed to save annotation.";
                             setStatusMsg(msg);
-                            onSpeakText(msg);
+                            speakIfVoice(msg);
                           }
                         }}
                         className="px-3 py-1.5 text-xs font-bold bg-[var(--accent)] text-[var(--accent-ink)] border border-[var(--border-strong)]"
@@ -1303,11 +1320,11 @@ export function ParitySuiteModal({
                                 await deleteUserAnnotation(ann.id);
                                 setAnnotations((prev) => prev.filter((x) => x.id !== ann.id));
                                 setStatusMsg("Deleted annotation.");
-                                onSpeakText("Deleted annotation.");
+                                speakIfVoice("Deleted annotation.");
                               } catch (err) {
                                 const msg = err instanceof Error ? err.message : "Failed to delete annotation.";
                                 setStatusMsg(msg);
-                                onSpeakText(msg);
+                                speakIfVoice(msg);
                               }
                             }}
                             className="p-1 text-[var(--danger-ink)] hover:bg-[var(--danger-bg)]"

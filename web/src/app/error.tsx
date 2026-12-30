@@ -4,6 +4,9 @@ import Link from "next/link";
 
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { useEffect } from "react";
+import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { playEarcon } from "@/lib/audioCues";
+import { loadVisionSettings } from "@/lib/visionProfiles";
 
 interface ErrorBoundaryProps {
   error: Error & { digest?: string };
@@ -14,6 +17,25 @@ export default function ErrorBoundary({ error, reset }: ErrorBoundaryProps) {
   useEffect(() => {
     // Log error details for diagnostics without breaking the recovery UI.
     console.error("STEMSense UI error boundary caught:", error);
+    try {
+      playEarcon("error");
+    } catch {
+      // ignore audio failures inside error boundary
+    }
+    const notice = "Something went wrong while displaying this page. Press Retry to reload the view.";
+    try {
+      const srMode = loadVisionSettings().screenReaderMode === true;
+      if (srMode) {
+        announceToScreenReader(notice, "assertive");
+      } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(notice);
+        utterance.lang = "en-US";
+        window.speechSynthesis.speak(utterance);
+      }
+    } catch {
+      // ignore speech failures inside error boundary
+    }
   }, [error]);
 
   return (

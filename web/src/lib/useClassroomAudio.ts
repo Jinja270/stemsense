@@ -102,6 +102,7 @@ export function useClassroomAudio({
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const makingOfferRef = useRef<Set<string>>(new Set());
   const signalChainRef = useRef<Map<string, Promise<void>>>(new Map());
+  const disconnectTimersRef = useRef<Map<string, number>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const fallbackAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -224,7 +225,13 @@ export function useClassroomAudio({
               : "Browser blocked autoplay audio. Click \"Enable Audio\" to hear the teacher."
           );
         } else if ((err as { name?: string })?.name !== "AbortError") {
-          setLastAudioError(message || "Audio playback failed.");
+          const errMsg = message || "Audio playback failed.";
+          setLastAudioError(errMsg);
+          playAlertClip("audio_failed", langRef.current, {
+            earcon: "error",
+            srText: errMsg,
+            screenReaderMode: screenReaderModeRef.current,
+          });
         }
       }
     },
@@ -432,7 +439,19 @@ export function useClassroomAudio({
               needsPlay = true;
             }
             if (needsPlay || sink.paused) {
-              void sink.play().catch(() => {});
+              void sink.play().catch((err) => {
+                if (isAutoplayBlockedError(err)) {
+                  setAudioBlocked(true);
+                  setLastAudioError(
+                    isHiRef.current
+                      ? "ब्राउज़र ने शिक्षक की आवाज़ रोकी है। सुनने के लिए \"ऑडियो चालू करें\" दबाएँ।"
+                      : "Browser blocked autoplay audio. Click \"Enable Audio\" to hear the teacher."
+                  );
+                } else if ((err as { name?: string })?.name !== "AbortError") {
+                  const errMsg = err instanceof Error ? err.message : "Audio mixer playback failed.";
+                  setLastAudioError(errMsg);
+                }
+              });
             }
           }
 
@@ -514,8 +533,23 @@ export function useClassroomAudio({
     if (mixerCtxRef.current && mixerCtxRef.current.state === "suspended") {
       try {
         await mixerCtxRef.current.resume();
-      } catch {
-        // ignore
+      } catch (err) {
+        if (isAutoplayBlockedError(err) || mixerCtxRef.current.state === "suspended") {
+          const blockedMsg = isHiRef.current
+            ? "ब्राउज़र ने ऑडियो संदर्भ को रोका है। कृपया पुनः \"ऑडियो चालू करें\" दबाएँ।"
+            : "Browser blocked audio context resume. Please click \"Enable Audio\" again.";
+          setAudioBlocked(true);
+          setLastAudioError(blockedMsg);
+          return;
+        }
+      }
+      if (mixerCtxRef.current.state === "suspended") {
+        const blockedMsg = isHiRef.current
+          ? "ब्राउज़र ने ऑडियो संदर्भ को रोका है। कृपया पुनः \"ऑडियो चालू करें\" दबाएँ।"
+          : "Browser blocked audio context resume. Please click \"Enable Audio\" again.";
+        setAudioBlocked(true);
+        setLastAudioError(blockedMsg);
+        return;
       }
     }
     const stream = remoteStreamRef.current;
@@ -613,6 +647,8 @@ export function useClassroomAudio({
       }
     });
     pcsRef.current.clear();
+    disconnectTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    disconnectTimersRef.current.clear();
     pendingIceRef.current.clear();
     makingOfferRef.current.clear();
     signalChainRef.current.clear();
@@ -841,6 +877,25 @@ export function useClassroomAudio({
 
       pc.onconnectionstatechange = () => {
         const state = pc.connectionState;
+        const existingTimer = disconnectTimersRef.current.get(peerId);
+        if (state === "disconnected") {
+          if (existingTimer === undefined && typeof window !== "undefined") {
+            const timerId = window.setTimeout(() => {
+              disconnectTimersRef.current.delete(peerId);
+              const currentPc = pcsRef.current.get(peerId);
+              if (currentPc === pc && currentPc.connectionState === "disconnected") {
+                playAlertClip("ws_disconnected", langRef.current, {
+                  earcon: "reconnect",
+                  screenReaderMode: screenReaderModeRef.current,
+                });
+              }
+            }, 2000);
+            disconnectTimersRef.current.set(peerId, timerId);
+          }
+        } else if (existingTimer !== undefined) {
+          window.clearTimeout(existingTimer);
+          disconnectTimersRef.current.delete(peerId);
+        }
         if (state === "closed" || state === "failed") {
           pcsRef.current.delete(peerId);
           pendingIceRef.current.delete(peerId);

@@ -31,6 +31,8 @@ interface DiagramInspectorPanelProps {
   block: PageBlock | null;
   inspectableBlocks: PageBlock[];
   lang: LanguageCode;
+  screenReaderMode?: boolean;
+  onSpeakText?: (text: string) => void;
   tourSteps: TutorTourStep[];
   activeTourStepIndex: number;
   isTourActive: boolean;
@@ -104,6 +106,8 @@ export function DiagramInspectorPanel({
   block,
   inspectableBlocks,
   lang,
+  screenReaderMode = false,
+  onSpeakText,
   tourSteps,
   activeTourStepIndex,
   isTourActive,
@@ -148,6 +152,21 @@ export function DiagramInspectorPanel({
   const prevTourCompleteRef = useRef(tourComplete);
   const activeTourStepIndexRef = useRef(activeTourStepIndex);
   const lastSonifyTriggerRef = useRef(sonifyTrigger);
+  const onSpeakTextRef = useRef(onSpeakText);
+  onSpeakTextRef.current = onSpeakText;
+
+  const announceStatus = useCallback(
+    (msg: string, politeness: "polite" | "assertive" = "polite") => {
+      if (screenReaderMode) {
+        announceToScreenReader(msg, politeness);
+      } else if (onSpeakTextRef.current) {
+        onSpeakTextRef.current(msg);
+      } else {
+        announceToScreenReader(msg, politeness);
+      }
+    },
+    [screenReaderMode]
+  );
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -164,12 +183,12 @@ export function DiagramInspectorPanel({
     setIsSonifying(false);
     setSonifyProgress(0);
     if (announceStop) {
-      announceToScreenReader(
+      announceStatus(
         lang === "hi" ? "ध्वनि रूपांतरण रोका गया।" : "Diagram sonification stopped.",
         "polite"
       );
     }
-  }, [lang]);
+  }, [announceStatus, lang]);
 
   useEffect(() => {
     return () => {
@@ -221,7 +240,7 @@ export function DiagramInspectorPanel({
         sonifyEngineRef.current = null;
         setIsSonifying(false);
         setSonifyProgress(0);
-        announceToScreenReader(
+        announceStatus(
           lang === "hi" ? "ध्वनि रूपांतरण पूरा हुआ।" : "Diagram sonification complete.",
           "polite"
         );
@@ -231,7 +250,7 @@ export function DiagramInspectorPanel({
         sonifyEngineRef.current = null;
         setIsSonifying(false);
         setSonifyProgress(0);
-        announceToScreenReader(
+        announceStatus(
           lang === "hi"
             ? "इस ब्राउज़र में वेब ऑडियो ध्वनि उपलब्ध नहीं है।"
             : "Audio sonification is unavailable in this browser.",
@@ -250,19 +269,19 @@ export function DiagramInspectorPanel({
           : lang === "hi"
             ? "निरंतर वक्र"
             : "continuous contour";
-      announceToScreenReader(
+      announceStatus(
         lang === "hi"
           ? `आरेख ध्वनि चल रही है (${speedLabel}, ${peakText})। रोकने के लिए Escape दबाएँ।`
           : `Playing diagram sonification (${speedLabel}, ${peakText}). Press Escape to stop.`,
         "polite"
       );
     }
-  }, [block, isSonifying, lang, sonifySpeed, stopSonify, tourSteps]);
+  }, [announceStatus, block, isSonifying, lang, sonifySpeed, stopSonify, tourSteps]);
 
   const handleToggleSonifySpeed = useCallback(() => {
     setSonifySpeed((prev) => {
       const next: SonifySpeed = prev === "normal" ? "slow" : "normal";
-      announceToScreenReader(
+      announceStatus(
         lang === "hi"
           ? `ध्वनि गति: ${next === "slow" ? "धीमी" : "सामान्य"}`
           : `Sonification sweep speed set to ${next}.`,
@@ -270,7 +289,7 @@ export function DiagramInspectorPanel({
       );
       return next;
     });
-  }, [lang]);
+  }, [announceStatus, lang]);
 
   useEffect(() => {
     activeTourStepIndexRef.current = activeTourStepIndex;
@@ -571,6 +590,12 @@ export function DiagramInspectorPanel({
       }
       return;
     }
+    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && k === "s" && cropUrl) {
+      e.preventDefault();
+      e.stopPropagation();
+      handleToggleSonifySpeed();
+      return;
+    }
     if (e.altKey && !e.shiftKey) {
       if (k === "0" && cropUrl && zoom > 1) {
         e.preventDefault();
@@ -580,10 +605,6 @@ export function DiagramInspectorPanel({
         e.preventDefault();
         e.stopPropagation();
         setInverted((v) => !v);
-      } else if (k === "p" && cropUrl) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleToggleSonifySpeed();
       } else if (k === "t" && onOpenTactileSvg) {
         e.preventDefault();
         e.stopPropagation();
@@ -794,7 +815,7 @@ export function DiagramInspectorPanel({
                   type="button"
                   onClick={handleToggleSonifySpeed}
                   aria-pressed={sonifySpeed === "slow"}
-                  aria-keyshortcuts="Alt+P"
+                  aria-keyshortcuts="Alt+Shift+S"
                   aria-label={
                     sonifySpeed === "slow"
                       ? lang === "hi"

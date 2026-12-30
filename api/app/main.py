@@ -922,7 +922,9 @@ async def stt_transcribe_endpoint(
             filename = "question.webm"
 
     stt_fn = deps.get("stt_fn")
-    norm_lang = "hi" if lang.strip().lower().startswith("hi") else "en"
+    supported_stt_langs = ("en", "hi", "ta", "te", "ml", "bn", "mr", "kn")
+    raw_lang = (lang or "en").strip().lower().split("-")[0].split("_")[0]
+    norm_lang = raw_lang if raw_lang in supported_stt_langs else "en"
     if stt_fn is not None:
         text = await stt_fn(audio_bytes, filename, norm_lang)
         return {"text": str(text).strip(), "language": norm_lang}
@@ -962,13 +964,48 @@ async def stt_transcribe_endpoint(
 
     for cur_key, client, owns_client in clients_to_try:
         try:
-            tr = await client.audio.transcriptions.create(
-                file=(filename, audio_bytes),
-                model=stt_model,
-                language=norm_lang,
-                response_format="json",
-            )
+            try:
+                tr = await client.audio.transcriptions.create(
+                    file=(filename, audio_bytes),
+                    model=stt_model,
+                    language=norm_lang,
+                    response_format="verbose_json",
+                )
+            except Exception as fmt_exc:  # noqa: BLE001
+                err_msg = str(fmt_exc).lower()
+                if "verbose_json" in err_msg or "response_format" in err_msg:
+                    tr = await client.audio.transcriptions.create(
+                        file=(filename, audio_bytes),
+                        model=stt_model,
+                        language=norm_lang,
+                        response_format="json",
+                    )
+                else:
+                    raise
             text = (getattr(tr, "text", None) or (tr.get("text") if isinstance(tr, dict) else "") or "").strip()
+            segments = getattr(tr, "segments", None)
+            if segments is None and isinstance(tr, dict):
+                segments = tr.get("segments")
+            if text and isinstance(segments, list) and segments:
+                probs: list[float] = []
+                for seg in segments:
+                    raw_prob = (
+                        seg.get("no_speech_prob")
+                        if isinstance(seg, dict)
+                        else getattr(seg, "no_speech_prob", None)
+                    )
+                    if isinstance(raw_prob, (int, float)):
+                        probs.append(float(raw_prob))
+                if probs:
+                    avg_no_speech = sum(probs) / len(probs)
+                    all_silent = all(p > 0.6 for p in probs)
+                    if all_silent or (avg_no_speech > 0.6 and len(text) <= 48):
+                        logger.info(
+                            "Filtered silent/hallucinated STT output (avg_no_speech=%.2f, len=%d)",
+                            avg_no_speech,
+                            len(text),
+                        )
+                        text = ""
             return {"text": text, "language": norm_lang}
         except Exception as exc:  # noqa: BLE001
             last_exc = exc

@@ -10,7 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useBackgroundInert } from "@/components/SrAnnouncer";
+import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import { playAlertClip } from "@/lib/alertAudio";
 import { playEarcon } from "@/lib/audioCues";
 import type { QuizQuestionRecord } from "@/lib/lmsClient";
@@ -121,17 +121,87 @@ function computeTotals(
   return { correctCount, earnedPoints, totalPoints };
 }
 
+function formatRemainingSpeech(sec: number, lang: LanguageCode): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  if (lang === "hi") {
+    if (m > 0 && s > 0) return `शेष समय ${m} मिनट ${s} सेकंड।`;
+    if (m > 0) return `शेष समय ${m} मिनट।`;
+    return `शेष समय ${s} सेकंड।`;
+  }
+  if (m > 0 && s > 0) {
+    return `${m} minute${m === 1 ? "" : "s"} and ${s} second${s === 1 ? "" : "s"} remaining.`;
+  }
+  if (m > 0) return `${m} minute${m === 1 ? "" : "s"} remaining.`;
+  return `${s} second${s === 1 ? "" : "s"} remaining.`;
+}
+
 function formatQuestionSpeech(
   item: QuizQuestionRecord,
   idx: number,
   total: number,
-  lang: LanguageCode
+  lang: LanguageCode,
+  remainingSec?: number | null
 ): string {
   const spokenOpts = item.options.map((o, i) => `${i + 1}: ${o}`).join(". ");
+  const timePart =
+    typeof remainingSec === "number" && remainingSec > 0
+      ? ` ${formatRemainingSpeech(remainingSec, lang)}`
+      : "";
   if (lang === "hi") {
-    return `प्रश्न ${idx + 1} कुल ${total} में से। ${item.question} विकल्प: ${spokenOpts}। उत्तर देने के लिए 1 से ${item.options.length} दबाएँ। दोहराने के लिए R दबाएँ।`;
+    return `प्रश्न ${idx + 1} कुल ${total} में से।${timePart} ${item.question} विकल्प: ${spokenOpts}। उत्तर देने के लिए 1 से ${item.options.length} दबाएँ, दोहराने के लिए R, या बंद करने के लिए Escape दबाएँ।`;
   }
-  return `Question ${idx + 1} of ${total}. ${item.question} Options: ${spokenOpts}. Press 1 to ${item.options.length} to answer, or R to repeat.`;
+  return `Question ${idx + 1} of ${total}.${timePart} ${item.question} Options: ${spokenOpts}. Press 1 to ${item.options.length} to answer, R to repeat, or Escape to close.`;
+}
+
+function formatResultsReviewSpeech(
+  questions: QuizQuestionRecord[],
+  answers: (number | null)[],
+  earnedPoints: number,
+  totalPoints: number,
+  timedOut: boolean,
+  lang: LanguageCode,
+  includePrefix = true
+): string {
+  const pct = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0;
+  const correctCount = questions.reduce(
+    (acc, q, i) => acc + ((answers[i] ?? null) === q.correct_index ? 1 : 0),
+    0
+  );
+  const breakdown = questions
+    .map((q, i) => {
+      const chosen = answers[i] ?? null;
+      const isRight = chosen === q.correct_index;
+      if (lang === "hi") {
+        if (isRight) return `प्रश्न ${i + 1}: सही`;
+        if (chosen === null) {
+          return `प्रश्न ${i + 1}: अनुत्तरित, सही उत्तर ${q.options[q.correct_index]}`;
+        }
+        return `प्रश्न ${i + 1}: गलत, सही उत्तर ${q.options[q.correct_index]}`;
+      }
+      if (isRight) return `Q${i + 1}: correct`;
+      if (chosen === null) {
+        return `Q${i + 1}: skipped, correct is ${q.options[q.correct_index]}`;
+      }
+      return `Q${i + 1}: incorrect, correct is ${q.options[q.correct_index]}`;
+    })
+    .join(". ");
+
+  if (lang === "hi") {
+    const head = includePrefix
+      ? timedOut
+        ? `समय समाप्त। प्रश्नोत्तरी पूरी हुई।`
+        : `प्रश्नोत्तरी पूरी हुई।`
+      : "";
+    return `${head} आपका स्कोर ${formatPoints(totalPoints)} में से ${formatPoints(earnedPoints)} अंक (${pct} प्रतिशत), ${questions.length} में से ${correctCount} सही। ${breakdown}। दोहराने के लिए R दबाएँ, या बंद करने के लिए Enter दबाएँ।`.trim();
+  }
+  const head = includePrefix
+    ? timedOut
+      ? `Time is up. Quiz complete.`
+      : `Quiz complete.`
+    : "";
+  return `${head} You scored ${formatPoints(earnedPoints)} out of ${formatPoints(totalPoints)} points (${pct} percent), ${correctCount} of ${questions.length} correct. ${breakdown}. Press R to repeat, or Enter to close.`.trim();
 }
 
 function formatPoints(value: number): string {
@@ -168,12 +238,29 @@ export function StudentTimedQuizModal({
   const onSubmitResultRef = useRef(onSubmitResult);
   const onCloseRef = useRef(onClose);
   const onSpeakTextRef = useRef(onSpeakText);
+  const remainingSecRef = useRef<number | null>(null);
+  const screenReaderModeRef = useRef(screenReaderMode);
 
   useEffect(() => {
     onSubmitResultRef.current = onSubmitResult;
     onCloseRef.current = onClose;
     onSpeakTextRef.current = onSpeakText;
-  }, [onSubmitResult, onClose, onSpeakText]);
+    screenReaderModeRef.current = screenReaderMode;
+  }, [onSubmitResult, onClose, onSpeakText, screenReaderMode]);
+
+  const speakOrAnnounce = useCallback((text: string, priority: "polite" | "assertive" = "polite") => {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    if (screenReaderModeRef.current) {
+      announceToScreenReader(clean, priority);
+      return;
+    }
+    if (onSpeakTextRef.current) {
+      onSpeakTextRef.current(clean);
+    } else {
+      announceToScreenReader(clean, priority);
+    }
+  }, []);
 
   const [snapshot, setSnapshot] = useState<StudentTimedQuizSnapshot | null>(null);
   const [qIdx, setQIdx] = useState(0);
@@ -183,6 +270,10 @@ export function StudentTimedQuizModal({
   const [timerNotice, setTimerNotice] = useState("");
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
+
+  useEffect(() => {
+    remainingSecRef.current = remainingSec;
+  }, [remainingSec]);
 
   // Only lock background landmarks once the dialog element is actually mounted (after snapshot initializes).
   useBackgroundInert(open && Boolean(snapshot));
@@ -223,20 +314,20 @@ export function StudentTimedQuizModal({
       setQIdx(activeSnap.questions.length);
 
       playEarcon("pageEnd");
-      const summary = isHi
-        ? `प्रश्नोत्तरी पूरी हुई। आपका स्कोर ${formatPoints(totalPoints)} में से ${formatPoints(earnedPoints)} अंक है।`
-        : `Quiz complete. You scored ${formatPoints(earnedPoints)} out of ${formatPoints(totalPoints)} points.`;
-      onSpeakTextRef.current?.(
-        wasTimedOut && !milestonesRef.current.has("done")
-          ? isHi
-            ? `समय समाप्त। ${summary}`
-            : `Time is up. ${summary}`
-          : summary
+      const summary = formatResultsReviewSpeech(
+        activeSnap.questions,
+        paddedAnswers,
+        earnedPoints,
+        totalPoints,
+        wasTimedOut && !milestonesRef.current.has("done"),
+        lang,
+        true
       );
+      speakOrAnnounce(summary, "polite");
 
       void onSubmitResultRef.current(result);
     },
-    [isHi, stopTimer]
+    [lang, speakOrAnnounce, stopTimer]
   );
 
   // Initialize ONCE per quiz.id when opening. Never re-runs on new array/callback references from parent!
@@ -294,8 +385,15 @@ export function StudentTimedQuizModal({
 
     playEarcon("askOpen");
     if (frozenSnap.questions.length > 0) {
-      onSpeakTextRef.current?.(
-        formatQuestionSpeech(frozenSnap.questions[0], 0, frozenSnap.questions.length, lang)
+      speakOrAnnounce(
+        formatQuestionSpeech(
+          frozenSnap.questions[0],
+          0,
+          frozenSnap.questions.length,
+          lang,
+          frozenSnap.timeLimitSec
+        ),
+        "polite"
       );
     }
 
@@ -354,13 +452,23 @@ export function StudentTimedQuizModal({
     const prev = prevSaveStatusRef.current;
     prevSaveStatusRef.current = saveStatus;
     if (prev !== "error" && saveStatus === "error") {
+      const failText =
+        saveError ||
+        (isHi
+          ? "अंक सहेज नहीं पाए। पुनः प्रयास करने के लिए R दबाएँ।"
+          : "Could not save score. Press R to retry.");
       playAlertClip("quiz_save_failed", lang, {
         earcon: "error",
-        srText: saveError ?? undefined,
+        srText: failText,
         screenReaderMode,
       });
+    } else if (prev !== "saved" && saveStatus === "saved") {
+      speakOrAnnounce(
+        isHi ? "स्कोर सफलतापूर्वक दर्ज हो गया।" : "Score saved to teacher gradebook.",
+        "polite"
+      );
     }
-  }, [lang, saveError, saveStatus, screenReaderMode]);
+  }, [isHi, lang, saveError, saveStatus, screenReaderMode, speakOrAnnounce]);
 
   // Countdown timer — runs only while open, has time limit, and NOT submitted.
   const hasTimer = Boolean(open && snapshot && snapshot.timeLimitSec && !isSubmitted);
@@ -444,7 +552,23 @@ export function StudentTimedQuizModal({
 
   const repeatCurrentQuestion = () => {
     if (!current) return;
-    onSpeakTextRef.current?.(formatQuestionSpeech(current, qIdx, questions.length, lang));
+    speakOrAnnounce(
+      formatQuestionSpeech(current, qIdx, questions.length, lang, remainingSecRef.current),
+      "polite"
+    );
+  };
+
+  const replayResultsSummary = () => {
+    const summary = formatResultsReviewSpeech(
+      questions,
+      answers,
+      earnedPoints,
+      totalPoints,
+      timedOut,
+      lang,
+      false
+    );
+    speakOrAnnounce(summary, "polite");
   };
 
   const pickOption = (optIdx: number) => {
@@ -453,20 +577,31 @@ export function StudentTimedQuizModal({
     setAnswers([...answersRef.current]);
     setSelected(optIdx);
 
+    const hasNext = qIdx + 1 < questions.length;
+    const nextHint = hasNext
+      ? isHi
+        ? " अगले प्रश्न के लिए Enter दबाएँ।"
+        : " Press Enter for next."
+      : isHi
+        ? " स्कोर देखने के लिए Enter दबाएँ।"
+        : " Press Enter to see score.";
+
     const correct = optIdx === current.correct_index;
     if (correct) {
       playEarcon("correct");
-      onSpeakTextRef.current?.(
-        isHi
+      speakOrAnnounce(
+        (isHi
           ? `सही उत्तर! ${current.explanation}`
-          : `Correct! ${current.explanation}`
+          : `Correct! ${current.explanation}`) + nextHint,
+        "polite"
       );
     } else {
       playEarcon("wrong");
-      onSpeakTextRef.current?.(
-        isHi
+      speakOrAnnounce(
+        (isHi
           ? `यह सही नहीं है। सही उत्तर विकल्प ${current.correct_index + 1} है: ${current.options[current.correct_index]}। ${current.explanation}`
-          : `Not quite. The right answer is option ${current.correct_index + 1}: ${current.options[current.correct_index]}. ${current.explanation}`
+          : `Not quite. The right answer is option ${current.correct_index + 1}: ${current.options[current.correct_index]}. ${current.explanation}`) + nextHint,
+        "polite"
       );
     }
   };
@@ -480,8 +615,15 @@ export function StudentTimedQuizModal({
     }
     setSelected(null);
     setQIdx(nextIdx);
-    onSpeakTextRef.current?.(
-      formatQuestionSpeech(questions[nextIdx], nextIdx, questions.length, lang)
+    speakOrAnnounce(
+      formatQuestionSpeech(
+        questions[nextIdx],
+        nextIdx,
+        questions.length,
+        lang,
+        remainingSecRef.current
+      ),
+      "polite"
     );
     window.setTimeout(() => {
       questionHeadingRef.current?.focus();
@@ -515,16 +657,21 @@ export function StudentTimedQuizModal({
           }
           if (
             isSubmitted &&
-            saveStatus === "error" &&
-            onRetrySave &&
-            lastResultRef.current &&
             !e.ctrlKey &&
             !e.metaKey &&
             !e.altKey &&
             (e.key === "r" || e.key === "R")
           ) {
             e.preventDefault();
-            onRetrySave(lastResultRef.current);
+            if (saveStatus === "error" && onRetrySave && lastResultRef.current) {
+              speakOrAnnounce(
+                isHi ? "स्कोर पुनः सहेजा जा रहा है।" : "Retrying save.",
+                "polite"
+              );
+              onRetrySave(lastResultRef.current);
+            } else {
+              replayResultsSummary();
+            }
             return;
           }
           if (current && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -620,6 +767,7 @@ export function StudentTimedQuizModal({
                 <button
                   type="button"
                   onClick={repeatCurrentQuestion}
+                  aria-keyshortcuts="r"
                   aria-label={isHi ? "प्रश्न दोहराएँ (R)" : "Repeat question (R)"}
                   className="min-h-8 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] mono-data text-xs font-bold whitespace-nowrap"
                 >
@@ -765,13 +913,20 @@ export function StudentTimedQuizModal({
                     <button
                       type="button"
                       data-quiz-action="retry"
+                      aria-keyshortcuts="r"
                       onClick={() => {
-                        if (lastResultRef.current) onRetrySave(lastResultRef.current);
+                        if (lastResultRef.current) {
+                          speakOrAnnounce(
+                            isHi ? "स्कोर पुनः सहेजा जा रहा है।" : "Retrying save.",
+                            "polite"
+                          );
+                          onRetrySave(lastResultRef.current);
+                        }
                       }}
                       className="min-h-8 px-2.5 lms-control border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold inline-flex items-center gap-1"
                     >
                       <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{isHi ? "पुनः सहेजें" : "Retry Save"}</span>
+                      <span>{isHi ? "पुनः सहेजें (R)" : "Retry Save (R)"}</span>
                     </button>
                   )}
                 </div>
@@ -847,7 +1002,16 @@ export function StudentTimedQuizModal({
                 </ol>
               </div>
 
-              <div className="pt-1 flex justify-end">
+              <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  aria-keyshortcuts="r"
+                  onClick={replayResultsSummary}
+                  className="min-h-10 px-4 lms-control border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isHi ? "परिणाम सुनें (R)" : "Read Results (R)"}</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleClose}

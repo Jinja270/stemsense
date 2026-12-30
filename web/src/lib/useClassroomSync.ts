@@ -284,6 +284,8 @@ export function useClassroomSync({
   const lastReconnectEarconAtRef = useRef<number>(0);
   const prevConnStatusRef = useRef<ClassroomConnectionStatus>("idle");
   const prevBufferedRef = useRef<boolean>(false);
+  const prevTeacherPresentRef = useRef<boolean | null>(null);
+  const prevTeacherMicOnRef = useRef<boolean | null>(null);
   const studentFollowingRef = useRef(true);
   const teacherSnapshotRef = useRef<SyncStatePayload>(teacherSnapshot);
   const lastSentStateRef = useRef<SyncStatePayload | null>(null);
@@ -494,6 +496,22 @@ export function useClassroomSync({
     setParticipants(merged);
     const studentCount = merged.filter((p) => p.role === "student").length;
     setTally((prev) => ({ ...prev, student_count: studentCount }));
+    if (roleRef.current === "student") {
+      const teacher = merged.find((p) => p.role === "teacher") ?? null;
+      const teacherPresent = teacher !== null;
+      const teacherMicOn = teacher ? Boolean(teacher.mic_on) : false;
+      if (prevTeacherPresentRef.current !== null && prevTeacherPresentRef.current !== teacherPresent) {
+        playEarcon(teacherPresent ? "teacherMoved" : "toggleOff");
+      } else if (
+        teacherPresent &&
+        prevTeacherMicOnRef.current !== null &&
+        prevTeacherMicOnRef.current !== teacherMicOn
+      ) {
+        playEarcon(teacherMicOn ? "teacherMoved" : "toggleOff");
+      }
+      prevTeacherPresentRef.current = teacherPresent;
+      prevTeacherMicOnRef.current = teacherPresent ? teacherMicOn : null;
+    }
   }, []);
 
   const resetRoomState = useCallback(() => {
@@ -535,6 +553,8 @@ export function useClassroomSync({
     setActiveBlockId(null);
     setActiveSectionTitle(null);
     setActiveClassId(null);
+    prevTeacherPresentRef.current = null;
+    prevTeacherMicOnRef.current = null;
   }, [disconnectSocket, finalizeStudentCloudAttendance]);
 
   // Clean up socket on unmount
@@ -934,7 +954,12 @@ export function useClassroomSync({
                       ai_attempt: enrichedDoubt.ai_attempt ?? null,
                     }),
                   }
-                ).catch(() => {});
+                ).catch((err) => {
+                  if (typeof navigator === "undefined" || navigator.onLine !== false) {
+                    console.warn("Failed to sync AI attempt doubt to server:", err);
+                    playEarcon("error");
+                  }
+                });
               }
               handleServerMessage({ ...msg, doubt: enrichedDoubt });
               return;
@@ -1082,6 +1107,11 @@ export function useClassroomSync({
             ? "कमरा बनाया नहीं जा सका। कृपया सेवा चालू होने की जाँच करें।"
             : "Could not create room. Check that the backend server is running.";
       setErrorMessage(msg);
+      playAlertClip("join_failed", langRef.current, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode: screenReaderModeRef.current,
+      });
       return null;
     } finally {
       setIsBusy(false);
@@ -1101,11 +1131,15 @@ export function useClassroomSync({
       const code = sanitizeRoomCode(rawCode);
       const isHi = langRef.current === "hi";
       if (!isValidRoomCode(code)) {
-        setErrorMessage(
-          isHi
-            ? "कृपया 4 अंकों का मान्य कमरा कोड दर्ज करें।"
-            : "Please enter a valid 4-digit room code."
-        );
+        const msg = isHi
+          ? "कृपया 4 अंकों का मान्य कमरा कोड दर्ज करें।"
+          : "Please enter a valid 4-digit room code.";
+        setErrorMessage(msg);
+        playAlertClip("join_failed", langRef.current, {
+          earcon: "error",
+          srText: msg,
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return false;
       }
       setIsBusy(true);
@@ -1158,11 +1192,15 @@ export function useClassroomSync({
           // Do not enter a phantom cloud room on an explicit 404 from a reachable server
           // unless Supabase confirms an active class owns this room code.
           if (isExplicit404 && !verifiedCloudClass) {
-            setErrorMessage(
-              isHi
-                ? `कमरा ${code} नहीं मिला या समाप्त हो चुका है।`
-                : `Room ${code} was not found or has ended.`
-            );
+            const msg = isHi
+              ? `कमरा ${code} नहीं मिला या समाप्त हो चुका है।`
+              : `Room ${code} was not found or has ended.`;
+            setErrorMessage(msg);
+            playAlertClip("join_failed", langRef.current, {
+              earcon: "error",
+              srText: msg,
+              screenReaderMode: screenReaderModeRef.current,
+            });
             return false;
           }
 
@@ -1257,11 +1295,15 @@ export function useClassroomSync({
           const ok = await verifyPromise;
           if (!ok) {
             handle.close();
-            setErrorMessage(
-              isHi
-                ? `कमरा ${code} नहीं मिला या समाप्त हो चुका है।`
-                : `Room ${code} was not found or has ended.`
-            );
+            const msg = isHi
+              ? `कमरा ${code} नहीं मिला या समाप्त हो चुका है।`
+              : `Room ${code} was not found or has ended.`;
+            setErrorMessage(msg);
+            playAlertClip("join_failed", langRef.current, {
+              earcon: "error",
+              srText: msg,
+              screenReaderMode: screenReaderModeRef.current,
+            });
             return false;
           }
 
@@ -1283,6 +1325,11 @@ export function useClassroomSync({
               ? "कमरे से जुड़ नहीं सके। कृपया कोड और कनेक्शन जाँचें।"
               : "Could not join room. Check the code and connection.";
         setErrorMessage(msg);
+        playAlertClip("join_failed", langRef.current, {
+          earcon: "error",
+          srText: msg,
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return false;
       } finally {
         setIsBusy(false);
@@ -1365,11 +1412,15 @@ export function useClassroomSync({
     if (roleRef.current !== "teacher" || !socketRef.current) return;
     const isHi = langRef.current === "hi";
     if (!hasReadablePage || !pageContext.trim()) {
-      setErrorMessage(
-        isHi
-          ? "क्विज़ भेजने के लिए पहले रीडर में कोई अध्याय पृष्ठ खोलें।"
-          : "Open a chapter page in the Reader before pushing a quiz."
-      );
+      const msg = isHi
+        ? "क्विज़ भेजने के लिए पहले रीडर में कोई अध्याय पृष्ठ खोलें।"
+        : "Open a chapter page in the Reader before pushing a quiz.";
+      setErrorMessage(msg);
+      playAlertClip("sync_error", langRef.current, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode: screenReaderModeRef.current,
+      });
       return;
     }
     setIsPushingQuiz(true);
@@ -1448,13 +1499,18 @@ export function useClassroomSync({
         isHi ? "प्रश्नोत्तरी कक्षा को भेजी गई।" : "Quiz pushed to the class."
       );
     } catch (err) {
-      setErrorMessage(
+      const msg =
         err instanceof Error && !err.message.startsWith("HTTP ")
           ? err.message
           : isHi
             ? "प्रश्नोत्तरी बनाई या भेजी नहीं जा सकी।"
-            : "Could not generate or push quiz right now."
-      );
+            : "Could not generate or push quiz right now.";
+      setErrorMessage(msg);
+      playAlertClip("sync_error", langRef.current, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode: screenReaderModeRef.current,
+      });
     } finally {
       setIsPushingQuiz(false);
     }

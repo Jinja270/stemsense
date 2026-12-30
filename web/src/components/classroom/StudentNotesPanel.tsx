@@ -18,6 +18,7 @@ interface StudentNotesPanelProps {
   docId?: string | null;
   classId?: string | null;
   serverBaseUrl?: string | null;
+  screenReaderMode?: boolean;
   onSpeakText?: (text: string) => void;
   onCountChange?: (count: number) => void;
 }
@@ -27,6 +28,7 @@ export function StudentNotesPanel({
   docId = null,
   classId = null,
   serverBaseUrl = null,
+  screenReaderMode = false,
   onSpeakText,
   onCountChange,
 }: StudentNotesPanelProps) {
@@ -35,7 +37,29 @@ export function StudentNotesPanel({
   const [filterDoc, setFilterDoc] = useState("");
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const onSpeakTextRef = useRef(onSpeakText);
+  const screenReaderModeRef = useRef(screenReaderMode);
+
+  useEffect(() => {
+    onSpeakTextRef.current = onSpeakText;
+    screenReaderModeRef.current = screenReaderMode;
+  }, [onSpeakText, screenReaderMode]);
+
+  const speakOrAnnounce = useCallback((text: string, priority: "polite" | "assertive" = "polite") => {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    if (screenReaderModeRef.current) {
+      announceToScreenReader(clean, priority);
+      return;
+    }
+    if (onSpeakTextRef.current) {
+      onSpeakTextRef.current(clean);
+    } else {
+      announceToScreenReader(clean, priority);
+    }
+  }, []);
 
   const handleListKeyDown = useCallback((e: React.KeyboardEvent<HTMLUListElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -70,18 +94,25 @@ export function StudentNotesPanel({
       const data = await listStudyNotes({ docId, classId, serverBaseUrl });
       setNotes(data);
       onCountChange?.(data.length);
+      if (data.length === 0) {
+        speakOrAnnounce(
+          isHi ? "अभी कोई सहेजा गया अध्ययन गाइड नहीं है।" : "No saved study guides yet.",
+          "polite"
+        );
+      }
     } catch (err) {
-      setErrorMsg(
+      const msg =
         err instanceof LmsApiError
           ? err.message
           : isHi
             ? "अध्ययन गाइड लोड नहीं हो सके।"
-            : "Could not load saved study guides."
-      );
+            : "Could not load saved study guides.";
+      setErrorMsg(msg);
+      speakOrAnnounce(msg, "assertive");
     } finally {
       setLoading(false);
     }
-  }, [docId, classId, serverBaseUrl, isHi, onCountChange]);
+  }, [docId, classId, serverBaseUrl, isHi, onCountChange, speakOrAnnounce]);
 
   useEffect(() => {
     void loadNotes();
@@ -95,25 +126,34 @@ export function StudentNotesPanel({
     ]
       .filter(Boolean)
       .join(". ");
-    if (onSpeakText) {
-      onSpeakText(spoken);
-      return;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(spoken);
-        u.lang = isHi ? "hi-IN" : "en-IN";
-        window.speechSynthesis.speak(u);
-      } catch {
-        announceToScreenReader(spoken, "polite");
-      }
-    } else {
-      announceToScreenReader(spoken, "polite");
-    }
+    speakOrAnnounce(spoken, "polite");
+  };
+
+  const handleReadTranscript = (note: StudyNoteRecord) => {
+    if (!note.transcript_text?.trim()) return;
+    const label = note.section_title || note.doc_title || (isHi ? "अध्ययन नोट" : "study note");
+    speakOrAnnounce(
+      isHi
+        ? `${label} की प्रतिलिपि: ${note.transcript_text}`
+        : `Transcript for ${label}: ${note.transcript_text}`,
+      "polite"
+    );
   };
 
   const handleDelete = async (note: StudyNoteRecord) => {
+    const title = note.section_title || note.doc_title || (isHi ? "अध्ययन नोट" : "study note");
+    if (confirmDeleteId !== note.id) {
+      setConfirmDeleteId(note.id);
+      playEarcon("tick");
+      speakOrAnnounce(
+        isHi
+          ? `${title} हटाने के लिए पुष्टि करें दबाएँ, या रद्द करें।`
+          : `Confirm deleting ${title}, or press Cancel.`,
+        "polite"
+      );
+      return;
+    }
+    setConfirmDeleteId(null);
     try {
       await deleteStudyNote(note.id, serverBaseUrl);
       setNotes((prev) => {
@@ -121,14 +161,21 @@ export function StudentNotesPanel({
         onCountChange?.(next.length);
         return next;
       });
-      announceToScreenReader(
-        isHi ? "अध्ययन गाइड हटाया गया।" : "Study guide deleted.",
+      speakOrAnnounce(
+        isHi ? `${title} हटाया गया।` : `Deleted ${title}.`,
         "polite"
       );
       playEarcon("success");
     } catch (err) {
       playEarcon("error");
-      setErrorMsg(err instanceof LmsApiError ? err.message : "Could not delete study guide.");
+      const msg =
+        err instanceof LmsApiError
+          ? err.message
+          : isHi
+            ? "अध्ययन गाइड हटाया नहीं जा सका।"
+            : "Could not delete study guide.";
+      setErrorMsg(msg);
+      speakOrAnnounce(msg, "assertive");
     }
   };
 
@@ -166,7 +213,7 @@ export function StudentNotesPanel({
               const nextCount = next
                 ? notes.filter((n) => (n.doc_title || n.doc_id || "") === next).length
                 : notes.length;
-              announceToScreenReader(
+              speakOrAnnounce(
                 isHi
                   ? `${nextCount} अध्ययन गाइड दिखाए जा रहे हैं।`
                   : `Showing ${nextCount} study guide${nextCount === 1 ? "" : "s"}.`,
@@ -211,16 +258,17 @@ export function StudentNotesPanel({
           aria-label={isHi ? "अध्ययन गाइड सूची" : "Saved study guides list"}
           className="space-y-3"
         >
-          {filtered.map((note) => (
+          {filtered.map((note) => {
+            const noteTitle = note.section_title || note.doc_title || (isHi ? "अध्ययन नोट" : "Study Note");
+            const isConfirming = confirmDeleteId === note.id;
+            return (
             <li
               key={note.id}
               className="p-4 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2.5"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h4 className="text-sm font-bold">
-                    {note.section_title || note.doc_title || (isHi ? "अध्ययन नोट" : "Study Note")}
-                  </h4>
+                  <h4 className="text-sm font-bold">{noteTitle}</h4>
                   <p className="text-[11px] mono-data text-[var(--ink-secondary)]">
                     {note.doc_title || note.doc_id || "Lesson"}
                     {note.page_number ? ` · Page ${note.page_number}` : ""}
@@ -231,6 +279,7 @@ export function StudentNotesPanel({
                   <button
                     type="button"
                     onClick={() => handleReadAloud(note)}
+                    aria-label={isHi ? `${noteTitle} सुनें` : `Read aloud ${noteTitle}`}
                     className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1 hover:bg-[var(--accent-soft)]"
                   >
                     <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -239,20 +288,50 @@ export function StudentNotesPanel({
                   <a
                     href={getStudyNoteExportUrl(note.id, serverBaseUrl)}
                     download
-                    onClick={() => playEarcon("success")}
+                    aria-label={isHi ? `${noteTitle} को मार्कडाउन में निर्यात करें` : `Export ${noteTitle} as markdown`}
+                    onClick={() => {
+                      playEarcon("success");
+                      speakOrAnnounce(
+                        isHi ? `${noteTitle} निर्यात हो रहा है।` : `Exporting ${noteTitle}.`,
+                        "polite"
+                      );
+                    }}
                     className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1 hover:bg-[var(--accent-soft)]"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{isHi ? "निर्यात .md" : "Export .md"}</span>
                   </a>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(note)}
-                    aria-label={isHi ? `${note.section_title || "नोट"} हटाएँ` : `Delete ${note.section_title || "study note"}`}
-                    className="min-h-8 px-2 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--danger-ink)] hover:bg-[var(--danger-bg)]"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                  {isConfirming ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(note)}
+                        aria-label={isHi ? `${noteTitle} हटाने की पुष्टि करें` : `Confirm delete ${noteTitle}`}
+                        className="min-h-8 px-2.5 lms-control border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-bold"
+                      >
+                        {isHi ? "पुष्टि करें" : "Confirm"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          speakOrAnnounce(isHi ? "हटाना रद्द किया गया।" : "Delete cancelled.", "polite");
+                        }}
+                        className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold"
+                      >
+                        {isHi ? "रद्द" : "Cancel"}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(note)}
+                      aria-label={isHi ? `${noteTitle} हटाएँ` : `Delete ${noteTitle}`}
+                      className="min-h-8 px-2 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--danger-ink)] hover:bg-[var(--danger-bg)]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -271,13 +350,27 @@ export function StudentNotesPanel({
                   <summary className="cursor-pointer font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]">
                     {isHi ? "शिक्षक की प्रतिलिपि देखें" : "Show Teacher Transcript"}
                   </summary>
-                  <p className="mt-1.5 p-2.5 lms-surface bg-[var(--bg-surface)] border border-[var(--border-subtle)] whitespace-pre-wrap text-[var(--ink-secondary)]">
-                    {note.transcript_text}
-                  </p>
+                  <div className="mt-1.5 p-2.5 lms-surface bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => handleReadTranscript(note)}
+                      aria-label={
+                        isHi ? `${noteTitle} की प्रतिलिपि सुनें` : `Read transcript for ${noteTitle}`
+                      }
+                      className="min-h-7 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[var(--accent-soft)]"
+                    >
+                      <Volume2 className="w-3 h-3" aria-hidden="true" />
+                      <span>{isHi ? "प्रतिलिपि सुनें" : "Read Transcript"}</span>
+                    </button>
+                    <p className="whitespace-pre-wrap text-[var(--ink-secondary)]">
+                      {note.transcript_text}
+                    </p>
+                  </div>
                 </details>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </section>

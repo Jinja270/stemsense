@@ -36,6 +36,7 @@ interface AskPageDialogProps {
   open: boolean;
   lang: LanguageCode;
   studyLang?: StudyLanguageCode;
+  screenReaderMode?: boolean;
   pageContext: string;
   pageKey?: string;
   activeBlockText: string;
@@ -166,6 +167,7 @@ export function AskPageDialog({
   open,
   lang,
   studyLang,
+  screenReaderMode = false,
   pageContext,
   pageKey,
   activeBlockText,
@@ -225,6 +227,10 @@ export function AskPageDialog({
   const langRef = useRef(lang);
   const studyLangRef = useRef<StudyLanguageCode>(studyLang ?? lang);
   studyLangRef.current = studyLang ?? lang;
+  const screenReaderModeRef = useRef(screenReaderMode);
+  screenReaderModeRef.current = screenReaderMode;
+  const canEscalateRef = useRef(canEscalateToTeacher);
+  canEscalateRef.current = canEscalateToTeacher;
   const pageContextRef = useRef(pageContext);
   const activeBlockTextRef = useRef(activeBlockText);
   const onSpeakTextRef = useRef(onSpeakText);
@@ -404,9 +410,18 @@ export function AskPageDialog({
           { id: historySeqRef.current, question: clean, answer: cleanAnswer, followUp: cleanFollowUp },
           ...prev,
         ]);
-        // Speak ONLY the answer — never read the visual follow-up suggestion aloud.
+        // Speak answer with concise follow-up cue when not in SR-first mode.
         onAnswerReceivedRef.current?.(clean, cleanAnswer);
-        onSpeakTextRef.current(cleanAnswer);
+        const cue = screenReaderModeRef.current
+          ? ""
+          : curLang === "hi"
+            ? canEscalateRef.current
+              ? " (Space अगला प्रश्न · 3 फिर सुनें · 4 शिक्षक)"
+              : " (Space अगला प्रश्न · 3 फिर सुनें)"
+            : canEscalateRef.current
+              ? " (Space follow-up · 3 replay · 4 teacher)"
+              : " (Space follow-up · 3 replay)";
+        onSpeakTextRef.current(`${cleanAnswer}${cue}`);
         // Move focus to dialog container so pressing Space immediately starts a follow-up question
         window.setTimeout(() => {
           if (openRef.current) dialogRef.current?.focus({ preventScroll: true });
@@ -422,6 +437,9 @@ export function AskPageDialog({
               : toFriendlyDialogError(null, curLang, "ask");
           setError(msg);
           onSpeakTextRef.current(msg);
+          window.setTimeout(() => {
+            if (openRef.current) dialogRef.current?.focus({ preventScroll: true });
+          }, 40);
         }
       } finally {
         if (askAbortRef.current === controller) {
@@ -450,11 +468,12 @@ export function AskPageDialog({
 
     setError(null);
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setError(
+      const msg =
         curLang === "hi"
           ? "इस ब्राउज़र में माइक्रोफ़ोन उपलब्ध नहीं है।"
-          : "Microphone recording is unavailable in this browser. Type your question instead."
-      );
+          : "Microphone recording is unavailable in this browser. Type your question instead.";
+      setError(msg);
+      if (!screenReaderModeRef.current) onSpeakTextRef.current(msg);
       return;
     }
 
@@ -523,11 +542,12 @@ export function AskPageDialog({
         if (!openRef.current || skipUploadRef.current) return;
         setIsRecording(false);
         setIsTranscribing(false);
-        setError(
+        const msg =
           langRef.current === "hi"
             ? "माइक्रोफ़ोन रिकॉर्डिंग में त्रुटि हुई।"
-            : "Microphone recording failed. Try again or type your question."
-        );
+            : "Microphone recording failed. Try again or type your question.";
+        setError(msg);
+        if (!screenReaderModeRef.current) onSpeakTextRef.current(msg);
       };
       recorder.onstop = () => {
         stopRmsMonitor();
@@ -544,19 +564,21 @@ export function AskPageDialog({
 
         const activeLang = langRef.current;
         if (blob.size < 200) {
-          setError(
+          const msg =
             activeLang === "hi"
               ? "रिकॉर्डिंग बहुत छोटी थी। कृपया थोड़ा अधिक देर बोलें।"
-              : "Recording was too short. Press Speak, ask your question, then press Stop."
-          );
+              : "Recording was too short. Press Speak, ask your question, then press Stop.";
+          setError(msg);
+          if (!screenReaderModeRef.current) onSpeakTextRef.current(msg);
           return;
         }
         if (rmsSampled && peakRms < 0.008) {
-          setError(
+          const msg =
             activeLang === "hi"
               ? "माइक्रोफ़ोन से कोई आवाज़ नहीं मिली। जाँचें कि आपका सही माइक चुना है और म्यूट नहीं है।"
-              : "No voice detected from your microphone. Check that your real mic is selected and not muted."
-          );
+              : "No voice detected from your microphone. Check that your real mic is selected and not muted.";
+          setError(msg);
+          if (!screenReaderModeRef.current) onSpeakTextRef.current(msg);
           return;
         }
         sttAbortRef.current?.abort();
@@ -591,11 +613,12 @@ export function AskPageDialog({
               setQuestion(spoken);
               void submitQuestion(spoken);
             } else {
-              setError(
+              const msg =
                 langRef.current === "hi"
                   ? "आवाज़ सुनाई नहीं दी। माइक के पास बोलें या सही माइक चुनें।"
-                  : "Could not hear speech clearly. Check your selected microphone or speak closer."
-              );
+                  : "Could not hear speech clearly. Check your selected microphone or speak closer.";
+              setError(msg);
+              if (!screenReaderModeRef.current) onSpeakTextRef.current(msg);
             }
           })
           .catch((e: unknown) => {
@@ -624,13 +647,21 @@ export function AskPageDialog({
       recorder.start(250);
       setIsRecording(true);
       playEarcon("askOpen");
+      if (!screenReaderModeRef.current) {
+        onSpeakTextRef.current(
+          langRef.current === "hi"
+            ? "सुन रहे हैं। अपना प्रश्न बोलें।"
+            : "Listening. Speak your question."
+        );
+      }
     } catch {
       setIsRecording(false);
-      setError(
+      const msg =
         langRef.current === "hi"
           ? "माइक्रोफ़ोन अनुमति नहीं मिली।"
-          : "Microphone permission denied. Type your question instead."
-      );
+          : "Microphone permission denied. Type your question instead.";
+      setError(msg);
+      if (!screenReaderModeRef.current) onSpeakTextRef.current(msg);
     }
   }, [isRecording, submitQuestion]);
 
@@ -719,17 +750,18 @@ export function AskPageDialog({
               onSpeakText(answer);
               return;
             }
-            if (
-              (e.code === "Digit4" || e.code === "Numpad4") &&
-              canEscalateToTeacher &&
-              onEscalateDoubt &&
-              lastQuestion &&
-              answer &&
-              !escalating &&
-              !escalated
-            ) {
+            if ((e.code === "Digit4" || e.code === "Numpad4") && answer) {
               e.preventDefault();
-              triggerEscalateDoubt();
+              if (canEscalateToTeacher && onEscalateDoubt && lastQuestion && !escalating && !escalated) {
+                triggerEscalateDoubt();
+              } else if (!canEscalateToTeacher) {
+                const msg =
+                  lang === "hi"
+                    ? "शिक्षक को प्रश्न भेजने के लिए कक्षा से जुड़ें।"
+                    : "Join a class to send doubts to a teacher.";
+                setError(msg);
+                onSpeakTextRef.current(msg);
+              }
               return;
             }
           }
@@ -766,17 +798,18 @@ export function AskPageDialog({
             } else if ((e.code === "Digit3" || e.code === "Numpad3") && answer) {
               e.preventDefault();
               onSpeakText(answer);
-            } else if (
-              (e.code === "Digit4" || e.code === "Numpad4") &&
-              canEscalateToTeacher &&
-              onEscalateDoubt &&
-              lastQuestion &&
-              answer &&
-              !escalating &&
-              !escalated
-            ) {
+            } else if ((e.code === "Digit4" || e.code === "Numpad4") && answer) {
               e.preventDefault();
-              triggerEscalateDoubt();
+              if (canEscalateToTeacher && onEscalateDoubt && lastQuestion && !escalating && !escalated) {
+                triggerEscalateDoubt();
+              } else if (!canEscalateToTeacher) {
+                const msg =
+                  lang === "hi"
+                    ? "शिक्षक को प्रश्न भेजने के लिए कक्षा से जुड़ें।"
+                    : "Join a class to send doubts to a teacher.";
+                setError(msg);
+                onSpeakTextRef.current(msg);
+              }
             }
           }
         }}
@@ -819,6 +852,15 @@ export function AskPageDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!question.trim()) {
+              const msg =
+                lang === "hi"
+                  ? "प्रश्न टाइप करें या बोलने के लिए Space दबाएँ।"
+                  : "Type a question or press Space to speak.";
+              setError(msg);
+              if (!screenReaderMode) onSpeakText(msg);
+              return;
+            }
             void submitQuestion(question);
           }}
           className="p-4 flex flex-col gap-3"
@@ -940,7 +982,10 @@ export function AskPageDialog({
           )}
 
           {showHistory ? (
-            <div className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-plate)] max-h-[280px] overflow-y-auto divide-y divide-[var(--border-muted)]">
+            <div
+              ref={historyListRef}
+              className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-plate)] max-h-[280px] overflow-y-auto divide-y divide-[var(--border-muted)]"
+            >
               {history.length === 0 ? (
                 <p className="p-3.5 text-sm text-[var(--ink-secondary)]">
                   {lang === "hi"
@@ -1351,6 +1396,7 @@ export function QuizDialog({
           }
           setTimedOut(true);
           setQIdx(questions.length);
+          onSpeakTextRef.current(formatQuizScoreSummary(scoreRef.current, questions.length, lang));
           finishQuizOnce(true, questions);
           return 0;
         }
@@ -1470,6 +1516,11 @@ export function QuizDialog({
                 return;
               }
             }
+          }
+          if (isFinished && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "r" || e.key === "R")) {
+            e.preventDefault();
+            onSpeakTextRef.current(formatQuizScoreSummary(score, questions.length, lang));
+            return;
           }
           if (e.key === "Enter") {
             if (isFinished) {
@@ -1661,6 +1712,8 @@ interface JumpPageDialogProps {
   totalPages: number;
   currentPage: number;
   lang: LanguageCode;
+  screenReaderMode?: boolean;
+  onSpeakText?: (text: string) => void;
   onJump: (page: number) => void;
   onClose: () => void;
 }
@@ -1670,6 +1723,8 @@ export function JumpPageDialog({
   totalPages,
   currentPage,
   lang,
+  screenReaderMode = false,
+  onSpeakText,
   onJump,
   onClose,
 }: JumpPageDialogProps) {
@@ -1680,6 +1735,8 @@ export function JumpPageDialog({
   const dialogRef = useRef<HTMLFormElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const onSpeakTextRef = useRef(onSpeakText);
+  onSpeakTextRef.current = onSpeakText;
 
   useBackgroundInert(open);
 
@@ -1693,6 +1750,13 @@ export function JumpPageDialog({
     setJumpError(null);
     inputRef.current?.focus();
     inputRef.current?.select();
+    if (!screenReaderMode && onSpeakTextRef.current) {
+      onSpeakTextRef.current(
+        lang === "hi"
+          ? `पृष्ठ पर जाएँ। सीमा 1 से ${totalPages}। वर्तमान पृष्ठ ${currentPage}।`
+          : `Jump to page. Range 1 to ${totalPages}. Current page ${currentPage}.`
+      );
+    }
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -1716,7 +1780,7 @@ export function JumpPageDialog({
         }, 0);
       }
     };
-  }, [open, currentPage, onClose]);
+  }, [open, currentPage, totalPages, lang, screenReaderMode, onClose]);
 
   if (!open) return null;
 
@@ -1730,22 +1794,28 @@ export function JumpPageDialog({
       {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
       <form
         ref={dialogRef}
+        noValidate
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onSubmit={(e) => {
           e.preventDefault();
-          const n = Number.parseInt(val, 10);
-          if (Number.isFinite(n) && n >= 1 && n <= totalPages) {
+          const trimmed = val.trim();
+          const isNumeric = /^\d+$/.test(trimmed);
+          const n = isNumeric ? Number.parseInt(trimmed, 10) : Number.NaN;
+          if (isNumeric && Number.isFinite(n) && n >= 1 && n <= totalPages) {
             setJumpError(null);
             onJump(n);
             onClose();
           } else {
-            setJumpError(
+            const msg =
               lang === "hi"
-                ? `कृपया 1 से ${totalPages} के बीच पृष्ठ संख्या दर्ज करें।`
-                : `Enter a valid page number between 1 and ${totalPages}.`
-            );
+                ? `कृपया 1 से ${totalPages} के बीच मान्य पृष्ठ संख्या दर्ज करें।`
+                : `Enter a valid page number between 1 and ${totalPages}.`;
+            setJumpError(msg);
+            if (!screenReaderMode && onSpeakTextRef.current) {
+              onSpeakTextRef.current(msg);
+            }
             inputRef.current?.focus();
             inputRef.current?.select();
           }

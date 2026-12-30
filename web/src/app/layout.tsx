@@ -44,7 +44,7 @@ export default function RootLayout({
     >
       <body className="antialiased min-h-screen">
         <a href="#reader-main" className="skip-link">
-          Skip to Textbook Reader
+          Skip to main content
         </a>
         <SrAnnouncerProvider>{children}</SrAnnouncerProvider>
       </body>

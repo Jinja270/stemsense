@@ -43,20 +43,20 @@ ALERT_CLIPS: dict[str, dict[str, str]] = {
         "hi": "शिक्षक ने कक्षा हटाई।",
     },
     "class_enrolled": {
-        "en": "Joined new class automatically.",
-        "hi": "नई कक्षा जुड़ गई।",
+        "en": "Joined new class. Press I.",
+        "hi": "नई कक्षा जुड़ी। I दबाएँ।",
     },
     "new_assignment": {
-        "en": "New assignment posted.",
-        "hi": "नया असाइनमेंट मिला।",
+        "en": "New assignment posted. Press Q.",
+        "hi": "नया असाइनमेंट। Q दबाएँ।",
     },
     "new_quiz": {
-        "en": "New quiz posted.",
-        "hi": "नई क्विज़ मिली।",
+        "en": "New quiz posted. Press Q.",
+        "hi": "नई क्विज़। Q दबाएँ।",
     },
     "doubt_reply_home": {
-        "en": "Teacher answered your doubt.",
-        "hi": "शिक्षक ने उत्तर दिया।",
+        "en": "Teacher replied. Press D.",
+        "hi": "उत्तर मिला। D दबाएँ।",
     },
     "live_quiz_pushed": {
         "en": "Quiz started. Press Alt Q.",
@@ -83,8 +83,8 @@ ALERT_CLIPS: dict[str, dict[str, str]] = {
         "hi": "शिक्षक ने माइक बंद किया।",
     },
     "audio_blocked": {
-        "en": "Audio blocked. Press any key.",
-        "hi": "ऑडियो रुका। कोई बटन दबाएँ।",
+        "en": "Audio blocked. Press Alt U.",
+        "hi": "ऑडियो रुका। Alt U दबाएँ।",
     },
     "audio_failed": {
         "en": "Audio connection failed.",
@@ -99,8 +99,8 @@ ALERT_CLIPS: dict[str, dict[str, str]] = {
         "hi": "कक्षा सिंक त्रुटि।",
     },
     "join_failed": {
-        "en": "Could not join class.",
-        "hi": "कक्षा जुड़ नहीं पाई।",
+        "en": "Join failed. Press J.",
+        "hi": "जुड़ नहीं पाए। J दबाएँ।",
     },
     "file_import_failed": {
         "en": "File import failed.",
@@ -127,8 +127,8 @@ ALERT_CLIPS: dict[str, dict[str, str]] = {
         "hi": "समय समाप्त। जमा हुआ।",
     },
     "quiz_save_failed": {
-        "en": "Could not save score.",
-        "hi": "अंक सहेज नहीं पाए।",
+        "en": "Save failed. Press R.",
+        "hi": "सहेजना विफल। R दबाएँ।",
     },
     "note_save_failed": {
         "en": "Note save failed.",

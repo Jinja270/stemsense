@@ -75,6 +75,9 @@ _PROTECT_DOT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?<=\d)\.(?=\d)"),
 )
 
+_SUPPORTED_LANGS = ("en", "hi", "ta", "te", "ml", "bn", "mr", "kn")
+_REGIONAL_INDIC_LANGS = frozenset({"ta", "te", "ml", "bn", "mr", "kn"})
+
 # Compound STEM units mapped before single-letter units.
 _UNIT_PATTERNS_EN: tuple[tuple[str, str, str], ...] = (
     ("kΩ", "kilo ohms", "kilo ohms"),
@@ -86,25 +89,46 @@ _UNIT_PATTERNS_EN: tuple[tuple[str, str, str], ...] = (
     ("V", "volts", "volt"),
     ("mA", "milliamperes", "milliampere"),
     ("μA", "microamperes", "microampere"),
+    ("µA", "microamperes", "microampere"),
     ("A", "amperes", "ampere"),
     ("kW", "kilowatts", "kilowatt"),
     ("mW", "milliwatts", "milliwatt"),
     ("W", "watts", "watt"),
+    ("MeV", "megaelectronvolts", "megaelectronvolt"),
+    ("keV", "kiloelectronvolts", "kiloelectronvolt"),
+    ("eV", "electronvolts", "electronvolt"),
     ("kJ", "kilojoules", "kilojoule"),
     ("J", "joules", "joule"),
     ("mC", "millicoulombs", "millicoulomb"),
     ("μC", "microcoulombs", "microcoulomb"),
+    ("µC", "microcoulombs", "microcoulomb"),
     ("C", "coulombs", "coulomb"),
     ("kHz", "kilohertz", "kilohertz"),
     ("MHz", "megahertz", "megahertz"),
     ("Hz", "hertz", "hertz"),
+    ("mol", "moles", "mole"),
+    ("mL", "milliliters", "milliliter"),
+    ("L", "liters", "liter"),
     ("kg", "kilograms", "kilogram"),
+    ("mg", "milligrams", "milligram"),
+    ("g", "grams", "gram"),
+    ("nm", "nanometers", "nanometer"),
+    ("μm", "micrometers", "micrometer"),
+    ("µm", "micrometers", "micrometer"),
+    ("pm", "picometers", "picometer"),
+    ("Å", "angstroms", "angstrom"),
     ("cm", "centimeters", "centimeter"),
     ("mm", "millimeters", "millimeter"),
     ("km", "kilometers", "kilometer"),
     ("m", "meters", "meter"),
     ("N", "newtons", "newton"),
     ("Pa", "pascals", "pascal"),
+    ("dB", "decibels", "decibel"),
+    ("rad", "radians", "radian"),
+    ("min", "minutes", "minute"),
+    ("hr", "hours", "hour"),
+    ("ms", "milliseconds", "millisecond"),
+    ("ns", "nanoseconds", "nanosecond"),
     ("s", "seconds", "second"),
 )
 
@@ -118,25 +142,46 @@ _UNIT_PATTERNS_HI: tuple[tuple[str, str], ...] = (
     ("V", "वोल्ट"),
     ("mA", "मिलीएम्पियर"),
     ("μA", "माइक्रोएम्पियर"),
+    ("µA", "माइक्रोएम्पियर"),
     ("A", "एम्पियर"),
     ("kW", "किलोवाट"),
     ("mW", "मिलीवाट"),
     ("W", "वाट"),
+    ("MeV", "मेगा इलेक्ट्रॉन वोल्ट"),
+    ("keV", "किलो इलेक्ट्रॉन वोल्ट"),
+    ("eV", "इलेक्ट्रॉन वोल्ट"),
     ("kJ", "किलोजूल"),
     ("J", "जूल"),
     ("mC", "मिलीकूलॉम"),
     ("μC", "माइक्रोकूलॉम"),
+    ("µC", "माइक्रोकूलॉम"),
     ("C", "कूलॉम"),
     ("kHz", "किलोहर्ट्ज़"),
     ("MHz", "मेगाहर्ट्ज़"),
     ("Hz", "हर्ट्ज़"),
+    ("mol", "मोल"),
+    ("mL", "मिलीलीटर"),
+    ("L", "लीटर"),
     ("kg", "किलोग्राम"),
+    ("mg", "मिलीग्राम"),
+    ("g", "ग्राम"),
+    ("nm", "नैनोमीटर"),
+    ("μm", "माइक्रोमीटर"),
+    ("µm", "माइक्रोमीटर"),
+    ("pm", "पिकोमीटर"),
+    ("Å", "एंगस्ट्रॉम"),
     ("cm", "सेंटीमीटर"),
     ("mm", "मिलीमीटर"),
     ("km", "किलोमीटर"),
     ("m", "मीटर"),
     ("N", "न्यूटन"),
     ("Pa", "पास्कल"),
+    ("dB", "डेसिबल"),
+    ("rad", "रेडियन"),
+    ("min", "मिनट"),
+    ("hr", "घंटे"),
+    ("ms", "मिलीसेकंड"),
+    ("ns", "नैनोसेकंड"),
     ("s", "सेकंड"),
 )
 
@@ -165,6 +210,12 @@ _RATE_UNITS_HI: tuple[tuple[str, str], ...] = (
 _SYMBOLS_EN: tuple[tuple[str, str], ...] = (
     ("°C", " degrees Celsius "),
     ("°F", " degrees Fahrenheit "),
+    ("H₂O", " H 2 O "),
+    ("CO₂", " C O 2 "),
+    ("²", " squared "),
+    ("³", " cubed "),
+    ("^2", " squared "),
+    ("^3", " cubed "),
     ("±", " plus or minus "),
     ("≈", " approximately equal to "),
     ("≠", " is not equal to "),
@@ -176,12 +227,42 @@ _SYMBOLS_EN: tuple[tuple[str, str], ...] = (
     ("×", " times "),
     ("÷", " divided by "),
     ("∞", " infinity "),
+    ("π", " pi "),
+    ("Δ", " delta "),
+    ("λ", " lambda "),
+    ("θ", " theta "),
+    ("φ", " phi "),
+    ("α", " alpha "),
+    ("β", " beta "),
+    ("γ", " gamma "),
+    ("σ", " sigma "),
+    ("ρ", " rho "),
+    ("ω", " omega "),
+    ("ε", " epsilon "),
+    ("∑", " sum of "),
+    ("∫", " integral of "),
+    ("√", " square root of "),
+    ("∂", " partial derivative "),
+    ("∈", " in "),
+    ("∉", " not in "),
+    ("∪", " union "),
+    ("∩", " intersection "),
+    ("∠", " angle "),
+    ("⊥", " perpendicular to "),
+    ("∥", " parallel to "),
+    ("△", " triangle "),
     ("=", " equals "),
 )
 
 _SYMBOLS_HI: tuple[tuple[str, str], ...] = (
     ("°C", " डिग्री सेल्सियस "),
     ("°F", " डिग्री फ़ारेनहाइट "),
+    ("H₂O", " H 2 O "),
+    ("CO₂", " C O 2 "),
+    ("²", " वर्ग "),
+    ("³", " घन "),
+    ("^2", " वर्ग "),
+    ("^3", " घन "),
     ("±", " धन या ऋण "),
     ("≈", " लगभग बराबर "),
     ("≠", " बराबर नहीं है "),
@@ -193,8 +274,53 @@ _SYMBOLS_HI: tuple[tuple[str, str], ...] = (
     ("×", " गुणा "),
     ("÷", " भाग "),
     ("∞", " अनंत "),
+    ("π", " पाई "),
+    ("Δ", " डेल्टा "),
+    ("λ", " लैम्ब्डा "),
+    ("θ", " थीटा "),
+    ("φ", " फाई "),
+    ("α", " अल्फा "),
+    ("β", " बीटा "),
+    ("γ", " गामा "),
+    ("σ", " सिग्मा "),
+    ("ρ", " रो "),
+    ("ω", " ओमेगा "),
+    ("ε", " एप्सिलॉन "),
+    ("∑", " योग "),
+    ("∫", " समाकलन "),
+    ("√", " वर्गमूल "),
+    ("∂", " आंशिक अवकलज "),
+    ("∈", " सदस्य है "),
+    ("∉", " सदस्य नहीं है "),
+    ("∪", " संघ "),
+    ("∩", " सर्वनिष्ठ "),
+    ("∠", " कोण "),
+    ("⊥", " लंब "),
+    ("∥", " समांतर "),
+    ("△", " त्रिभुज "),
     ("=", " बराबर "),
 )
+
+_SHORTCUT_RE = re.compile(
+    r"\b((?:Ctrl|Control|Alt|Shift|Cmd|Meta)(?:\s*\+\s*(?:Ctrl|Control|Alt|Shift|Cmd|Meta))*\s*\+\s*[A-Za-z0-9]+)\b"
+)
+
+
+def _expand_keyboard_shortcuts(text: str, lang: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        parts = [p.strip() for p in match.group(1).split("+") if p.strip()]
+        spoken_parts: list[str] = []
+        for p in parts:
+            pl = p.lower()
+            if pl == "ctrl":
+                spoken_parts.append("कंट्रोल" if lang == "hi" else "Control")
+            elif pl == "cmd":
+                spoken_parts.append("कमांड" if lang == "hi" else "Command")
+            else:
+                spoken_parts.append(p)
+        return " ".join(spoken_parts)
+
+    return _SHORTCUT_RE.sub(_repl, text)
 
 _RATIO_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]{0,2})\s*/\s*([A-Za-z][A-Za-z0-9]{0,2})\b")
 _NON_MATH_SLASH_PAIRS = frozenset(
@@ -267,7 +393,8 @@ class SentenceChunk:
 def _normalize_lang(lang: str | None) -> str:
     if not lang:
         return "en"
-    return "hi" if lang.strip().lower().startswith("hi") else "en"
+    prefix = lang.strip().lower().split("-")[0].split("_")[0]
+    return prefix if prefix in _SUPPORTED_LANGS else "en"
 
 
 def clean_pdf_artifacts(text: str) -> str:
@@ -298,7 +425,7 @@ def _is_singular(num_str: str) -> bool:
 
 
 def _humanize_units_and_symbols(text: str, lang: str) -> str:
-    out = text
+    out = _expand_keyboard_shortcuts(text, lang)
     rate_table = _RATE_UNITS_HI if lang == "hi" else _RATE_UNITS_EN
     for pattern, replacement in rate_table:
         out = re.sub(pattern, replacement, out)
@@ -460,11 +587,15 @@ def humanize_for_speech(text: str, lang: str = "en") -> str:
         return ""
 
     norm_lang = _normalize_lang(lang)
-    # Process units/symbols first (so "1.5 V" and "Ω" expand cleanly before trailing punctuation polish).
-    out = _humanize_units_and_symbols(cleaned, norm_lang)
-    out = _expand_abbreviations(out, norm_lang)
-    if norm_lang == "en":
-        out = _expand_years_and_pronunciations_en(out)
+    if norm_lang in _REGIONAL_INDIC_LANGS:
+        # Preserve native regional Indic text without forcing English unit/abbreviation expansions.
+        out = cleaned
+    else:
+        # Process units/symbols first (so "1.5 V" and "Ω" expand cleanly before trailing punctuation polish).
+        out = _humanize_units_and_symbols(cleaned, norm_lang)
+        out = _expand_abbreviations(out, norm_lang)
+        if norm_lang == "en":
+            out = _expand_years_and_pronunciations_en(out)
     # Collapse horizontal spaces per line and tidy punctuation spacing.
     lines = []
     for line in out.split("\n"):
