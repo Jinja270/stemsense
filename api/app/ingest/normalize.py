@@ -5,11 +5,10 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import cv2
-import numpy as np
-import pymupdf
-from PIL import Image, ImageOps, UnidentifiedImageError
+if TYPE_CHECKING:
+    import numpy as np
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
@@ -87,6 +86,8 @@ def _clamp_box(
     max_h: int,
 ) -> tuple[int, int, int, int] | None:
     """Clamp floating-point coordinates to valid integer pixel bounds."""
+    import numpy as np
+
     ix1 = max(0, min(max_w, int(np.floor(x0))))
     iy1 = max(0, min(max_h, int(np.floor(y0))))
     ix2 = max(0, min(max_w, int(np.ceil(x1))))
@@ -98,6 +99,8 @@ def _clamp_box(
 
 def save_lossless_png(image_rgb: np.ndarray, output_path: Path) -> Path:
     """Write an RGB uint8 NumPy array as a lossless PNG file."""
+    from PIL import Image
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(image_rgb, mode="RGB").save(output_path, format="PNG", compress_level=6)
     return output_path
@@ -105,6 +108,8 @@ def save_lossless_png(image_rgb: np.ndarray, output_path: Path) -> Path:
 
 def _binarize_foreground(gray: np.ndarray) -> np.ndarray:
     """Produce a binary mask with dark foreground ink as 255 on 0 background."""
+    import cv2
+
     blur = cv2.GaussianBlur(gray, (3, 3), 0)
     _, otsu = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     adaptive = cv2.adaptiveThreshold(
@@ -120,6 +125,9 @@ def _binarize_foreground(gray: np.ndarray) -> np.ndarray:
 
 def estimate_skew_angle(gray: np.ndarray) -> float:
     """Estimate document skew angle in degrees within [-45, 45]."""
+    import cv2
+    import numpy as np
+
     h, w = gray.shape[:2]
     if h < 40 or w < 40:
         return 0.0
@@ -200,6 +208,9 @@ def estimate_skew_angle(gray: np.ndarray) -> float:
 
 def deskew_image(image_rgb: np.ndarray) -> np.ndarray:
     """Rotate image to remove skew when 0.5 < |angle| < 15 degrees."""
+    import cv2
+    import numpy as np
+
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
     angle = estimate_skew_angle(gray)
     if not (0.5 < abs(angle) < 15.0):
@@ -230,6 +241,8 @@ def deskew_image(image_rgb: np.ndarray) -> np.ndarray:
 
 def has_uneven_illumination(gray: np.ndarray) -> bool:
     """Detect shadowed or dimly lit camera scans while leaving clean digital PNGs untouched."""
+    import numpy as np
+
     h, w = gray.shape[:2]
     if h < 32 or w < 32:
         return False
@@ -264,6 +277,9 @@ def has_uneven_illumination(gray: np.ndarray) -> bool:
 
 def clean_shadow_and_clahe(image_rgb: np.ndarray) -> np.ndarray:
     """Normalize uneven shadow gradients and enhance local contrast via LAB CLAHE."""
+    import cv2
+    import numpy as np
+
     lab = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2LAB)
     l_chan, a_chan, b_chan = cv2.split(lab)
     if not has_uneven_illumination(l_chan):
@@ -355,6 +371,9 @@ def _cluster_drawings_fast_mask(
     text_blocks: list[TextBlockInfo],
 ) -> list[VectorCluster]:
     """Cluster high-density PDF drawings via a downscaled binary mask and connected components."""
+    import cv2
+    import numpy as np
+
     ds_factor = 0.25
     ds_w = max(1, int(np.ceil(w_px * ds_factor)))
     ds_h = max(1, int(np.ceil(h_px * ds_factor)))
@@ -420,6 +439,9 @@ def normalize_pdf(
         raise ValueError("PDF payload is empty.")
     if b"%PDF-" not in file_bytes[:1024]:
         raise ValueError("Uploaded file is not a valid PDF document.")
+
+    import numpy as np
+    import pymupdf
 
     try:
         doc = pymupdf.open(stream=file_bytes, filetype="pdf")
@@ -657,6 +679,9 @@ def normalize_image(
     """Normalize a raster image (EXIF fix, deskew, shadow/CLAHE cleanup) to lossless RGB PNG."""
     if not file_bytes:
         raise ValueError("Image payload is empty.")
+
+    import numpy as np
+    from PIL import Image, ImageOps, UnidentifiedImageError
 
     try:
         with Image.open(io.BytesIO(file_bytes)) as raw_img:

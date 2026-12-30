@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import latex2sympy2
-import sympy as sp
+if TYPE_CHECKING:
+    import sympy as sp
 
 from api.app.schemas import ConfidenceLevel, EquationData, EquationDomain
 from api.app.verify.syntax import normalize_latex, verify_latex_syntax
@@ -348,6 +348,9 @@ def _expand_pm_branches(expr_latex: str) -> list[str]:
 
 def _parse_single_sympy_expr(expr_latex: str) -> sp.Basic:
     """Parse one side (relation-free LaTeX) into a SymPy Basic expression."""
+    import latex2sympy2
+    import sympy as sp
+
     cleaned = normalize_latex(expr_latex)
     cleaned = _LEADING_CONNECTIVE_RE.sub("", cleaned).strip()
     if not cleaned:
@@ -412,6 +415,8 @@ def _evaluate_expr(expr: sp.Basic) -> sp.Basic:
 
 def _expressions_equivalent(a: sp.Basic, b: sp.Basic) -> bool:
     """Return True if two SymPy expressions simplify to the same mathematical expression."""
+    import sympy as sp
+
     ea = _evaluate_expr(a)
     eb = _evaluate_expr(b)
     diff = ea - eb
@@ -430,6 +435,8 @@ def _expressions_equivalent(a: sp.Basic, b: sp.Basic) -> bool:
 
 def _equations_equivalent(lhs_a: sp.Basic, rhs_a: sp.Basic, lhs_b: sp.Basic, rhs_b: sp.Basic) -> bool:
     """Check equivalence of two `LHS = RHS` equations (exact diff match or nonzero constant scaling)."""
+    import sympy as sp
+
     diff_a = sp.simplify(_evaluate_expr(lhs_a) - _evaluate_expr(rhs_a))
     diff_b = sp.simplify(_evaluate_expr(lhs_b) - _evaluate_expr(rhs_b))
 

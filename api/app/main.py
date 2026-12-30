@@ -74,6 +74,16 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         clear_all_active_rooms()
     except Exception as exc:  # noqa: BLE001
         logging.getLogger(__name__).warning("Startup active room cleanup skipped: %s", exc)
+    import asyncio as _asyncio
+    import os as _os
+
+    if not _os.getenv("PYTEST_CURRENT_TEST") and _os.getenv("STEMSENSE_SKIP_TTS_WARM") != "1":
+        try:
+            from api.app.tts.supertonic_engine import schedule_supertonic_warm
+
+            _asyncio.get_running_loop().call_later(0.3, schedule_supertonic_warm)
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).debug("Supertonic warm schedule skipped: %s", exc)
     yield
 
 

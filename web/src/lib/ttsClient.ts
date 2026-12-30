@@ -345,8 +345,60 @@ function isTimeoutError(err: unknown): boolean {
   return err instanceof Error && /timed out/i.test(err.message);
 }
 
+const prefetchedAudioElements = new Map<string, HTMLAudioElement>();
+
+function clearPrefetchedAudioElements(): void {
+  for (const a of prefetchedAudioElements.values()) {
+    try {
+      a.pause();
+      a.removeAttribute("src");
+      a.load();
+    } catch {
+      // ignore
+    }
+  }
+  prefetchedAudioElements.clear();
+}
+
 export function clearTtsClientCache(): void {
   ttsMemoryCache.clear();
+  clearPrefetchedAudioElements();
+}
+
+export async function prefetchSpeech(params: SynthesizeParams): Promise<TtsResponse | null> {
+  const clean = params.text.trim();
+  if (!clean || params.signal?.aborted) return null;
+  try {
+    const res = await synthesizeSpeech({
+      ...params,
+      text: clean,
+      skipTimestamps: params.skipTimestamps ?? false,
+    });
+    if (params.signal?.aborted || !res?.audio_url) return null;
+    if (typeof window !== "undefined" && !prefetchedAudioElements.has(res.audio_url)) {
+      while (prefetchedAudioElements.size >= MAX_PRELOADED_AUDIO) {
+        const oldestKey = prefetchedAudioElements.keys().next().value;
+        if (oldestKey === undefined) break;
+        const old = prefetchedAudioElements.get(oldestKey);
+        if (old) {
+          try {
+            old.pause();
+            old.removeAttribute("src");
+            old.load();
+          } catch {
+            // ignore
+          }
+        }
+        prefetchedAudioElements.delete(oldestKey);
+      }
+      const audio = new Audio(res.audio_url);
+      audio.preload = "auto";
+      prefetchedAudioElements.set(res.audio_url, audio);
+    }
+    return res;
+  } catch {
+    return null;
+  }
 }
 
 export async function synthesizeSpeech({

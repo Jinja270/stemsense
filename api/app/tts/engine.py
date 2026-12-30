@@ -24,7 +24,34 @@ import uuid
 import wave
 import weakref
 
-import edge_tts
+class _LazyEdgeTtsProxy:
+    """Defer importing `edge_tts` (~640 ms cold cost) until Edge TTS is actually accessed."""
+
+    __slots__ = ("_mod",)
+
+    def __init__(self) -> None:
+        object.__setattr__(self, "_mod", None)
+
+    def _load(self) -> Any:
+        mod = object.__getattribute__(self, "_mod")
+        if mod is None:
+            import edge_tts as _real_edge_tts
+
+            mod = _real_edge_tts
+            object.__setattr__(self, "_mod", mod)
+        return mod
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._load(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._load(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        delattr(self._load(), name)
+
+
+edge_tts: Any = _LazyEdgeTtsProxy()
 
 from .humanizer import SentenceChunk, split_into_sentences
 from .supertonic_engine import (
@@ -1533,47 +1560,7 @@ def _synthesize_supertonic_block_sync(
     offset_ms += FINAL_TAIL_SILENCE_MS
 
     full_pcm = b"".join(pcm_parts)
-    ffmpeg_exe = _resolve_ffmpeg_exe()
-    if ffmpeg_exe is not None:
-        try:
-            proc = subprocess.run(
-                [
-                    ffmpeg_exe,
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-f",
-                    "s16le",
-                    "-ar",
-                    str(output_sr),
-                    "-ac",
-                    "1",
-                    "-i",
-                    "pipe:0",
-                    "-codec:a",
-                    "libmp3lame",
-                    "-q:a",
-                    "4",
-                    "-f",
-                    "mp3",
-                    "pipe:1",
-                ],
-                input=full_pcm,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=True,
-                timeout=60,
-            )
-            return proc.stdout, offset_ms, sentences, word_timings, " ".join(spoken_parts)
-        except (OSError, subprocess.SubprocessError) as exc:
-            logger.warning(
-                "ffmpeg MP3 encode failed for Supertonic TTS (%s); falling back to pure-Python WAV.",
-                exc,
-            )
-    else:
-        logger.warning(
-            "ffmpeg executable not found for Supertonic TTS; falling back to pure-Python WAV."
-        )
+    # Return in-memory 16-bit PCM WAV directly (zero ffmpeg.exe subprocess spawn per chunk).
     wav_bytes = _pcm_to_wav_bytes(full_pcm, output_sr, channels=1)
     return wav_bytes, offset_ms, sentences, word_timings, " ".join(spoken_parts)
 
