@@ -607,10 +607,18 @@ const SPEECH_ABBREVIATIONS = new Set([
  * Split spoken block text into sentence chunks (~10-25 words each) while
  * preserving exact cumulative word and sentence offsets for word highlighting.
  */
-export function splitIntoSpeechChunks(text: string): SpeechChunk[] {
+export interface SplitSpeechChunksOptions {
+  fastFirstChunk?: boolean;
+}
+
+export function splitIntoSpeechChunks(
+  text: string,
+  options?: SplitSpeechChunksOptions
+): SpeechChunk[] {
+  const fastFirstChunk = options?.fastFirstChunk === true;
   const tokens = text.trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return [];
-  if (tokens.length <= 26) {
+  if (tokens.length <= 14) {
     return [{ text: tokens.join(" "), wordOffset: 0, sentenceOffset: 0, wordCount: tokens.length }];
   }
 
@@ -645,16 +653,57 @@ export function splitIntoSpeechChunks(text: string): SpeechChunk[] {
   }
 
   if (rawSentences.length <= 1) {
-    // Fallback for long unpunctuated text: split gently on commas/semicolons around ~20 words.
+    // For single sentences up to 26 words, split chunk[0] at a clause break in words 8-14 if present.
+    if (tokens.length <= 26) {
+      if (fastFirstChunk || tokens.length > 16) {
+        const maxBreak = Math.min(14, tokens.length - 4);
+        for (let k = maxBreak; k >= 8; k -= 1) {
+          if (/[,;:—–]$/.test(tokens[k - 1])) {
+            return [
+              { text: tokens.slice(0, k).join(" "), wordOffset: 0, sentenceOffset: 0, wordCount: k },
+              {
+                text: tokens.slice(k).join(" "),
+                wordOffset: k,
+                sentenceOffset: 0,
+                wordCount: tokens.length - k,
+              },
+            ];
+          }
+        }
+      }
+      return [{ text: tokens.join(" "), wordOffset: 0, sentenceOffset: 0, wordCount: tokens.length }];
+    }
+    // Fallback for long unpunctuated text: fast-start chunk[0] on a clause break around 8-14 words, then ~22 words.
     const chunks: SpeechChunk[] = [];
     let cursor = 0;
     while (cursor < tokens.length) {
       let end = Math.min(tokens.length, cursor + 22);
       if (end < tokens.length) {
-        for (let k = end; k >= cursor + 10; k -= 1) {
-          if (/[,;:—–]$/.test(tokens[k - 1])) {
-            end = k;
-            break;
+        if (cursor === 0) {
+          let fastBreak = -1;
+          const maxFast = Math.min(14, tokens.length - 4);
+          for (let k = maxFast; k >= 8; k -= 1) {
+            if (/[,;:—–]$/.test(tokens[k - 1])) {
+              fastBreak = k;
+              break;
+            }
+          }
+          if (fastBreak > 0) {
+            end = fastBreak;
+          } else {
+            for (let k = end; k >= cursor + 10; k -= 1) {
+              if (/[,;:—–]$/.test(tokens[k - 1])) {
+                end = k;
+                break;
+              }
+            }
+          }
+        } else {
+          for (let k = end; k >= cursor + 10; k -= 1) {
+            if (/[,;:—–]$/.test(tokens[k - 1])) {
+              end = k;
+              break;
+            }
           }
         }
       }
@@ -669,11 +718,45 @@ export function splitIntoSpeechChunks(text: string): SpeechChunk[] {
     return chunks;
   }
 
-  // Second pass: merge very short fragments (< 8 words) so playback stays natural.
+  // Split an unusually long first sentence (>16 words, or >14 in fast-start mode) at a clause break around words 8-14.
+  if (rawSentences[0].tokens.length > (fastFirstChunk ? 14 : 16)) {
+    const first = rawSentences[0];
+    let splitAt = -1;
+    const maxBreak = Math.min(14, first.tokens.length - 4);
+    for (let k = maxBreak; k >= 8; k -= 1) {
+      if (/[,;:—–]$/.test(first.tokens[k - 1])) {
+        splitAt = k;
+        break;
+      }
+    }
+    if (splitAt > 0) {
+      rawSentences.splice(
+        0,
+        1,
+        {
+          tokens: first.tokens.slice(0, splitAt),
+          wordOffset: first.wordOffset,
+          sentenceIndex: first.sentenceIndex,
+        },
+        {
+          tokens: first.tokens.slice(splitAt),
+          wordOffset: first.wordOffset + splitAt,
+          sentenceIndex: first.sentenceIndex,
+        }
+      );
+    }
+  }
+
+  // Second pass: merge very short fragments (< 8 words) so playback stays natural,
+  // but NEVER merge sentence 2 onto chunk[0] so first-word audio starts immediately.
   const merged: SpeechChunk[] = [];
   for (const s of rawSentences) {
     const prev = merged[merged.length - 1];
-    if (prev && (prev.wordCount < 8 || (s.tokens.length < 7 && prev.wordCount + s.tokens.length <= 28))) {
+    if (
+      prev &&
+      merged.length > 1 &&
+      (prev.wordCount < 8 || (s.tokens.length < 7 && prev.wordCount + s.tokens.length <= 28))
+    ) {
       prev.text = `${prev.text} ${s.tokens.join(" ")}`;
       prev.wordCount += s.tokens.length;
     } else {
@@ -893,7 +976,9 @@ export class UnifiedSpeechController {
       return;
     }
 
-    const chunks = req.skipTimestamps ? [{ text, wordOffset: 0, sentenceOffset: 0, wordCount: text.split(/\s+/).length }] : splitIntoSpeechChunks(text);
+    const chunks = req.skipTimestamps
+      ? splitIntoSpeechChunks(text, { fastFirstChunk: true })
+      : splitIntoSpeechChunks(text);
     const totalChunks = chunks.length;
     const chunkPromises = new Map<number, Promise<TtsResponse>>();
     let nearEndFired = false;
