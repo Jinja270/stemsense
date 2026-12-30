@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+from pathlib import Path
 import re
 import threading
 import time
 from typing import Any
 
+from groq import AsyncGroq
+
 from api.app.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+_CLOUD_PUBLIC_CONFIG_PATH = Path(__file__).resolve().parents[2] / "data" / "cloud_public_config.json"
 
 _LOCK = threading.Lock()
 _CURSOR: dict[str, int] = {}
@@ -185,6 +192,78 @@ def mark_key_error(api_key: str, model: str, exc: Exception) -> float:
             type(exc).__name__,
         )
     return cooldown
+
+
+def get_groq_proxy_config() -> tuple[str, str] | None:
+    """Return (proxy_base_url, publishable_key) when cloud proxy fallback is enabled, else None."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return None
+    if os.getenv("STEMSENSE_DISABLE_GROQ_PROXY") == "1":
+        return None
+    try:
+        if not _CLOUD_PUBLIC_CONFIG_PATH.is_file():
+            return None
+        data = json.loads(_CLOUD_PUBLIC_CONFIG_PATH.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        supabase_url = str(data.get("supabase_url") or "").strip().rstrip("/")
+        pub_key = str(data.get("supabase_publishable_key") or "").strip()
+        if not supabase_url or not pub_key:
+            return None
+        if not supabase_url.startswith("https://"):
+            return None
+        if pub_key.startswith(("sb_secret_", "gsk_")):
+            return None
+        return (f"{supabase_url}/functions/v1/groq-proxy", pub_key)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def create_async_groq_client(
+    api_key: str | None = None,
+    *,
+    timeout: float = 30.0,
+    allow_env_keys: bool = True,
+) -> AsyncGroq | None:
+    """Create a direct AsyncGroq client when local keys exist, else a cloud proxy client.
+
+    Returns None if api_key == "" (explicitly disabled) or if neither local keys
+    nor an eligible cloud proxy configuration are available.
+    Set allow_env_keys=False when the caller has already inspected an injected Settings
+    instance and determined that no local keys are configured.
+    """
+    if api_key == "":
+        return None
+
+    from groq import AsyncGroq as _AsyncGroq
+
+    if api_key is not None and api_key.strip():
+        return _AsyncGroq(
+            api_key=api_key.strip(),
+            max_retries=0,
+            timeout=timeout,
+        )
+
+    if allow_env_keys:
+        local_keys = get_configured_keys()
+        if local_keys:
+            return _AsyncGroq(
+                api_key=local_keys[0],
+                max_retries=0,
+                timeout=timeout,
+            )
+
+    proxy_cfg = get_groq_proxy_config()
+    if proxy_cfg is None:
+        return None
+    proxy_base_url, pub_key = proxy_cfg
+    return _AsyncGroq(
+        api_key=pub_key,
+        base_url=proxy_base_url,
+        default_headers={"apikey": pub_key},
+        max_retries=0,
+        timeout=timeout,
+    )
 
 
 def reset_pool_cooldowns() -> None:

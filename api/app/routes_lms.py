@@ -19,7 +19,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api.app.config import get_settings
-from api.app.groq_pool import available_keys, is_pool_rotation_error, mark_key_error
+from api.app.groq_pool import (
+    available_keys,
+    create_async_groq_client,
+    get_configured_keys,
+    is_pool_rotation_error,
+    mark_key_error,
+)
 from api.app.rooms import (
     _sanitize_room_text,
     detect_local_lan_ip,
@@ -1394,22 +1400,31 @@ async def _save_validated_audio(upload: UploadFile) -> tuple[str, Path]:
 
 
 async def _transcribe_audio_safe(audio_path: Path, lang: str = "en", fallback_text: str = "") -> str:
-    """Transcribe saved audio via Groq Whisper with key-pool rotation; fall back cleanly offline."""
+    """Transcribe saved audio via Groq Whisper with key-pool rotation or cloud proxy; fall back cleanly offline."""
     cfg = get_settings()
     explicit_key = cfg.GROQ_API_KEY.strip()
-    if not explicit_key and not cfg.GROQ_API_KEYS.strip():
-        return fallback_text or "Audio recorded (offline — transcript unavailable)"
     stt_model = "whisper-large-v3-turbo"
-    pool_keys = available_keys(stt_model, explicit_key=explicit_key or None)
-    if not pool_keys:
+    clients_to_try: list[tuple[str | None, Any]] = []
+    if explicit_key or cfg.GROQ_API_KEYS.strip():
+        pool_keys = available_keys(stt_model, explicit_key=explicit_key or None) or get_configured_keys(
+            explicit_key=explicit_key or None
+        )
+        clients_to_try = [
+            (k, c)
+            for k in pool_keys
+            if (c := create_async_groq_client(api_key=k, timeout=20.0)) is not None
+        ]
+    else:
+        proxy_client = create_async_groq_client(api_key=None, timeout=20.0, allow_env_keys=False)
+        if proxy_client is not None:
+            clients_to_try = [(None, proxy_client)]
+
+    if not clients_to_try:
         return fallback_text or "Audio recorded (offline — transcript unavailable)"
     try:
-        from groq import AsyncGroq
-
         norm_lang = "hi" if lang.strip().lower().startswith("hi") else "en"
         audio_bytes = audio_path.read_bytes()
-        for cur_key in pool_keys:
-            client = AsyncGroq(api_key=cur_key, max_retries=0, timeout=20.0)
+        for cur_key, client in clients_to_try:
             try:
                 resp = await client.audio.transcriptions.create(
                     file=(audio_path.name, audio_bytes),
@@ -1419,7 +1434,7 @@ async def _transcribe_audio_safe(audio_path: Path, lang: str = "en", fallback_te
                 text = (getattr(resp, "text", None) or "").strip()
                 return _sanitize_room_text(text) if text else (fallback_text or "Audio recorded (offline — transcript unavailable)")
             except Exception as exc:  # noqa: BLE001
-                if is_pool_rotation_error(exc):
+                if cur_key and is_pool_rotation_error(exc):
                     mark_key_error(cur_key, stt_model, exc)
                     continue
                 break

@@ -1,0 +1,638 @@
+{
+  "session_id": "prewarmed-openstax-dc-circuits",
+  "filename": "openstax-dc-circuits.pdf",
+  "page_count": 1,
+  "pages": [
+    {
+      "page_number": 1,
+      "width_px": 2550,
+      "height_px": 3300,
+      "clean_page_image_path": "page_001_clean.png",
+      "clean_page_url": "/api/v1/crops/{SESSION_ID}/page_001_clean.png",
+      "crops": [
+        {
+          "region_id": "p001_r01",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 284,
+            "y1": 201,
+            "x2": 2262,
+            "y2": 826
+          },
+          "image_path": "page_001_r01_diagram.png",
+          "image_width": 1978,
+          "image_height": 625,
+          "caption_text": "FIGURE 10.20 Charge must be conserved, so the sum of currents into a junction must be equal to the sum of currents out of the junction.",
+          "text_hint": "FIGURE @(0.05,0.91); 10.20 @(0.10,0.91); Charge @(0.15,0.91); must @(0.20,0.91); be @(0.23,0.91); conserved, @(0.28,0.91); so @(0.33,0.91); the @(0.35,0.91); sum @(0.38,0.91); of @(0.41,0.91); currents @(0.45,0.91); into @(0.50,0.91); a @(0.52,0.91); junction @(0.55,0.91); equal @(0.67,0.91); to @(0.70,0.91); out @(0.86,0.91); junction. @(0.95,0.91); Although @(0.05,1.00); it @(0.10,1.00); is @(0.11,1.00); an @(0.13,1.00); over-simplification, @(0.23,1.00); analogy @(0.38,1.00); can @(0.43,1.00); made @(0.50,1.00); with @(0.55,1.00); water @(0.59,1.00); pipes @(0.64,1.00); connected @(0.72,1.00); in @(0.77,1.00); plumbing @(0.84,1.00); If @(0.97,1.00)",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r01_diagram.png",
+          "order_index": 0
+        },
+        {
+          "region_id": "p001_r02",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 268,
+            "y1": 790,
+            "x2": 2257,
+            "y2": 1004
+          },
+          "image_path": "page_001_r02_text.png",
+          "image_width": 1989,
+          "image_height": 214,
+          "caption_text": null,
+          "text_hint": "Although it is an over-simplification, an analogy can be made with water pipes connected in a plumbing junction. If\nthe wires in Figure 10.20 were replaced by water pipes, and the water was assumed to be incompressible, the\nvolume of water flowing into the junction must equal the volume of water flowing out of the junction.",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r02_text.png",
+          "order_index": 1
+        },
+        {
+          "region_id": "p001_r03",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 267,
+            "y1": 971,
+            "x2": 832,
+            "y2": 1085
+          },
+          "image_path": "page_001_r03_text.png",
+          "image_width": 565,
+          "image_height": 114,
+          "caption_text": null,
+          "text_hint": "Kirchhoff’s Second Rule",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r03_text.png",
+          "order_index": 2
+        },
+        {
+          "region_id": "p001_r04",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 266,
+            "y1": 1054,
+            "x2": 2283,
+            "y2": 1429
+          },
+          "image_path": "page_001_r04_text.png",
+          "image_width": 2017,
+          "image_height": 375,
+          "caption_text": null,
+          "text_hint": "Kirchhoff’s second rule (the loop rule) applies to potential differences. The loop rule is stated in terms of potential V\nrather than potential energy, but the two are related since\nIn a closed loop, whatever energy is supplied by\na voltage source, the energy must be transferred into other forms by the devices in the loop, since there are no other\nways in which energy can be transferred into or out of the circuit. Kirchhoff’s loop rule states that the algebraic sum\nof potential differences, including voltage supplied by the voltage sources and resistive elements, in any loop must\nbe equal to zero. For example, consider a simple loop with no junctions, as in Figure 10.21.",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r04_text.png",
+          "order_index": 3
+        },
+        {
+          "region_id": "p001_r05",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 509,
+            "y1": 1392,
+            "x2": 2280,
+            "y2": 2008
+          },
+          "image_path": "page_001_r05_diagram.png",
+          "image_width": 1771,
+          "image_height": 616,
+          "caption_text": "FIGURE 10.21 A simple loop with no junctions. Kirchhoff’s loop rule states that the algebraic sum of the voltage differences is equal to zero.",
+          "text_hint": "zero. @(0.02,0.00); For @(0.06,0.00); example, @(0.12,0.00); consider @(0.21,0.00); a @(0.26,0.00); simple @(0.31,0.00); loop @(0.36,0.00); with @(0.41,0.00); no @(0.45,0.00); junctions, @(0.51,0.00); as @(0.57,0.00); in @(0.60,0.00); Figure @(0.64,0.00); 10.21. @(0.71,0.00); junctions. @(0.21,0.91); Kirchhoff’s @(0.30,0.91); rule @(0.40,0.91); states @(0.45,0.91); that @(0.49,0.91); the @(0.52,0.91); algebraic @(0.58,0.91); sum @(0.63,0.91); of @(0.66,0.91); voltage @(0.73,0.91); differences @(0.81,0.91); is @(0.87,0.91); equal @(0.90,0.91); to @(0.93,0.91); consists @(0.03,1.00); source @(0.22,1.00); and @(0.27,1.00); three @(0.32,1.00); external @(0.39,1.00); load @(0.45,1.00); resistors. @(0.52,1.00); labels @(0.64,1.00); a, @(0.68,1.00); b, @(0.70,1.00); c, @(0.73,1.00); d @(0.79,1.00)",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r05_diagram.png",
+          "order_index": 4
+        },
+        {
+          "region_id": "p001_r06",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 265,
+            "y1": 1970,
+            "x2": 2263,
+            "y2": 2345
+          },
+          "image_path": "page_001_r06_text.png",
+          "image_width": 1998,
+          "image_height": 375,
+          "caption_text": null,
+          "text_hint": "The circuit consists of a voltage source and three external load resistors. The labels a, b, c, and d serve as\nreferences, and have no other significance. The usefulness of these labels will become apparent soon. The loop is\ndesignated as Loop abcda, and the labels help keep track of the voltage differences as we travel around the circuit.\nStart at point a and travel to point b. The voltage of the voltage source is added to the equation and the potential\ndrop of the resistor\nis subtracted. From point b to c, the potential drop across\nis subtracted. From c to d, the\npotential drop across\nis subtracted. From points d to a, nothing is done because there are no components.",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r06_text.png",
+          "order_index": 5
+        },
+        {
+          "region_id": "p001_r07",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 265,
+            "y1": 2309,
+            "x2": 2247,
+            "y2": 2582
+          },
+          "image_path": "page_001_r07_text.png",
+          "image_width": 1982,
+          "image_height": 273,
+          "caption_text": null,
+          "text_hint": "Figure 10.22 shows a graph of the voltage as we travel around the loop. Voltage increases as we cross the battery,\nwhereas voltage decreases as we travel across a resistor. The potential drop, or change in the electric potential, is\nequal to the current through the resistor times the resistance of the resistor. Since the wires have negligible\nresistance, the voltage remains constant as we cross the wires connecting the components.",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r07_text.png",
+          "order_index": 6
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "blk_p001_r01",
+          "page_number": 1,
+          "order_index": 0,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r01",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 284,
+              "y1": 201,
+              "x2": 2262,
+              "y2": 826
+            },
+            "image_path": "page_001_r01_diagram.png",
+            "image_width": 1978,
+            "image_height": 625,
+            "caption_text": "FIGURE 10.20 Charge must be conserved, so the sum of currents into a junction must be equal to the sum of currents out of the junction.",
+            "text_hint": "FIGURE @(0.05,0.91); 10.20 @(0.10,0.91); Charge @(0.15,0.91); must @(0.20,0.91); be @(0.23,0.91); conserved, @(0.28,0.91); so @(0.33,0.91); the @(0.35,0.91); sum @(0.38,0.91); of @(0.41,0.91); currents @(0.45,0.91); into @(0.50,0.91); a @(0.52,0.91); junction @(0.55,0.91); equal @(0.67,0.91); to @(0.70,0.91); out @(0.86,0.91); junction. @(0.95,0.91); Although @(0.05,1.00); it @(0.10,1.00); is @(0.11,1.00); an @(0.13,1.00); over-simplification, @(0.23,1.00); analogy @(0.38,1.00); can @(0.43,1.00); made @(0.50,1.00); with @(0.55,1.00); water @(0.59,1.00); pipes @(0.64,1.00); connected @(0.72,1.00); in @(0.77,1.00); plumbing @(0.84,1.00); If @(0.97,1.00)",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r01_diagram.png",
+            "order_index": 0
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "circuit",
+            "title": "FIGURE 10.20",
+            "nodes": [
+              {
+                "id": "junction",
+                "label": "Junction",
+                "role": "junction",
+                "description": "Central black dot where all six wires meet, located in the center of the diagram."
+              },
+              {
+                "id": "I1",
+                "label": "I₁",
+                "role": "current",
+                "description": "Red arrow at the 9 o'clock position pointing right, entering the junction."
+              },
+              {
+                "id": "I2",
+                "label": "I₂",
+                "role": "current",
+                "description": "Red arrow at the 7:30 position pointing up-right, entering the junction."
+              },
+              {
+                "id": "I3",
+                "label": "I₃",
+                "role": "current",
+                "description": "Red arrow at the 4:30 position pointing down-right, exiting the junction."
+              },
+              {
+                "id": "I4",
+                "label": "I₄",
+                "role": "current",
+                "description": "Red arrow at the 3 o'clock position pointing left, entering the junction."
+              },
+              {
+                "id": "I5",
+                "label": "I₅",
+                "role": "current",
+                "description": "Red arrow at the 1:30 position pointing down-left, entering the junction."
+              },
+              {
+                "id": "I6",
+                "label": "I₆",
+                "role": "current",
+                "description": "Red arrow at the 12 o'clock position pointing up, exiting the junction."
+              }
+            ],
+            "edges": [],
+            "components": [
+              {
+                "id": "junction",
+                "type": "junction",
+                "label": null,
+                "value": null
+              }
+            ],
+            "connections": [
+              {
+                "source": "I1",
+                "target": "junction",
+                "label": "entering"
+              },
+              {
+                "source": "I2",
+                "target": "junction",
+                "label": "entering"
+              },
+              {
+                "source": "I3",
+                "target": "junction",
+                "label": "exiting"
+              },
+              {
+                "source": "I4",
+                "target": "junction",
+                "label": "entering"
+              },
+              {
+                "source": "I5",
+                "target": "junction",
+                "label": "entering"
+              },
+              {
+                "source": "I6",
+                "target": "junction",
+                "label": "exiting"
+              }
+            ],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "FIGURE 10.20 Charge must be conserved, so the sum of currents into a junction must be equal to the sum of currents out of the junction. — Labeled elements: Junction, I₁, I₂, I₃, I₄, I₅.",
+            "summary_hi": ""
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r02",
+          "page_number": 1,
+          "order_index": 1,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r02",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 268,
+              "y1": 790,
+              "x2": 2257,
+              "y2": 1004
+            },
+            "image_path": "page_001_r02_text.png",
+            "image_width": 1989,
+            "image_height": 214,
+            "caption_text": null,
+            "text_hint": "Although it is an over-simplification, an analogy can be made with water pipes connected in a plumbing junction. If\nthe wires in Figure 10.20 were replaced by water pipes, and the water was assumed to be incompressible, the\nvolume of water flowing into the junction must equal the volume of water flowing out of the junction.",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r02_text.png",
+            "order_index": 1
+          },
+          "text_en": "Although it is an over-simplification, an analogy can be made with water pipes connected in a plumbing junction. If\nthe wires in Figure 10.20 were replaced by water pipes, and the water was assumed to be incompressible, the\nvolume of water flowing into the junction must equal the volume of water flowing out of the junction.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r03",
+          "page_number": 1,
+          "order_index": 2,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r03",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 267,
+              "y1": 971,
+              "x2": 832,
+              "y2": 1085
+            },
+            "image_path": "page_001_r03_text.png",
+            "image_width": 565,
+            "image_height": 114,
+            "caption_text": null,
+            "text_hint": "Kirchhoff’s Second Rule",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r03_text.png",
+            "order_index": 2
+          },
+          "text_en": "Kirchhoff’s Second Rule",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r04",
+          "page_number": 1,
+          "order_index": 3,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r04",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 266,
+              "y1": 1054,
+              "x2": 2283,
+              "y2": 1429
+            },
+            "image_path": "page_001_r04_text.png",
+            "image_width": 2017,
+            "image_height": 375,
+            "caption_text": null,
+            "text_hint": "Kirchhoff’s second rule (the loop rule) applies to potential differences. The loop rule is stated in terms of potential V\nrather than potential energy, but the two are related since\nIn a closed loop, whatever energy is supplied by\na voltage source, the energy must be transferred into other forms by the devices in the loop, since there are no other\nways in which energy can be transferred into or out of the circuit. Kirchhoff’s loop rule states that the algebraic sum\nof potential differences, including voltage supplied by the voltage sources and resistive elements, in any loop must\nbe equal to zero. For example, consider a simple loop with no junctions, as in Figure 10.21.",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r04_text.png",
+            "order_index": 3
+          },
+          "text_en": "Kirchhoff’s second rule (the loop rule) applies to potential differences. The loop rule is stated in terms of potential V\nrather than potential energy, but the two are related since\nIn a closed loop, whatever energy is supplied by\na voltage source, the energy must be transferred into other forms by the devices in the loop, since there are no other\nways in which energy can be transferred into or out of the circuit. Kirchhoff’s loop rule states that the algebraic sum\nof potential differences, including voltage supplied by the voltage sources and resistive elements, in any loop must\nbe equal to zero. For example, consider a simple loop with no junctions, as in Figure 10.21.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r05",
+          "page_number": 1,
+          "order_index": 4,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r05",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 509,
+              "y1": 1392,
+              "x2": 2280,
+              "y2": 2008
+            },
+            "image_path": "page_001_r05_diagram.png",
+            "image_width": 1771,
+            "image_height": 616,
+            "caption_text": "FIGURE 10.21 A simple loop with no junctions. Kirchhoff’s loop rule states that the algebraic sum of the voltage differences is equal to zero.",
+            "text_hint": "zero. @(0.02,0.00); For @(0.06,0.00); example, @(0.12,0.00); consider @(0.21,0.00); a @(0.26,0.00); simple @(0.31,0.00); loop @(0.36,0.00); with @(0.41,0.00); no @(0.45,0.00); junctions, @(0.51,0.00); as @(0.57,0.00); in @(0.60,0.00); Figure @(0.64,0.00); 10.21. @(0.71,0.00); junctions. @(0.21,0.91); Kirchhoff’s @(0.30,0.91); rule @(0.40,0.91); states @(0.45,0.91); that @(0.49,0.91); the @(0.52,0.91); algebraic @(0.58,0.91); sum @(0.63,0.91); of @(0.66,0.91); voltage @(0.73,0.91); differences @(0.81,0.91); is @(0.87,0.91); equal @(0.90,0.91); to @(0.93,0.91); consists @(0.03,1.00); source @(0.22,1.00); and @(0.27,1.00); three @(0.32,1.00); external @(0.39,1.00); load @(0.45,1.00); resistors. @(0.52,1.00); labels @(0.64,1.00); a, @(0.68,1.00); b, @(0.70,1.00); c, @(0.73,1.00); d @(0.79,1.00)",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r05_diagram.png",
+            "order_index": 4
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "circuit",
+            "title": "A simple loop with no junctions",
+            "nodes": [
+              {
+                "id": "n1",
+                "label": "a",
+                "role": "junction",
+                "description": "Top-left corner node, solid teal dot, connects the negative terminal of the battery to the left vertical wire."
+              },
+              {
+                "id": "n2",
+                "label": "b",
+                "role": "junction",
+                "description": "Top-right corner node, solid teal dot, connects the right side of resistor R1 to the top of resistor R2."
+              },
+              {
+                "id": "n3",
+                "label": "c",
+                "role": "junction",
+                "description": "Bottom-right corner node, solid teal dot, connects the bottom of resistor R2 to the right side of resistor R3."
+              },
+              {
+                "id": "n4",
+                "label": "d",
+                "role": "junction",
+                "description": "Bottom-left corner node, solid teal dot, connects the left side of resistor R3 to the bottom of the left vertical wire."
+              }
+            ],
+            "edges": [],
+            "components": [
+              {
+                "id": "c1",
+                "type": "battery",
+                "label": "V",
+                "value": "12.0 V"
+              },
+              {
+                "id": "c2",
+                "type": "resistor",
+                "label": "R1",
+                "value": "1.00 Ω"
+              },
+              {
+                "id": "c3",
+                "type": "resistor",
+                "label": "R2",
+                "value": "2.00 Ω"
+              },
+              {
+                "id": "c4",
+                "type": "resistor",
+                "label": "R3",
+                "value": "3.00 Ω"
+              }
+            ],
+            "connections": [
+              {
+                "source": "n1",
+                "target": "c1",
+                "label": "wire"
+              },
+              {
+                "source": "c1",
+                "target": "c2",
+                "label": "wire"
+              },
+              {
+                "source": "c2",
+                "target": "n2",
+                "label": "wire"
+              },
+              {
+                "source": "n2",
+                "target": "c3",
+                "label": "wire"
+              },
+              {
+                "source": "c3",
+                "target": "n3",
+                "label": "wire"
+              },
+              {
+                "source": "n3",
+                "target": "c4",
+                "label": "wire"
+              },
+              {
+                "source": "c4",
+                "target": "n4",
+                "label": "wire"
+              },
+              {
+                "source": "n4",
+                "target": "n1",
+                "label": "wire"
+              }
+            ],
+            "axes": [],
+            "curves": [],
+            "key_trends": [],
+            "labels": [],
+            "summary_en": "FIGURE 10.21 A simple loop with no junctions. Kirchhoff’s loop rule states that the algebraic sum of the voltage differences is equal to zero. — Labeled elements: a, b, c, d, V, R1.",
+            "summary_hi": ""
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r06",
+          "page_number": 1,
+          "order_index": 5,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r06",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 265,
+              "y1": 1970,
+              "x2": 2263,
+              "y2": 2345
+            },
+            "image_path": "page_001_r06_text.png",
+            "image_width": 1998,
+            "image_height": 375,
+            "caption_text": null,
+            "text_hint": "The circuit consists of a voltage source and three external load resistors. The labels a, b, c, and d serve as\nreferences, and have no other significance. The usefulness of these labels will become apparent soon. The loop is\ndesignated as Loop abcda, and the labels help keep track of the voltage differences as we travel around the circuit.\nStart at point a and travel to point b. The voltage of the voltage source is added to the equation and the potential\ndrop of the resistor\nis subtracted. From point b to c, the potential drop across\nis subtracted. From c to d, the\npotential drop across\nis subtracted. From points d to a, nothing is done because there are no components.",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r06_text.png",
+            "order_index": 5
+          },
+          "text_en": "The circuit consists of a voltage source and three external load resistors. The labels a, b, c, and d serve as\nreferences, and have no other significance. The usefulness of these labels will become apparent soon. The loop is\ndesignated as Loop abcda, and the labels help keep track of the voltage differences as we travel around the circuit.\nStart at point a and travel to point b. The voltage of the voltage source is added to the equation and the potential\ndrop of the resistor\nis subtracted. From point b to c, the potential drop across\nis subtracted. From c to d, the\npotential drop across\nis subtracted. From points d to a, nothing is done because there are no components.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r07",
+          "page_number": 1,
+          "order_index": 6,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r07",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 265,
+              "y1": 2309,
+              "x2": 2247,
+              "y2": 2582
+            },
+            "image_path": "page_001_r07_text.png",
+            "image_width": 1982,
+            "image_height": 273,
+            "caption_text": null,
+            "text_hint": "Figure 10.22 shows a graph of the voltage as we travel around the loop. Voltage increases as we cross the battery,\nwhereas voltage decreases as we travel across a resistor. The potential drop, or change in the electric potential, is\nequal to the current through the resistor times the resistance of the resistor. Since the wires have negligible\nresistance, the voltage remains constant as we cross the wires connecting the components.",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r07_text.png",
+            "order_index": 6
+          },
+          "text_en": "Figure 10.22 shows a graph of the voltage as we travel around the loop. Voltage increases as we cross the battery,\nwhereas voltage decreases as we travel across a resistor. The potential drop, or change in the electric potential, is\nequal to the current through the resistor times the resistance of the resistor. Since the wires have negligible\nresistance, the voltage remains constant as we cross the wires connecting the components.",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        }
+      ]
+    }
+  ],
+  "processing_ms": 16331.67,
+  "warnings": []
+}

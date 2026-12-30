@@ -627,6 +627,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
 
     let active = true;
     let inFlight: AbortController | null = null;
+    let timer: number | null = null;
 
     const pollOnce = async () => {
       if (!active) return;
@@ -647,6 +648,10 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           const stillInCloud = joinedClassesRef.current.some(
             (c) => sanitizeClassCode(c.code || "") === classCode
           );
+          if (stillInCloud && timer !== null) {
+            window.clearInterval(timer);
+            timer = null;
+          }
           if (!cloudProfile || !stillInCloud) {
             setEnrolledClass(null);
             try {
@@ -705,7 +710,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     };
 
     void pollOnce();
-    const timer = window.setInterval(() => {
+    timer = window.setInterval(() => {
       void pollOnce();
     }, 3_000);
 
@@ -716,7 +721,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
 
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
       document.removeEventListener("visibilitychange", handleVisibility);
       if (inFlight) inFlight.abort();
     };

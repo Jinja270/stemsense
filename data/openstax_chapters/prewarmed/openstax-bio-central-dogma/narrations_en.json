@@ -1,0 +1,192 @@
+{
+  "sample_id": "openstax-bio-central-dogma",
+  "lang": "en",
+  "style": "teach",
+  "model": "openai/gpt-oss-120b",
+  "cache_schema_version": 6,
+  "fallback_count": 0,
+  "readable_blocks": 7,
+  "tour_steps_total": 5,
+  "page_cache_key": "page-edceb31dad5ff4d19ea5167c85f5c5b7",
+  "page_cache_entry": {
+    "model": "openai/gpt-oss-120b",
+    "lang": "en",
+    "style": "teach",
+    "blocks": {
+      "blk_p001_r01": {
+        "narration": "The core enzyme's subunits latch onto the promoter site, and the A‑T‑rich -10 region helps unwind the DNA template. This unwinding lets the enzyme form several phosphodiester bonds, stitching nucleotides together. The initiation stage finishes when short abortive transcripts of about ten nucleotides are repeatedly made and released.",
+        "key_concept": "Abortive transcripts mark the end of transcription initiation",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r02": {
+        "narration": "Picture a wide horizontal rectangle about twice as long as it is tall. In the center of this rectangle sits a large light‑orange oval that represents the RNA polymerase complex. Inside the oval, a light‑blue oval occupies the upper‑center, labeled Promoter. Directly below that label sits the σ Factor label. Along a central horizontal line run three blocks: on the left, a salmon‑colored rectangle marked -35 Region with the sequence TTGACA; in the middle, a light‑orange rectangle marked -10 Region with TATAAT; on the right, a green rectangle labeled +1 Transcription start site with a black arrow pointing right. The -35 and -10 blocks are linked by an undirected line, and the -10 block connects to the +1 block.",
+        "key_concept": "σ factor recognizes -35 and -10 promoter sequences to start transcription",
+        "glossary": [
+          {
+            "term": "promoter",
+            "simple_meaning": "DNA region where RNA polymerase binds to begin transcription"
+          },
+          {
+            "term": "σ factor",
+            "simple_meaning": "protein subunit that guides RNA polymerase to the promoter"
+          }
+        ],
+        "tour_steps": [
+          {
+            "title": "Draw base rectangle",
+            "narration": "Start with a wide horizontal rectangle, twice as long as it is tall, centered in your mind. This rectangle frames the whole transcription initiation scene."
+          },
+          {
+            "title": "Add polymerase oval",
+            "narration": "Inside the rectangle, draw a large light‑orange oval that fills most of the space; this oval stands for the RNA polymerase complex."
+          },
+          {
+            "title": "Place promoter oval",
+            "narration": "At the upper‑center of the orange oval, sketch a smaller light‑blue oval and label it Promoter, indicating where binding occurs."
+          },
+          {
+            "title": "Insert σ label",
+            "narration": "Directly beneath the promoter oval, write σ Factor, showing the guiding subunit positioned within the promoter region."
+          },
+          {
+            "title": "Mark sequence blocks",
+            "narration": "Along a straight line through the center, draw three adjacent blocks: left salmon‑colored -35 Region (TTGACA), middle orange -10 Region (TATAAT), right green +1 start site with a right‑pointing arrow. Connect -35 to -10 and -10 to +1 with simple lines."
+          }
+        ]
+      },
+      "blk_p001_r04": {
+        "narration": "An animation titled MolecularMovies is available online; it visualizes the entire transcription process inside a living cell, letting you watch each step in motion.",
+        "key_concept": "Animation provides dynamic view of transcription",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r06": {
+        "narration": "Elongation starts when the σ subunit detaches, freeing the core enzyme to travel along the DNA template. The enzyme adds ribonucleotides to the growing mRNA strand at roughly forty nucleotides each second, while the DNA ahead continuously unwinds and rewinds behind. Because the RNA‑DNA pairing is transient, the polymerase itself acts as a stable bridge linking template DNA to the nascent RNA, preventing premature interruption.",
+        "key_concept": "Core enzyme synthesizes mRNA at ~40 nt/s after σ release",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r08": {
+        "narration": "Termination requires a signal that tells the polymerase to let go of the DNA and release the new mRNA. One signal involves the rho protein, which follows the polymerase on the emerging mRNA. When the polymerase hits a stretch of G nucleotides and stalls, rho catches up, collides, and pulls the mRNA out of the transcription bubble.",
+        "key_concept": "Rho‑dependent termination uses a protein to release mRNA",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r09": {
+        "narration": "In rho‑independent termination, a DNA segment rich in C‑G pairs causes the newly made mRNA to fold into a hairpin structure. This hairpin stalls the polymerase just as it reaches an A‑T‑rich stretch, where the weak U‑A pairing cannot hold the RNA to the template. The combined stall and weak binding let the core enzyme detach, freeing the transcript.",
+        "key_concept": "Hairpin formation plus weak U‑A pairing ends transcription without rho",
+        "glossary": [],
+        "tour_steps": []
+      },
+      "blk_p001_r10": {
+        "narration": "When termination finishes, transcription is complete, and the mRNA can already be used to start protein synthesis because transcription and translation occur simultaneously in prokaryotes. This coordination is possible since both processes move 5′ to 3′ and there is no nuclear membrane separating them, unlike in eukaryotic cells where the nucleus separates transcription from translation.",
+        "key_concept": "Concurrent transcription and translation in prokaryotes",
+        "glossary": [],
+        "tour_steps": []
+      }
+    }
+  },
+  "block_entries": {
+    "b7ebf959844b90123c84fedac4669aa5": {
+      "block_id": "blk_p001_r01",
+      "narration": "The core enzyme's subunits latch onto the promoter site, and the A‑T‑rich -10 region helps unwind the DNA template. This unwinding lets the enzyme form several phosphodiester bonds, stitching nucleotides together. The initiation stage finishes when short abortive transcripts of about ten nucleotides are repeatedly made and released.",
+      "key_concept": "Abortive transcripts mark the end of transcription initiation",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "9fa7c266afdd2313a3c3a84ddd0c2917": {
+      "block_id": "blk_p001_r02",
+      "narration": "Picture a wide horizontal rectangle about twice as long as it is tall. In the center of this rectangle sits a large light‑orange oval that represents the RNA polymerase complex. Inside the oval, a light‑blue oval occupies the upper‑center, labeled Promoter. Directly below that label sits the σ Factor label. Along a central horizontal line run three blocks: on the left, a salmon‑colored rectangle marked -35 Region with the sequence TTGACA; in the middle, a light‑orange rectangle marked -10 Region with TATAAT; on the right, a green rectangle labeled +1 Transcription start site with a black arrow pointing right. The -35 and -10 blocks are linked by an undirected line, and the -10 block connects to the +1 block.",
+      "key_concept": "σ factor recognizes -35 and -10 promoter sequences to start transcription",
+      "glossary": [
+        {
+          "term": "promoter",
+          "simple_meaning": "DNA region where RNA polymerase binds to begin transcription"
+        },
+        {
+          "term": "σ factor",
+          "simple_meaning": "protein subunit that guides RNA polymerase to the promoter"
+        }
+      ],
+      "tour_steps": [
+        {
+          "title": "Draw base rectangle",
+          "narration": "Start with a wide horizontal rectangle, twice as long as it is tall, centered in your mind. This rectangle frames the whole transcription initiation scene."
+        },
+        {
+          "title": "Add polymerase oval",
+          "narration": "Inside the rectangle, draw a large light‑orange oval that fills most of the space; this oval stands for the RNA polymerase complex."
+        },
+        {
+          "title": "Place promoter oval",
+          "narration": "At the upper‑center of the orange oval, sketch a smaller light‑blue oval and label it Promoter, indicating where binding occurs."
+        },
+        {
+          "title": "Insert σ label",
+          "narration": "Directly beneath the promoter oval, write σ Factor, showing the guiding subunit positioned within the promoter region."
+        },
+        {
+          "title": "Mark sequence blocks",
+          "narration": "Along a straight line through the center, draw three adjacent blocks: left salmon‑colored -35 Region (TTGACA), middle orange -10 Region (TATAAT), right green +1 start site with a right‑pointing arrow. Connect -35 to -10 and -10 to +1 with simple lines."
+        }
+      ],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "ba847be87dbc9cba4fbb8e04e7af08b9": {
+      "block_id": "blk_p001_r04",
+      "narration": "An animation titled MolecularMovies is available online; it visualizes the entire transcription process inside a living cell, letting you watch each step in motion.",
+      "key_concept": "Animation provides dynamic view of transcription",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "2289994c28465708593bd6a719cd4ca1": {
+      "block_id": "blk_p001_r06",
+      "narration": "Elongation starts when the σ subunit detaches, freeing the core enzyme to travel along the DNA template. The enzyme adds ribonucleotides to the growing mRNA strand at roughly forty nucleotides each second, while the DNA ahead continuously unwinds and rewinds behind. Because the RNA‑DNA pairing is transient, the polymerase itself acts as a stable bridge linking template DNA to the nascent RNA, preventing premature interruption.",
+      "key_concept": "Core enzyme synthesizes mRNA at ~40 nt/s after σ release",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "a388c8cdee4522ef55727f00009501a9": {
+      "block_id": "blk_p001_r08",
+      "narration": "Termination requires a signal that tells the polymerase to let go of the DNA and release the new mRNA. One signal involves the rho protein, which follows the polymerase on the emerging mRNA. When the polymerase hits a stretch of G nucleotides and stalls, rho catches up, collides, and pulls the mRNA out of the transcription bubble.",
+      "key_concept": "Rho‑dependent termination uses a protein to release mRNA",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "5d0ef6babca2c513f3993234920755e7": {
+      "block_id": "blk_p001_r09",
+      "narration": "In rho‑independent termination, a DNA segment rich in C‑G pairs causes the newly made mRNA to fold into a hairpin structure. This hairpin stalls the polymerase just as it reaches an A‑T‑rich stretch, where the weak U‑A pairing cannot hold the RNA to the template. The combined stall and weak binding let the core enzyme detach, freeing the transcript.",
+      "key_concept": "Hairpin formation plus weak U‑A pairing ends transcription without rho",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    },
+    "4c8df926f6c4340e5aa4d6c3da96e160": {
+      "block_id": "blk_p001_r10",
+      "narration": "When termination finishes, transcription is complete, and the mRNA can already be used to start protein synthesis because transcription and translation occur simultaneously in prokaryotes. This coordination is possible since both processes move 5′ to 3′ and there is no nuclear membrane separating them, unlike in eukaryotic cells where the nucleus separates transcription from translation.",
+      "key_concept": "Concurrent transcription and translation in prokaryotes",
+      "glossary": [],
+      "tour_steps": [],
+      "model": "openai/gpt-oss-120b",
+      "lang": "en",
+      "style": "teach"
+    }
+  }
+}

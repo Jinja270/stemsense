@@ -1181,6 +1181,38 @@ export async function signInCloudAccount(
   );
 }
 
+export interface DemoAccountInfo {
+  email: string;
+  password: string;
+  fullName: string;
+  role: "teacher" | "student";
+  classCode: string;
+}
+
+export const DEMO_ACCOUNTS: Record<"teacher" | "student", DemoAccountInfo> = {
+  teacher: {
+    email: "teacher.demo@stemsense.app",
+    password: "DemoTeacher#STEM2026",
+    fullName: "Dr. Maya Nair (Demo Teacher)",
+    role: "teacher",
+    classCode: "DEMO01",
+  },
+  student: {
+    email: "student.demo@stemsense.app",
+    password: "DemoStudent#STEM2026",
+    fullName: "Arjun Rao (Demo Student)",
+    role: "student",
+    classCode: "DEMO01",
+  },
+};
+
+export async function signInDemoAccount(
+  role: "teacher" | "student"
+): Promise<CloudUserProfile> {
+  const acct = DEMO_ACCOUNTS[role];
+  return signInCloudAccount(acct.email, acct.password);
+}
+
 export async function signOutCloudAccount(): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;

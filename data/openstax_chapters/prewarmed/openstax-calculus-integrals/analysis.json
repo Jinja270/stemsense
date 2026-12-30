@@ -1,0 +1,760 @@
+{
+  "session_id": "prewarmed-openstax-calculus-integrals",
+  "filename": "openstax-calculus-integrals.pdf",
+  "page_count": 1,
+  "pages": [
+    {
+      "page_number": 1,
+      "width_px": 2550,
+      "height_px": 3300,
+      "clean_page_image_path": "page_001_clean.png",
+      "clean_page_url": "/api/v1/crops/{SESSION_ID}/page_001_clean.png",
+      "crops": [
+        {
+          "region_id": "p001_r01",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 265,
+            "y1": 207,
+            "x2": 2204,
+            "y2": 856
+          },
+          "image_path": "page_001_r01_diagram.png",
+          "image_width": 1939,
+          "image_height": 649,
+          "caption_text": "Figure 5.8 With a left-endpoint approximation and dividing the region from a to b into four equal intervals, the area\nunder the curve is approximately equal to the sum of the areas of the rectangles.",
+          "text_hint": "Figure @(0.05,0.84); 5.8 @(0.09,0.84); With @(0.13,0.84); a @(0.16,0.84); left-endpoint @(0.22,0.84); approximation @(0.34,0.84); and @(0.42,0.84); dividing @(0.48,0.84); the @(0.53,0.84); region @(0.57,0.84); from @(0.62,0.84); to @(0.67,0.84); b @(0.69,0.84); into @(0.72,0.84); four @(0.76,0.84); equal @(0.80,0.84); intervals, @(0.87,0.84); area @(0.96,0.84); under @(0.04,0.91); curve @(0.13,0.91); is @(0.16,0.91); approximately @(0.23,0.91); sum @(0.42,0.91); of @(0.45,0.91); areas @(0.52,0.91); rectangles. @(0.64,0.91); 5.9 @(0.09,1.00); shows @(0.13,1.00); same @(0.22,1.00); divided @(0.32,1.00); eight @(0.42,1.00); subintervals. @(0.50,1.00); Comparing @(0.60,1.00); graph @(0.71,1.00); rectangles @(0.86,1.00); in @(0.92,1.00)",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r01_diagram.png",
+          "order_index": 0
+        },
+        {
+          "region_id": "p001_r02",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 263,
+            "y1": 817,
+            "x2": 2265,
+            "y2": 1023
+          },
+          "image_path": "page_001_r02_text.png",
+          "image_width": 2002,
+          "image_height": 206,
+          "caption_text": null,
+          "text_hint": "Figure 5.9 shows the same curve divided into eight subintervals. Comparing the graph with four rectangles in Figure 5.8\nwith this graph with eight rectangles, we can see there appears to be less white space under the curve when\nThis\nwhite space is area under the curve we are unable to include using our approximation. The area of the rectangles is",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r02_text.png",
+          "order_index": 1
+        },
+        {
+          "region_id": "p001_r03",
+          "page_number": 1,
+          "block_type": "equation",
+          "bbox": {
+            "x1": 685,
+            "y1": 979,
+            "x2": 1864,
+            "y2": 1205
+          },
+          "image_path": "page_001_r03_equation.png",
+          "image_width": 1179,
+          "image_height": 226,
+          "caption_text": null,
+          "text_hint": null,
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r03_equation.png",
+          "order_index": 2
+        },
+        {
+          "region_id": "p001_r04",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 264,
+            "y1": 1169,
+            "x2": 2119,
+            "y2": 1886
+          },
+          "image_path": "page_001_r04_diagram.png",
+          "image_width": 1855,
+          "image_height": 717,
+          "caption_text": "Figure 5.9 The region under the curve is divided into\nrectangular areas of equal width for a left-endpoint\napproximation.",
+          "text_hint": "Figure @(0.05,0.86); 5.9 @(0.10,0.86); The @(0.13,0.86); region @(0.18,0.86); under @(0.24,0.86); curve @(0.33,0.86); is @(0.36,0.86); divided @(0.41,0.86); into @(0.46,0.86); rectangular @(0.59,0.86); areas @(0.66,0.86); of @(0.70,0.86); equal @(0.74,0.86); width @(0.79,0.86); for @(0.83,0.86); a @(0.86,0.86); left-endpoint @(0.92,0.86); approximation. @(0.09,0.92); graph @(0.08,1.00); in @(0.12,1.00); 5.10 @(0.21,1.00); shows @(0.26,1.00); same @(0.35,1.00); function @(0.42,1.00); with @(0.48,1.00); 32 @(0.51,1.00); rectangles @(0.57,1.00); inscribed @(0.66,1.00); curve. @(0.82,1.00); There @(0.88,1.00); appears @(0.94,1.00); to @(0.99,1.00)",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r04_diagram.png",
+          "order_index": 3
+        },
+        {
+          "region_id": "p001_r05",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 266,
+            "y1": 1851,
+            "x2": 2203,
+            "y2": 2008
+          },
+          "image_path": "page_001_r05_text.png",
+          "image_width": 1937,
+          "image_height": 157,
+          "caption_text": null,
+          "text_hint": "The graph in Figure 5.10 shows the same function with 32 rectangles inscribed under the curve. There appears to be\nlittle white space left. The area occupied by the rectangles is",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r05_text.png",
+          "order_index": 4
+        },
+        {
+          "region_id": "p001_r06",
+          "page_number": 1,
+          "block_type": "equation",
+          "bbox": {
+            "x1": 500,
+            "y1": 1965,
+            "x2": 2054,
+            "y2": 2132
+          },
+          "image_path": "page_001_r06_equation.png",
+          "image_width": 1554,
+          "image_height": 167,
+          "caption_text": null,
+          "text_hint": null,
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r06_equation.png",
+          "order_index": 5
+        },
+        {
+          "region_id": "p001_r07",
+          "page_number": 1,
+          "block_type": "diagram",
+          "bbox": {
+            "x1": 460,
+            "y1": 2093,
+            "x2": 2089,
+            "y2": 2769
+          },
+          "image_path": "page_001_r07_diagram.png",
+          "image_width": 1629,
+          "image_height": 676,
+          "caption_text": "Figure 5.10 Here, 32 rectangles are inscribed under the curve for a left-endpoint approximation.",
+          "text_hint": "Figure @(0.06,0.91); 5.10 @(0.12,0.91); Here, @(0.17,0.91); 32 @(0.22,0.91); rectangles @(0.29,0.91); are @(0.36,0.91); inscribed @(0.43,0.91); under @(0.51,0.91); the @(0.56,0.91); curve @(0.61,0.91); for @(0.65,0.91); a @(0.68,0.91); left-endpoint @(0.75,0.91); approximation. @(0.90,0.91); carry @(0.00,1.00); out @(0.05,1.00); similar @(0.12,1.00); process @(0.20,1.00); right-endpoint @(0.39,1.00); approximation @(0.54,1.00); method. @(0.66,1.00)",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r07_diagram.png",
+          "order_index": 6
+        },
+        {
+          "region_id": "p001_r08",
+          "page_number": 1,
+          "block_type": "text",
+          "bbox": {
+            "x1": 262,
+            "y1": 2730,
+            "x2": 2266,
+            "y2": 2888
+          },
+          "image_path": "page_001_r08_text.png",
+          "image_width": 2004,
+          "image_height": 158,
+          "caption_text": null,
+          "text_hint": "We can carry out a similar process for the right-endpoint approximation method. A right-endpoint approximation of the\nsame curve, using four rectangles (Figure 5.11), yields an area",
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r08_text.png",
+          "order_index": 7
+        },
+        {
+          "region_id": "p001_r09",
+          "page_number": 1,
+          "block_type": "equation",
+          "bbox": {
+            "x1": 763,
+            "y1": 2844,
+            "x2": 1790,
+            "y2": 3010
+          },
+          "image_path": "page_001_r09_equation.png",
+          "image_width": 1027,
+          "image_height": 166,
+          "caption_text": null,
+          "text_hint": null,
+          "table_hint_rows": null,
+          "image_base64": null,
+          "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r09_equation.png",
+          "order_index": 8
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "blk_p001_r01",
+          "page_number": 1,
+          "order_index": 0,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r01",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 265,
+              "y1": 207,
+              "x2": 2204,
+              "y2": 856
+            },
+            "image_path": "page_001_r01_diagram.png",
+            "image_width": 1939,
+            "image_height": 649,
+            "caption_text": "Figure 5.8 With a left-endpoint approximation and dividing the region from a to b into four equal intervals, the area\nunder the curve is approximately equal to the sum of the areas of the rectangles.",
+            "text_hint": "Figure @(0.05,0.84); 5.8 @(0.09,0.84); With @(0.13,0.84); a @(0.16,0.84); left-endpoint @(0.22,0.84); approximation @(0.34,0.84); and @(0.42,0.84); dividing @(0.48,0.84); the @(0.53,0.84); region @(0.57,0.84); from @(0.62,0.84); to @(0.67,0.84); b @(0.69,0.84); into @(0.72,0.84); four @(0.76,0.84); equal @(0.80,0.84); intervals, @(0.87,0.84); area @(0.96,0.84); under @(0.04,0.91); curve @(0.13,0.91); is @(0.16,0.91); approximately @(0.23,0.91); sum @(0.42,0.91); of @(0.45,0.91); areas @(0.52,0.91); rectangles. @(0.64,0.91); 5.9 @(0.09,1.00); shows @(0.13,1.00); same @(0.22,1.00); divided @(0.32,1.00); eight @(0.42,1.00); subintervals. @(0.50,1.00); Comparing @(0.60,1.00); graph @(0.71,1.00); rectangles @(0.86,1.00); in @(0.92,1.00)",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r01_diagram.png",
+            "order_index": 0
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "plot",
+            "title": "Figure 5.8",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [
+              {
+                "name": "x",
+                "label": "x",
+                "unit": null,
+                "range_min": "a = x₀",
+                "range_max": "b = x₄",
+                "ticks": [
+                  "a = x₀",
+                  "x₁",
+                  "x₂",
+                  "x₃",
+                  "b = x₄"
+                ]
+              },
+              {
+                "name": "y",
+                "label": "y",
+                "unit": null,
+                "range_min": null,
+                "range_max": null,
+                "ticks": []
+              }
+            ],
+            "curves": [
+              {
+                "label": "y = f(x)",
+                "description": "A smooth, solid blue curve starting from the bottom-left, rising steeply, and then flattening out as it moves to the right.",
+                "trend": "increasing",
+                "key_points": [
+                  "starts below the x-axis",
+                  "crosses the x-axis at x₀",
+                  "concave down"
+                ]
+              }
+            ],
+            "key_trends": [
+              "The area under the curve is approximated by the sum of the areas of four rectangles.",
+              "The height of each rectangle is determined by the function value at the left endpoint of the interval."
+            ],
+            "labels": [
+              "y",
+              "x",
+              "y = f(x)",
+              "a = x₀",
+              "x₁",
+              "x₂",
+              "x₃",
+              "b = x₄",
+              "ΔX",
+              "ΔX",
+              "ΔX",
+              "ΔX"
+            ],
+            "summary_en": "Picture a coordinate plane with a solid blue curve labeled y = f(x) rising from the bottom-left and flattening out towards the top-right. The x-axis is marked with points a = x₀, x₁, x₂, x₃, and b = x₄. Between these points, four light-blue shaded rectangles are drawn. The height of each rectangle corresponds to the curve's height at the left side of its interval, creating a 'staircase' pattern that underestimates the area under the curve. The width of each rectangle is labeled ΔX.",
+            "summary_hi": "एक निर्देशांक तल की कल्पना करें जिसमें y = f(x) नामक एक ठोस नीला वक्र नीचे-बाएँ से ऊपर-दाएँ की ओर बढ़ रहा है। x-अक्ष पर a = x₀, x₁, x₂, x₃, और b = x₄ बिंदुओं के निशान हैं। इन बिंदुओं के बीच चार हल्के-नीले रंग के आयत बनाए गए हैं। प्रत्येक आयत की ऊँचाई उसके अंतराल के बाएँ छोर पर वक्र की ऊँचाई के बराबर है, जिससे वक्र के नीचे के क्षेत्रफल का एक 'सीढ़ी' जैसा अनुमान लगाया जाता है। प्रत्येक आयत की चौड़ाई ΔX से चिह्नित है।"
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r02",
+          "page_number": 1,
+          "order_index": 1,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r02",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 263,
+              "y1": 817,
+              "x2": 2265,
+              "y2": 1023
+            },
+            "image_path": "page_001_r02_text.png",
+            "image_width": 2002,
+            "image_height": 206,
+            "caption_text": null,
+            "text_hint": "Figure 5.9 shows the same curve divided into eight subintervals. Comparing the graph with four rectangles in Figure 5.8\nwith this graph with eight rectangles, we can see there appears to be less white space under the curve when\nThis\nwhite space is area under the curve we are unable to include using our approximation. The area of the rectangles is",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r02_text.png",
+            "order_index": 1
+          },
+          "text_en": "Figure 5.9 shows the same curve divided into eight subintervals. Comparing the graph with four rectangles in Figure 5.8\nwith this graph with eight rectangles, we can see there appears to be less white space under the curve when\nThis\nwhite space is area under the curve we are unable to include using our approximation. The area of the rectangles is",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r03",
+          "page_number": 1,
+          "order_index": 2,
+          "block_type": "equation",
+          "source_crop": {
+            "region_id": "p001_r03",
+            "page_number": 1,
+            "block_type": "equation",
+            "bbox": {
+              "x1": 685,
+              "y1": 979,
+              "x2": 1864,
+              "y2": 1205
+            },
+            "image_path": "page_001_r03_equation.png",
+            "image_width": 1179,
+            "image_height": 226,
+            "caption_text": null,
+            "text_hint": null,
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r03_equation.png",
+            "order_index": 2
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": null,
+          "table": null,
+          "equation": {
+            "latex": "L_8 = f(0)(0.25) + f(0.25)(0.25) + f(0.5)(0.25) + f(0.75)(0.25) + f(1)(0.25) + f(1.25)(0.25) + f(1.5)(0.25) + f(1.75)(0.25) = 7.75",
+            "domain": "algebraic_calculus",
+            "spoken_en": "L sub 8 equals f of 0 times 0.25, plus f of 0.25 times 0.25, plus f of 0.5 times 0.25, plus f of 0.75 times 0.25, plus f of 1 times 0.25, plus f of 1.25 times 0.25, plus f of 1.5 times 0.25, plus f of 1.75 times 0.25, which equals 7.75.",
+            "spoken_hi": "L सब 8 बराबर f(0) गुणा 0.25, प्लस f(0.25) गुणा 0.25, प्लस f(0.5) गुणा 0.25, प्लस f(0.75) गुणा 0.25, प्लस f(1) गुणा 0.25, प्लस f(1.25) गुणा 0.25, प्लस f(1.5) गुणा 0.25, प्लस f(1.75) गुणा 0.25, जो 7.75 के बराबर है।",
+            "steps": [],
+            "is_multi_step": false
+          },
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": true,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r04",
+          "page_number": 1,
+          "order_index": 3,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r04",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 264,
+              "y1": 1169,
+              "x2": 2119,
+              "y2": 1886
+            },
+            "image_path": "page_001_r04_diagram.png",
+            "image_width": 1855,
+            "image_height": 717,
+            "caption_text": "Figure 5.9 The region under the curve is divided into\nrectangular areas of equal width for a left-endpoint\napproximation.",
+            "text_hint": "Figure @(0.05,0.86); 5.9 @(0.10,0.86); The @(0.13,0.86); region @(0.18,0.86); under @(0.24,0.86); curve @(0.33,0.86); is @(0.36,0.86); divided @(0.41,0.86); into @(0.46,0.86); rectangular @(0.59,0.86); areas @(0.66,0.86); of @(0.70,0.86); equal @(0.74,0.86); width @(0.79,0.86); for @(0.83,0.86); a @(0.86,0.86); left-endpoint @(0.92,0.86); approximation. @(0.09,0.92); graph @(0.08,1.00); in @(0.12,1.00); 5.10 @(0.21,1.00); shows @(0.26,1.00); same @(0.35,1.00); function @(0.42,1.00); with @(0.48,1.00); 32 @(0.51,1.00); rectangles @(0.57,1.00); inscribed @(0.66,1.00); curve. @(0.82,1.00); There @(0.88,1.00); appears @(0.94,1.00); to @(0.99,1.00)",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r04_diagram.png",
+            "order_index": 3
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "plot",
+            "title": "Figure 5.9",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [
+              {
+                "name": "x",
+                "label": "x",
+                "unit": null,
+                "range_min": "a = x₀",
+                "range_max": "b = x₈",
+                "ticks": [
+                  "a = x₀",
+                  "x₁",
+                  "x₂",
+                  "x₃",
+                  "x₄",
+                  "x₅",
+                  "x₆",
+                  "x₇",
+                  "b = x₈"
+                ]
+              },
+              {
+                "name": "y",
+                "label": "y",
+                "unit": null,
+                "range_min": null,
+                "range_max": null,
+                "ticks": []
+              }
+            ],
+            "curves": [
+              {
+                "label": "y = f(x)",
+                "description": "Smooth dark blue curve rising from below the x-axis near a = x0, leveling off around x3 to x5, then rising steeply past b = x8.",
+                "trend": "increasing",
+                "key_points": []
+              }
+            ],
+            "key_trends": [
+              "Increasing from n = 4 to n = 8 equal-width rectangles reduces the gap under the curve and improves the left-endpoint area estimate."
+            ],
+            "labels": [
+              "x",
+              "y",
+              "y = f(x)",
+              "a = x₀",
+              "x₁",
+              "x₂",
+              "x₃",
+              "x₄",
+              "x₅",
+              "x₆",
+              "x₇",
+              "b = x₈"
+            ],
+            "summary_en": "Figure 5.9 plots a smooth increasing curve y = f(x) over the interval from a = x0 on the left to b = x8 on the right, with horizontal x and vertical y axes. Eight equal-width light-teal shaded rectangles sit beneath the curve, each touching y = f(x) at its left endpoint (x0 through x7) for a left-endpoint Riemann sum approximation. Because the curve rises gently in the middle (x3 to x5) and steeply near x0 and x7, small gaps appear between the flat rectangle tops and the rising curve above them.",
+            "summary_hi": "चित्र 5.9 में a = x0 से b = x8 के अंतराल पर एक चिकना बढ़ता हुआ वक्र y = f(x) दिखाया गया है। वक्र के नीचे समान चौड़ाई के 8 हल्के हरे आयत बने हैं, जिनमें प्रत्येक आयत का बायाँ शीर्ष वक्र को छूता है (बायाँ-अंतबिंदु रीमान योग सन्निकटन)। मध्य भाग में वक्र लगभग समतल है और सिरों पर तेज़ी से बढ़ता है।"
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r05",
+          "page_number": 1,
+          "order_index": 4,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r05",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 266,
+              "y1": 1851,
+              "x2": 2203,
+              "y2": 2008
+            },
+            "image_path": "page_001_r05_text.png",
+            "image_width": 1937,
+            "image_height": 157,
+            "caption_text": null,
+            "text_hint": "The graph in Figure 5.10 shows the same function with 32 rectangles inscribed under the curve. There appears to be\nlittle white space left. The area occupied by the rectangles is",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r05_text.png",
+            "order_index": 4
+          },
+          "text_en": "The graph in Figure 5.10 shows the same function with 32 rectangles inscribed under the curve. There appears to be\nlittle white space left. The area occupied by the rectangles is",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r06",
+          "page_number": 1,
+          "order_index": 5,
+          "block_type": "equation",
+          "source_crop": {
+            "region_id": "p001_r06",
+            "page_number": 1,
+            "block_type": "equation",
+            "bbox": {
+              "x1": 500,
+              "y1": 1965,
+              "x2": 2054,
+              "y2": 2132
+            },
+            "image_path": "page_001_r06_equation.png",
+            "image_width": 1554,
+            "image_height": 167,
+            "caption_text": null,
+            "text_hint": null,
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r06_equation.png",
+            "order_index": 5
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": null,
+          "table": null,
+          "equation": {
+            "latex": "L_{32} = f(0)(0.0625) + f(0.0625)(0.0625) + f(0.125)(0.0625) + \\cdots + f(1.9375)(0.0625) = 7.9375",
+            "domain": "other",
+            "spoken_en": "L sub 32 equals f of 0 times 0.0625, plus f of 0.0625 times 0.0625, plus f of 0.125 times 0.0625, and so on up to f of 1.9375 times 0.0625, which equals 7.9375.",
+            "spoken_hi": "L सब 32 बराबर f(0) गुणा 0.0625, प्लस f(0.0625) गुणा 0.0625, प्लस f(0.125) गुणा 0.0625, इसी तरह f(1.9375) गुणा 0.0625 तक, जो 7.9375 के बराबर है।",
+            "steps": [],
+            "is_multi_step": false
+          },
+          "verification": {
+            "tier_passed": 1,
+            "valid_syntax": true,
+            "valid_symbolic": false,
+            "structural_valid": false,
+            "confidence": "low",
+            "warnings_en": [
+              "Failed symbolic AST parse for equation: I expected something else here\nf(0)(0.0625) + f(0.0625)(0.0625) + f(0.125)(0.0625) + \\cdots + f(1.9375)(0.0625)\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^"
+            ],
+            "warnings_hi": [
+              "समीकरण का प्रतीकात्मक (SymPy) पार्स विफल रहा: I expected something else here\nf(0)(0.0625) + f(0.0625)(0.0625) + f(0.125)(0.0625) + \\cdots + f(1.9375)(0.0625)\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^"
+            ]
+          }
+        },
+        {
+          "block_id": "blk_p001_r07",
+          "page_number": 1,
+          "order_index": 6,
+          "block_type": "diagram",
+          "source_crop": {
+            "region_id": "p001_r07",
+            "page_number": 1,
+            "block_type": "diagram",
+            "bbox": {
+              "x1": 460,
+              "y1": 2093,
+              "x2": 2089,
+              "y2": 2769
+            },
+            "image_path": "page_001_r07_diagram.png",
+            "image_width": 1629,
+            "image_height": 676,
+            "caption_text": "Figure 5.10 Here, 32 rectangles are inscribed under the curve for a left-endpoint approximation.",
+            "text_hint": "Figure @(0.06,0.91); 5.10 @(0.12,0.91); Here, @(0.17,0.91); 32 @(0.22,0.91); rectangles @(0.29,0.91); are @(0.36,0.91); inscribed @(0.43,0.91); under @(0.51,0.91); the @(0.56,0.91); curve @(0.61,0.91); for @(0.65,0.91); a @(0.68,0.91); left-endpoint @(0.75,0.91); approximation. @(0.90,0.91); carry @(0.00,1.00); out @(0.05,1.00); similar @(0.12,1.00); process @(0.20,1.00); right-endpoint @(0.39,1.00); approximation @(0.54,1.00); method. @(0.66,1.00)",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r07_diagram.png",
+            "order_index": 6
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": {
+            "diagram_type": "plot",
+            "title": "Figure 5.10",
+            "nodes": [],
+            "edges": [],
+            "components": [],
+            "connections": [],
+            "axes": [
+              {
+                "name": "x",
+                "label": "x",
+                "unit": null,
+                "range_min": "a = x₀",
+                "range_max": "b = x₃₂",
+                "ticks": [
+                  "a = x₀",
+                  "x₃₁",
+                  "b = x₃₂"
+                ]
+              },
+              {
+                "name": "y",
+                "label": "y",
+                "unit": null,
+                "range_min": null,
+                "range_max": null,
+                "ticks": []
+              }
+            ],
+            "curves": [
+              {
+                "label": "y = f(x)",
+                "description": "Same smooth dark blue curve y = f(x) from a = x0 to b = x32, now closely packed beneath with 32 narrow teal rectangles.",
+                "trend": "increasing",
+                "key_points": []
+              }
+            ],
+            "key_trends": [
+              "With n = 32 thin rectangles, the left-endpoint Riemann sum tightly hugs the curve and converges closer to the true area."
+            ],
+            "labels": [
+              "x",
+              "y",
+              "y = f(x)",
+              "a = x₀",
+              "x₃₁",
+              "b = x₃₂"
+            ],
+            "summary_en": "Figure 5.10 shows the same increasing curve y = f(x) on horizontal x and vertical y axes from a = x0 to b = x32, now filled underneath with 32 very narrow left-endpoint teal rectangles. The final two tick marks near the right edge are pointed to with small diagonal arrows and labeled x31 and b = x32. Because the rectangles are much thinner than in Figure 5.9, their stepped tops hug the curve tightly, leaving only tiny triangular gaps.",
+            "summary_hi": "चित्र 5.10 में वही बढ़ता हुआ वक्र y = f(x) अंतराल a = x0 से b = x32 तक दिखाया गया है, जिसके नीचे अब 32 बहुत पतले हल्के हरे आयत बने हैं। दाएँ सिरे पर अंतिम दो चिह्नों x31 और b = x32 को तीरों से दर्शाया गया है। आयत पतले होने के कारण उनका ऊपरी किनारा वक्र के बहुत करीब रहता है।"
+          },
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r08",
+          "page_number": 1,
+          "order_index": 7,
+          "block_type": "text",
+          "source_crop": {
+            "region_id": "p001_r08",
+            "page_number": 1,
+            "block_type": "text",
+            "bbox": {
+              "x1": 262,
+              "y1": 2730,
+              "x2": 2266,
+              "y2": 2888
+            },
+            "image_path": "page_001_r08_text.png",
+            "image_width": 2004,
+            "image_height": 158,
+            "caption_text": null,
+            "text_hint": "We can carry out a similar process for the right-endpoint approximation method. A right-endpoint approximation of the\nsame curve, using four rectangles (Figure 5.11), yields an area",
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r08_text.png",
+            "order_index": 7
+          },
+          "text_en": "We can carry out a similar process for the right-endpoint approximation method. A right-endpoint approximation of the\nsame curve, using four rectangles (Figure 5.11), yields an area",
+          "text_hi": "",
+          "diagram": null,
+          "table": null,
+          "equation": null,
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": null,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        },
+        {
+          "block_id": "blk_p001_r09",
+          "page_number": 1,
+          "order_index": 8,
+          "block_type": "equation",
+          "source_crop": {
+            "region_id": "p001_r09",
+            "page_number": 1,
+            "block_type": "equation",
+            "bbox": {
+              "x1": 763,
+              "y1": 2844,
+              "x2": 1790,
+              "y2": 3010
+            },
+            "image_path": "page_001_r09_equation.png",
+            "image_width": 1027,
+            "image_height": 166,
+            "caption_text": null,
+            "text_hint": null,
+            "table_hint_rows": null,
+            "image_base64": null,
+            "crop_url": "/api/v1/crops/{SESSION_ID}/page_001_r09_equation.png",
+            "order_index": 8
+          },
+          "text_en": null,
+          "text_hi": null,
+          "diagram": null,
+          "table": null,
+          "equation": {
+            "latex": "R_4 = f(0.5)(0.5) + f(1)(0.5) + f(1.5)(0.5) + f(2)(0.5) = 8.5",
+            "domain": "algebraic_calculus",
+            "spoken_en": "R sub 4 equals f of 0.5 times 0.5, plus f of 1 times 0.5, plus f of 1.5 times 0.5, plus f of 2 times 0.5, which equals 8.5.",
+            "spoken_hi": "R सब 4 बराबर f(0.5) गुणा 0.5, प्लस f(1) गुणा 0.5, प्लस f(1.5) गुणा 0.5, प्लस f(2) गुणा 0.5, जो 8.5 के बराबर है।",
+            "steps": [],
+            "is_multi_step": false
+          },
+          "verification": {
+            "tier_passed": 3,
+            "valid_syntax": true,
+            "valid_symbolic": true,
+            "structural_valid": true,
+            "confidence": "high",
+            "warnings_en": [],
+            "warnings_hi": []
+          }
+        }
+      ]
+    }
+  ],
+  "processing_ms": 11121.97,
+  "warnings": []
+}
