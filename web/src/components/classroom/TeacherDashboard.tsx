@@ -21,6 +21,7 @@ import { AttendancePanel } from "@/components/classroom/AttendancePanel";
 import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
 import {
   type CloudUserProfile,
+  publishClassLiveState,
   syncAllTeacherLocalDataToCloud,
 } from "@/lib/cloudSync";
 import { getSupabaseClient } from "@/lib/supabaseClient";
@@ -123,7 +124,36 @@ export function TeacherDashboard({
     if (!silent) setErrorMsg(null);
     try {
       const items = await listClasses();
-      setClasses(items);
+      const stale = items.filter(
+        (c) => Boolean(c.active_room_code) && c.active_room_code !== activeRoomCode
+      );
+      if (stale.length > 0) {
+        const deadIds = new Set<string>();
+        await Promise.all(
+          stale.map(async (c) => {
+            const code = c.active_room_code;
+            if (!code) return;
+            try {
+              const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`, {
+                cache: "no-store",
+              });
+              if (res.status === 404) {
+                deadIds.add(c.id);
+                void publishClassLiveState(c.id, null, null);
+              }
+            } catch {
+              // Keep existing value if backend is momentarily unreachable.
+            }
+          })
+        );
+        setClasses(
+          deadIds.size > 0
+            ? items.map((c) => (deadIds.has(c.id) ? { ...c, active_room_code: null } : c))
+            : items
+        );
+      } else {
+        setClasses(items);
+      }
     } catch (err) {
       if (!silent) {
         const msg =
@@ -137,7 +167,7 @@ export function TeacherDashboard({
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [isHi]);
+  }, [activeRoomCode, isHi]);
 
   useEffect(() => {
     void loadClasses();
