@@ -358,6 +358,10 @@ export function AskPageDialog({
         // Speak ONLY the answer — never read the visual follow-up suggestion aloud.
         onAnswerReceivedRef.current?.(clean, cleanAnswer);
         onSpeakTextRef.current(cleanAnswer);
+        // Move focus to dialog container so pressing Space immediately starts a follow-up question
+        window.setTimeout(() => {
+          if (openRef.current) dialogRef.current?.focus({ preventScroll: true });
+        }, 40);
       } catch (err) {
         if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
           return;
@@ -605,6 +609,7 @@ export function AskPageDialog({
       {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
       <div
         ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -620,9 +625,23 @@ export function AskPageDialog({
             onClose();
             return;
           }
-          // Single-key blind-friendly stop/ask while recording (no Ctrl combo needed!)
-          if (isRecording && !question.trim() && !e.ctrlKey && !e.metaKey && !e.altKey) {
-            if (e.key === " " || e.code === "Space" || e.key === "Enter") {
+          const isTypingInBox = e.target === inputRef.current && question.trim().length > 0;
+          const isSpace = e.key === " " || e.code === "Space";
+          // Single-key blind-friendly Space toggle: stop & ask while recording, or start follow-up recording when idle!
+          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (isRecording && !question.trim() && (isSpace || e.key === "Enter")) {
+              e.preventDefault();
+              void toggleRecording();
+              return;
+            }
+            if (
+              !isRecording &&
+              !isLoading &&
+              !isTranscribing &&
+              isSpace &&
+              !isTypingInBox &&
+              !(e.target instanceof HTMLButtonElement && e.target.textContent?.trim() !== "Speak" && !/speak|बोलें/i.test(e.target.textContent || ""))
+            ) {
               e.preventDefault();
               void toggleRecording();
               return;
@@ -633,8 +652,8 @@ export function AskPageDialog({
             void toggleRecording();
             return;
           }
-          const isTypingInBox = e.target === inputRef.current;
-          if (!e.ctrlKey && !e.metaKey && !e.altKey && !isTypingInBox) {
+          const isInInput = e.target === inputRef.current;
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && !isInInput) {
             if (e.code === "Digit1" || e.code === "Numpad1") {
               e.preventDefault();
               setShowHistory((v) => !v);
