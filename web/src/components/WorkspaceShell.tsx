@@ -24,7 +24,10 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnalysisProgressCard } from "@/components/AnalysisProgressCard";
 import { ClassroomModal } from "@/components/ClassroomModal";
-import { ClassroomStudentBar } from "@/components/ClassroomStudentBar";
+import {
+  ClassroomStudentBar,
+  type ClassroomStudentBarHandle,
+} from "@/components/ClassroomStudentBar";
 import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
 import { DiagramInspectorPanel } from "@/components/DiagramInspectorPanel";
 import { ReaderDock } from "@/components/ReaderDock";
@@ -44,15 +47,19 @@ import {
   type RoomState,
   normalizeNodePath,
   normalizeServerBaseUrl,
+  sanitizeRoomCode,
 } from "@/lib/classroomSync";
+import { listJoinedCloudClasses } from "@/lib/cloudSync";
 import {
   type CustomQuizRecord,
   fetchProfile,
   getOrCreateClientUuid,
   listClassQuizzes,
+  sanitizeClassCode,
   submitClassWork,
   submitQuizAnswers,
 } from "@/lib/lmsClient";
+import { getSupabaseClient } from "@/lib/supabaseClient";
 import {
   type SyncedBlockNarration,
   type SyncedPageBlock,
@@ -556,6 +563,21 @@ export function WorkspaceShell() {
   const shouldPauseVoiceRef = useRef(false);
   const isStudentHomeActiveRef = useRef(false);
   const studentHomeRef = useRef<StudentHomeHandle | null>(null);
+  const classroomBarRef = useRef<ClassroomStudentBarHandle | null>(null);
+  const [bgLiveRoom, setBgLiveRoom] = useState<{
+    className: string;
+    roomCode: string;
+    serverUrl: string | null;
+  } | null>(null);
+  const bgLiveRoomRef = useRef<{
+    className: string;
+    roomCode: string;
+    serverUrl: string | null;
+  } | null>(null);
+  bgLiveRoomRef.current = bgLiveRoom;
+  const announcedBgLiveRoomsRef = useRef<Set<string>>(new Set());
+  const prevPushedQuizIdRef = useRef<string | null>(null);
+  const prevMicAllowedRef = useRef(false);
   const voiceListenerRef = useRef<VoiceCommandListener | null>(null);
 
   useEffect(() => {
@@ -2899,6 +2921,9 @@ export function WorkspaceShell() {
     saveNoteNow: () => void;
     requestRepeat: () => void;
     openPushedQuiz: () => void;
+    readReply: () => void;
+    dismissReply: () => void;
+    joinBgLiveClass: () => void;
     leaveClass: () => void;
   }>({
     isStudentHome: () => false,
@@ -2925,6 +2950,9 @@ export function WorkspaceShell() {
     saveNoteNow: () => {},
     requestRepeat: () => {},
     openPushedQuiz: () => {},
+    readReply: () => {},
+    dismissReply: () => {},
+    joinBgLiveClass: () => {},
     leaveClass: () => {},
   });
 
@@ -2962,7 +2990,11 @@ export function WorkspaceShell() {
         acts.toggleGuides();
         break;
       case "open_doubts":
-        acts.toggleDoubts();
+        if (acts.isInLiveRoom()) {
+          classroomBarRef.current?.toggleDoubts();
+        } else {
+          acts.toggleDoubts();
+        }
         break;
       case "ask_teacher":
         acts.openAskTeacher();
@@ -2996,6 +3028,12 @@ export function WorkspaceShell() {
         break;
       case "open_pushed_quiz":
         acts.openPushedQuiz();
+        break;
+      case "read_reply":
+        acts.readReply();
+        break;
+      case "dismiss_reply":
+        acts.dismissReply();
         break;
       case "leave_class":
         acts.leaveClass();
@@ -5675,6 +5713,19 @@ export function WorkspaceShell() {
   }, [classroom, editionInfo.edition, stopPlayback]);
 
   const handleLeaveRoomAndReturn = useCallback(() => {
+    const leavingRoom = classroom.roomCode ? sanitizeRoomCode(classroom.roomCode) : "";
+    if (leavingRoom) {
+      try {
+        const key = "stemsense.manually_left_rooms.v1";
+        const raw = window.sessionStorage.getItem(key);
+        const list = raw ? (JSON.parse(raw) as unknown) : [];
+        const next = new Set(Array.isArray(list) ? list.filter((v): v is string => typeof v === "string") : []);
+        next.add(leavingRoom);
+        window.sessionStorage.setItem(key, JSON.stringify([...next]));
+      } catch {
+        // ignore storage errors
+      }
+    }
     const rec = notesRecorderRef.current;
     if (rec && (rec.isRecording || rec.autoRecordEnabled)) {
       void rec.flushAndStop();
@@ -5853,6 +5904,167 @@ export function WorkspaceShell() {
     appScreen === "library";
   isStudentHomeActiveRef.current = isStudentHomeActive;
 
+  const notifyAsyncTeacherAlert = useCallback(
+    (earcon: "classLive" | "teacherReply" | "quizAlert", msg: string) => {
+      playEarcon(earcon);
+      announceToScreenReader(msg, "assertive");
+      if (!screenReaderModeRef.current) {
+        speakAnnouncement(msg, true);
+      }
+    },
+    [speakAnnouncement]
+  );
+
+  // Async Teacher Event #3: Live quiz pushed (chime + <= 5 words max)
+  useEffect(() => {
+    if (!isAnyStudentLiveRoom) {
+      prevPushedQuizIdRef.current = null;
+      return;
+    }
+    const nextQuizId = classroom.activePushedQuiz?.id ?? null;
+    if (nextQuizId && prevPushedQuizIdRef.current !== nextQuizId) {
+      notifyAsyncTeacherAlert(
+        "quizAlert",
+        langRef.current === "hi"
+          ? "क्विज़ शुरू हुआ। Alt+Q दबाएँ।"
+          : "Quiz started. Press Alt+Q."
+      );
+    }
+    prevPushedQuizIdRef.current = nextQuizId;
+  }, [classroom.activePushedQuiz, isAnyStudentLiveRoom, notifyAsyncTeacherAlert]);
+
+  // Async Teacher Event #4: Teacher unlocks student mic (chime + <= 5 words max)
+  useEffect(() => {
+    if (!isAnyStudentLiveRoom) {
+      prevMicAllowedRef.current = false;
+      return;
+    }
+    const allowed = Boolean(classroomAudio.micAllowed);
+    if (allowed && !prevMicAllowedRef.current) {
+      notifyAsyncTeacherAlert(
+        "quizAlert",
+        langRef.current === "hi"
+          ? "माइक तैयार है। Alt+M दबाएँ।"
+          : "Mic ready. Press Alt+M."
+      );
+    }
+    prevMicAllowedRef.current = allowed;
+  }, [classroomAudio.micAllowed, isAnyStudentLiveRoom, notifyAsyncTeacherAlert]);
+
+  // Async Teacher Event #1 (Cross-screen): Detect live class while Student is in Library/Reader
+  useEffect(() => {
+    if (
+      isTeacherEdition ||
+      editionInfo.edition !== "student" ||
+      isStudentHomeActive ||
+      isAnyStudentLiveRoom
+    ) {
+      return;
+    }
+    let active = true;
+    const handleFoundLive = (className: string, roomCode: string, serverUrl: string | null) => {
+      if (!active) return;
+      const cleanRoom = sanitizeRoomCode(roomCode);
+      if (!cleanRoom) return;
+      setBgLiveRoom({ className, roomCode: cleanRoom, serverUrl });
+      if (!announcedBgLiveRoomsRef.current.has(cleanRoom)) {
+        announcedBgLiveRoomsRef.current.add(cleanRoom);
+        notifyAsyncTeacherAlert(
+          "classLive",
+          langRef.current === "hi"
+            ? `${className} लाइव है। Alt+J दबाएँ।`
+            : `${className} live. Press Alt+J.`
+        );
+      }
+    };
+
+    const checkLiveOnce = async () => {
+      if (!active) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      const defaultPort3001Url =
+        typeof window !== "undefined" && window.location.port === "3001"
+          ? `${window.location.protocol}//${window.location.hostname}:8000`
+          : null;
+      const baseUrl = normalizeServerBaseUrl(activeTeacherServerUrlRef.current) || defaultPort3001Url;
+
+      let localFound = false;
+      try {
+        const raw = window.localStorage.getItem("stemsense.enrolled_class.v1");
+        if (raw) {
+          const parsed = JSON.parse(raw) as { code?: string; name?: string };
+          const classCode = parsed?.code ? sanitizeClassCode(parsed.code) : "";
+          if (classCode && classCode.length >= 4) {
+            const res = await fetch(
+              `${baseUrl ?? ""}/api/v1/classes/by-code/${encodeURIComponent(classCode)}`,
+              { method: "GET", cache: "no-store" }
+            );
+            if (res.ok) {
+              const data = (await res.json()) as {
+                name?: string;
+                active_room_code?: string | null;
+                live_server_url?: string | null;
+              };
+              const rc = typeof data.active_room_code === "string" ? data.active_room_code.trim() : "";
+              if (rc) {
+                localFound = true;
+                handleFoundLive(
+                  data.name || parsed.name || classCode,
+                  rc,
+                  (typeof data.live_server_url === "string" && data.live_server_url.trim()) || baseUrl
+                );
+              }
+            }
+          }
+        }
+      } catch {
+        // Offline or teacher server unreachable — ignore quietly.
+      }
+
+      if (!localFound && navigator.onLine) {
+        try {
+          const classes = await listJoinedCloudClasses();
+          for (const cls of classes) {
+            const rc = cls.active_room_code?.trim() || "";
+            if (rc) {
+              handleFoundLive(cls.name, rc, cls.live_server_url || baseUrl);
+              return;
+            }
+          }
+          if (active) setBgLiveRoom(null);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    void checkLiveOnce();
+    const timer = window.setInterval(() => {
+      void checkLiveOnce();
+    }, 10_000);
+
+    const client = getSupabaseClient();
+    const rtChannel = client
+      ? client
+          .channel("student-bg-live-alert")
+          .on(
+            "postgres_changes",
+            { event: "UPDATE", schema: "public", table: "classes" },
+            () => {
+              void checkLiveOnce();
+            }
+          )
+          .subscribe()
+      : null;
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      if (client && rtChannel) {
+        void client.removeChannel(rtChannel);
+      }
+    };
+  }, [editionInfo.edition, isAnyStudentLiveRoom, isStudentHomeActive, isTeacherEdition, notifyAsyncTeacherAlert]);
+
   const focusMainLandmark = useCallback(() => {
     window.setTimeout(() => {
       const main = document.getElementById("reader-main") as HTMLElement | null;
@@ -6004,16 +6216,30 @@ export function WorkspaceShell() {
     announceHomeStatus: () => ensureStudentHomeThen(() => studentHomeRef.current?.announceHomeStatus()),
     raiseHand: () => {
       if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
           "polite"
         );
         return;
       }
+      const nextRaised = !Boolean(myStudentParticipant?.hand_raised);
+      playEarcon(nextRaised ? "toggleOn" : "toggleOff");
+      announceToScreenReader(
+        nextRaised
+          ? langRef.current === "hi"
+            ? "हाथ उठाया गया।"
+            : "Hand raised."
+          : langRef.current === "hi"
+            ? "हाथ नीचे किया गया।"
+            : "Hand lowered.",
+        "polite"
+      );
       classroom.toggleRaiseHand();
     },
     toggleMic: () => {
       if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
           "polite"
@@ -6021,6 +6247,7 @@ export function WorkspaceShell() {
         return;
       }
       if (!classroomAudio.micAllowed) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi"
             ? "शिक्षक ने अभी माइक की अनुमति नहीं दी है।"
@@ -6029,60 +6256,120 @@ export function WorkspaceShell() {
         );
         return;
       }
+      const nextMicOn = !classroomAudio.micOn;
+      playEarcon(nextMicOn ? "toggleOn" : "toggleOff");
+      announceToScreenReader(
+        nextMicOn
+          ? langRef.current === "hi"
+            ? "माइक चालू।"
+            : "Microphone on."
+          : langRef.current === "hi"
+            ? "माइक बंद।"
+            : "Microphone muted.",
+        "polite"
+      );
       void classroomAudio.toggleMic();
     },
     toggleTeacherMute: () => {
       if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
           "polite"
         );
         return;
       }
-      classroomAudio.setTeacherMutedLocally(!classroomAudio.teacherMutedLocally);
+      const nextMuted = !classroomAudio.teacherMutedLocally;
+      playEarcon(nextMuted ? "toggleOff" : "toggleOn");
+      announceToScreenReader(
+        nextMuted
+          ? langRef.current === "hi"
+            ? "शिक्षक ऑडियो म्यूट।"
+            : "Teacher audio muted."
+          : langRef.current === "hi"
+            ? "शिक्षक ऑडियो अनम्यूट।"
+            : "Teacher audio unmuted.",
+        "polite"
+      );
+      classroomAudio.setTeacherMutedLocally(nextMuted);
     },
     toggleFollow: () => {
       if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
           "polite"
         );
         return;
       }
+      const nextFollow = !classroom.studentFollowing;
+      playEarcon(nextFollow ? "toggleOn" : "toggleOff");
+      announceToScreenReader(
+        nextFollow
+          ? langRef.current === "hi"
+            ? "शिक्षक का अनुसरण चालू।"
+            : "Following teacher."
+          : langRef.current === "hi"
+            ? "स्वतंत्र अन्वेषण चालू।"
+            : "Exploring independently.",
+        "polite"
+      );
       classroom.toggleStudentFollowing();
     },
     toggleAutoNotes: () => {
       if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
           "polite"
         );
         return;
       }
-      notesRecorder.setAutoRecordEnabled(!notesRecorder.autoRecordEnabled);
+      const nextAuto = !notesRecorder.autoRecordEnabled;
+      playEarcon(nextAuto ? "toggleOn" : "toggleOff");
+      announceToScreenReader(
+        nextAuto
+          ? langRef.current === "hi"
+            ? "ऑटो-रिकॉर्ड नोट्स चालू।"
+            : "Auto-record notes on."
+          : langRef.current === "hi"
+            ? "ऑटो-रिकॉर्ड नोट्स बंद।"
+            : "Auto-record notes off.",
+        "polite"
+      );
+      notesRecorder.setAutoRecordEnabled(nextAuto);
     },
     saveNoteNow: () => {
       if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
           "polite"
         );
         return;
       }
+      playEarcon("toggleOn");
+      announceToScreenReader(
+        langRef.current === "hi" ? "कक्षा नोट सहेजा जा रहा है।" : "Saving class note.",
+        "polite"
+      );
       void notesRecorder.saveNoteNow();
     },
     requestRepeat: () => {
       if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
           "polite"
         );
         return;
       }
+      playEarcon("toggleOn");
       classroom.requestRepeat();
     },
     openPushedQuiz: () => {
       if (!isAnyStudentLiveRoom || !classroom.activePushedQuiz) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव क्विज़ सक्रिय नहीं है।" : "No active pushed quiz right now.",
           "polite"
@@ -6091,8 +6378,70 @@ export function WorkspaceShell() {
       }
       classroom.openActivePushedQuiz();
     },
+    readReply: () => {
+      if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
+        announceToScreenReader(
+          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
+          "polite"
+        );
+        return;
+      }
+      classroomBarRef.current?.readLatestReply();
+    },
+    dismissReply: () => {
+      if (!isAnyStudentLiveRoom) return;
+      classroomBarRef.current?.dismissReplyBanner();
+    },
+    joinBgLiveClass: () => {
+      if (isAnyStudentLiveRoom) return;
+      const live = bgLiveRoomRef.current;
+      if (live?.roomCode) {
+        const normalized = normalizeServerBaseUrl(live.serverUrl);
+        if (normalized) setActiveTeacherServerUrl(normalized);
+        void classroom
+          .joinRoomAsStudent(live.roomCode, live.serverUrl, {
+            studentId: getOrCreateClientUuid(),
+            displayName: studentDisplayNameRef.current || (langRef.current === "hi" ? "छात्र" : "Student"),
+          })
+          .then((ok) => {
+            if (ok) {
+              setEditionHomeDismissed(true);
+              setAppScreen("reader");
+              announceToScreenReader(
+                langRef.current === "hi"
+                  ? `लाइव कक्षा ${live.roomCode} खुल गई।`
+                  : `Joined live classroom ${live.roomCode}.`,
+                "polite"
+              );
+              focusMainLandmark();
+            } else {
+              playEarcon("toggleOff");
+              announceToScreenReader(
+                langRef.current === "hi"
+                  ? "लाइव कक्षा समाप्त हो गई या नहीं मिली।"
+                  : "Live class ended or was not found.",
+                "assertive"
+              );
+            }
+          });
+        return;
+      }
+      if (isStudentHomeActive && studentHomeRef.current) {
+        studentHomeRef.current.joinLiveClass();
+        return;
+      }
+      playEarcon("toggleOff");
+      announceToScreenReader(
+        langRef.current === "hi"
+          ? "अभी कोई लाइव कक्षा नहीं चल रही है।"
+          : "No live class is active right now.",
+        "polite"
+      );
+    },
     leaveClass: () => {
       if (!isAnyStudentLiveRoom) {
+        playEarcon("toggleOff");
         announceToScreenReader(
           langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
           "polite"
@@ -6152,8 +6501,23 @@ export function WorkspaceShell() {
         return;
       }
 
+      // Cross-screen quick join live class (Alt+J) when not already inside a live room
+      if (!isAnyStudentLiveRoom && !isTextTyping && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && lower === "j") {
+        e.preventDefault();
+        e.stopPropagation();
+        studentActionsRef.current.joinBgLiveClass();
+        return;
+      }
+
       // Live Classroom shortcuts (active whenever Student is inside a live room)
       if (isAnyStudentLiveRoom && !isTextTyping) {
+        if (e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          if (classroomBarRef.current?.handleEscape()) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+        }
         if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && lower === "m") {
           e.preventDefault();
           e.stopPropagation();
@@ -6161,6 +6525,18 @@ export function WorkspaceShell() {
           return;
         }
         if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+          if (lower === "r") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.readReply();
+            return;
+          }
+          if (lower === "d") {
+            e.preventDefault();
+            e.stopPropagation();
+            classroomBarRef.current?.toggleDoubts();
+            return;
+          }
           if (lower === "h") {
             e.preventDefault();
             e.stopPropagation();
@@ -6465,6 +6841,43 @@ export function WorkspaceShell() {
           run: () => studentActionsRef.current.saveNoteNow(),
         },
         {
+          id: "live-read-reply",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "शिक्षक का ताज़ा उत्तर सुनें" : "Read Latest Teacher Reply",
+          shortcut: "Alt+R",
+          voicePhrase: isHi ? "शिक्षक का उत्तर" : "read reply",
+          description: isHi
+            ? "सूचना बंद करने के बाद भी शिक्षक का ताज़ा उत्तर सुनें"
+            : "Read the latest teacher reply aloud anytime during class",
+          run: () => studentActionsRef.current.readReply(),
+        },
+        {
+          id: "live-toggle-doubts",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "लाइव प्रश्न पैनल खोलें / बंद करें" : "Toggle Live Doubts Drawer",
+          shortcut: "Alt+D",
+          voicePhrase: isHi ? "मेरे प्रश्न" : "my doubts",
+          description: isHi
+            ? "सभी लाइव प्रश्न और शिक्षक के उत्तर देखें"
+            : "Open or close the live doubts and replies drawer",
+          run: () => {
+            classroomBarRef.current?.toggleDoubts();
+          },
+        },
+        {
+          id: "live-dismiss-reply",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "उत्तर सूचना या प्रश्न पैनल बंद करें" : "Dismiss Reply Notice / Close Doubts",
+          shortcut: "Escape",
+          voicePhrase: isHi ? "सूचना बंद" : "dismiss reply",
+          description: isHi
+            ? "शिक्षक उत्तर बैनर या प्रश्न पैनल बंद करें"
+            : "Dismiss the reply toast or close the live doubts drawer",
+          run: () => {
+            classroomBarRef.current?.handleEscape();
+          },
+        },
+        {
           id: "live-open-quiz",
           group: isHi ? "लाइव कक्षा" : "Live Classroom",
           label: isHi ? "लाइव शिक्षक क्विज़ खोलें" : "Open Pushed Live Quiz",
@@ -6485,15 +6898,28 @@ export function WorkspaceShell() {
       );
     } else {
       // Keep core live-class keywords discoverable from anywhere
-      list.push({
-        id: "live-raise-hand-hint",
-        group: isHi ? "लाइव कक्षा" : "Live Classroom",
-        label: isHi ? "हाथ उठाएँ (लाइव कक्षा में उपलब्ध)" : "Raise / Lower Hand (Live Class)",
-        shortcut: "Alt+H",
-        voicePhrase: isHi ? "हाथ उठाओ" : "raise hand",
-        description: isHi ? "लाइव कक्षा में शामिल होने के बाद सक्रिय" : "Active while joined in a live class",
-        run: () => studentActionsRef.current.raiseHand(),
-      });
+      list.push(
+        {
+          id: "live-join-any-screen",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "किसी भी स्क्रीन से लाइव कक्षा से जुड़ें" : "Join Live Class from Any Screen",
+          shortcut: "Alt+J",
+          voicePhrase: isHi ? "लाइव क्लास" : "join live class",
+          description: isHi
+            ? "पुस्तकालय या रीडर से चल रही लाइव कक्षा से जुड़ें"
+            : "Jump directly into a live class from Library or Reader",
+          run: () => studentActionsRef.current.joinBgLiveClass(),
+        },
+        {
+          id: "live-raise-hand-hint",
+          group: isHi ? "लाइव कक्षा" : "Live Classroom",
+          label: isHi ? "हाथ उठाएँ (लाइव कक्षा में उपलब्ध)" : "Raise / Lower Hand (Live Class)",
+          shortcut: "Alt+H",
+          voicePhrase: isHi ? "हाथ उठाओ" : "raise hand",
+          description: isHi ? "लाइव कक्षा में शामिल होने के बाद सक्रिय" : "Active while joined in a live class",
+          run: () => studentActionsRef.current.raiseHand(),
+        }
+      );
     }
 
     return list;
@@ -6584,6 +7010,7 @@ export function WorkspaceShell() {
   const classroomStudentBarEl =
     classroom.role === "student" && classroom.roomCode ? (
       <ClassroomStudentBar
+        ref={classroomBarRef}
         roomCode={classroom.roomCode}
         lang={lang}
         connectionStatus={classroom.connectionStatus}
@@ -6601,11 +7028,9 @@ export function WorkspaceShell() {
         onUnlockAudio={() => void classroomAudio.unlockAudio()}
         remoteAudioActive={classroomAudio.remoteAudioActive || classroomAudio.teacherSpeaking}
         connectionState={classroomAudio.connectionState}
-        onToggleRaiseHand={() => classroom.toggleRaiseHand()}
-        onToggleMic={() => void classroomAudio.toggleMic()}
-        onToggleTeacherMute={() =>
-          classroomAudio.setTeacherMutedLocally(!classroomAudio.teacherMutedLocally)
-        }
+        onToggleRaiseHand={() => studentActionsRef.current.raiseHand()}
+        onToggleMic={() => studentActionsRef.current.toggleMic()}
+        onToggleTeacherMute={() => studentActionsRef.current.toggleTeacherMute()}
         onClearAudioError={classroomAudio.clearAudioError}
         autoRecordNotes={notesRecorder.autoRecordEnabled}
         isRecordingNotes={notesRecorder.isRecording}
@@ -6613,14 +7038,13 @@ export function WorkspaceShell() {
         recordingElapsedSec={notesRecorder.recordingElapsedSec}
         notesStatus={notesRecorder.lastSavedStatus}
         notesSaveResult={notesRecorder.lastSaveResult}
-        onToggleAutoRecordNotes={() =>
-          notesRecorder.setAutoRecordEnabled(!notesRecorder.autoRecordEnabled)
-        }
-        onSaveNoteNow={() => void notesRecorder.saveNoteNow()}
+        onToggleAutoRecordNotes={() => studentActionsRef.current.toggleAutoNotes()}
+        onSaveNoteNow={() => studentActionsRef.current.saveNoteNow()}
         liveDoubts={classroom.liveDoubts}
         onSpeakText={speakAnnouncement}
-        onToggleFollowing={classroom.toggleStudentFollowing}
-        onRequestRepeat={classroom.requestRepeat}
+        screenReaderMode={visionSettings.screenReaderMode}
+        onToggleFollowing={() => studentActionsRef.current.toggleFollow()}
+        onRequestRepeat={() => studentActionsRef.current.requestRepeat()}
         onOpenPushedQuiz={classroom.openActivePushedQuiz}
         onLeaveRoom={handleLeaveRoomAndReturn}
         compactMode={editionInfo.edition === "student"}

@@ -769,16 +769,10 @@ export function useClassroomSync({
             );
           });
           if (roleRef.current === "student") {
-            const replyPreview = (msg.doubt?.reply_text ?? fallbackReply ?? "").trim();
-            const note = replyPreview
-              ? isHi
-                ? `शिक्षक ने उत्तर दिया: ${replyPreview}`
-                : `Teacher answered: ${replyPreview}`
-              : isHi
-                ? "शिक्षक ने आपके प्रश्न को उत्तरित चिह्नित किया।"
-                : "Teacher answered your live doubt.";
+            const note = isHi
+              ? "शिक्षक का उत्तर आया। Alt+R दबाएँ।"
+              : "Teacher replied. Press Alt+R.";
             setStudentLiveAnnouncement(note);
-            onNoticeRef.current?.(note);
           }
           break;
         }

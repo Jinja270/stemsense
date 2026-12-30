@@ -17,10 +17,19 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { announceToScreenReader } from "@/components/SrAnnouncer";
 import type { ClassroomConnectionStatus } from "@/components/ClassroomModal";
+import { playEarcon } from "@/lib/audioCues";
 import type { LiveDoubtItem } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
+
+export interface ClassroomStudentBarHandle {
+  readLatestReply: () => boolean;
+  toggleDoubts: () => boolean;
+  dismissReplyBanner: () => boolean;
+  handleEscape: () => boolean;
+}
 
 interface ClassroomStudentBarProps {
   roomCode: string;
@@ -58,6 +67,7 @@ interface ClassroomStudentBarProps {
   onSaveNoteNow?: () => void;
   liveDoubts?: LiveDoubtItem[];
   onSpeakText?: (text: string) => void;
+  screenReaderMode?: boolean;
   compactMode?: boolean;
 }
 
@@ -68,62 +78,204 @@ function formatRecordingDuration(totalSec: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-export function ClassroomStudentBar({
-  roomCode,
-  lang,
-  connectionStatus,
-  following,
-  hasBufferedUpdate,
-  hasActiveQuiz,
-  liveAnnouncement,
-  onToggleFollowing,
-  onRequestRepeat,
-  onOpenPushedQuiz,
-  onLeaveRoom,
-  handRaised = false,
-  micAllowed = false,
-  micOn = false,
-  teacherMutedLocally = false,
-  activeSectionTitle = null,
-  audioError = null,
-  onToggleRaiseHand,
-  onToggleMic,
-  onToggleTeacherMute,
-  onClearAudioError,
-  audioBlocked = false,
-  onUnlockAudio,
-  remoteAudioActive = false,
-  connectionState = null,
-  autoRecordNotes = false,
-  isRecordingNotes = false,
-  notesSaving = false,
-  recordingElapsedSec = 0,
-  notesStatus = "",
-  notesSaveResult = null,
-  onToggleAutoRecordNotes,
-  onSaveNoteNow,
-  liveDoubts = [],
-  onSpeakText,
-  compactMode = false,
-}: ClassroomStudentBarProps) {
+export const ClassroomStudentBar = forwardRef<
+  ClassroomStudentBarHandle,
+  ClassroomStudentBarProps
+>(function ClassroomStudentBar(
+  {
+    roomCode,
+    lang,
+    connectionStatus,
+    following,
+    hasBufferedUpdate,
+    hasActiveQuiz,
+    liveAnnouncement,
+    onToggleFollowing,
+    onRequestRepeat,
+    onOpenPushedQuiz,
+    onLeaveRoom,
+    handRaised = false,
+    micAllowed = false,
+    micOn = false,
+    teacherMutedLocally = false,
+    activeSectionTitle = null,
+    audioError = null,
+    onToggleRaiseHand,
+    onToggleMic,
+    onToggleTeacherMute,
+    onClearAudioError,
+    audioBlocked = false,
+    onUnlockAudio,
+    remoteAudioActive = false,
+    connectionState = null,
+    autoRecordNotes = false,
+    isRecordingNotes = false,
+    notesSaving = false,
+    recordingElapsedSec = 0,
+    notesStatus = "",
+    notesSaveResult = null,
+    onToggleAutoRecordNotes,
+    onSaveNoteNow,
+    liveDoubts = [],
+    onSpeakText,
+    screenReaderMode = false,
+    compactMode = false,
+  },
+  ref
+) {
   const isHi = lang === "hi";
   const [repeatSent, setRepeatSent] = useState(false);
   const [doubtsOpen, setDoubtsOpen] = useState(false);
   const [latestReplyToast, setLatestReplyToast] = useState<LiveDoubtItem | null>(null);
   const seenAnsweredKeysRef = useRef<Set<string>>(new Set());
+  const latestAnsweredRef = useRef<LiveDoubtItem | null>(null);
+  const doubtsTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const doubtsPanelRef = useRef<HTMLDivElement | null>(null);
+  const prevFocusBeforeDoubtsRef = useRef<HTMLElement | null>(null);
+  const prevDoubtsOpenRef = useRef(false);
 
   const answeredDoubtsCount = liveDoubts.filter((d) => d.status === "answered").length;
 
   useEffect(() => {
+    let newestAnswered: LiveDoubtItem | null = null;
     for (const d of liveDoubts) {
       if (d.status !== "answered") continue;
+      latestAnsweredRef.current = d;
       const key = `${d.id}:${d.reply_text ?? ""}`;
       if (!seenAnsweredKeysRef.current.has(key)) {
         seenAnsweredKeysRef.current.add(key);
-        setLatestReplyToast(d);
+        newestAnswered = d;
       }
     }
-  }, [liveDoubts]);
+    if (newestAnswered) {
+      setLatestReplyToast(newestAnswered);
+      playEarcon("teacherReply");
+      const alertMsg = isHi
+        ? "शिक्षक का उत्तर आया। Alt+R दबाएँ।"
+        : "Teacher replied. Press Alt+R.";
+      announceToScreenReader(alertMsg, "assertive");
+      if (!screenReaderMode && onSpeakText) {
+        onSpeakText(alertMsg);
+      }
+    }
+  }, [isHi, liveDoubts, onSpeakText, screenReaderMode]);
+
+  useEffect(() => {
+    const wasOpen = prevDoubtsOpenRef.current;
+    prevDoubtsOpenRef.current = doubtsOpen;
+    if (!wasOpen && doubtsOpen) {
+      const timer = window.setTimeout(() => {
+        const panel = doubtsPanelRef.current;
+        if (!panel) return;
+        const firstInteractive =
+          panel.querySelector<HTMLElement>("li button") ||
+          panel.querySelector<HTMLElement>("li [tabindex='0']") ||
+          panel.querySelector<HTMLElement>("li") ||
+          panel.querySelector<HTMLElement>("button");
+        if (firstInteractive) {
+          if (firstInteractive.tagName === "LI" && !firstInteractive.hasAttribute("tabindex")) {
+            firstInteractive.setAttribute("tabindex", "-1");
+          }
+          firstInteractive.focus({ preventScroll: true });
+        }
+      }, 20);
+      return () => window.clearTimeout(timer);
+    }
+    if (wasOpen && !doubtsOpen) {
+      const target =
+        prevFocusBeforeDoubtsRef.current &&
+        document.body.contains(prevFocusBeforeDoubtsRef.current)
+          ? prevFocusBeforeDoubtsRef.current
+          : doubtsTriggerBtnRef.current;
+      prevFocusBeforeDoubtsRef.current = null;
+      if (target) {
+        window.setTimeout(() => target.focus({ preventScroll: true }), 0);
+      }
+    }
+  }, [doubtsOpen]);
+
+  const toggleDoubtsPanel = useCallback(() => {
+    setDoubtsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        const active = document.activeElement;
+        prevFocusBeforeDoubtsRef.current =
+          active instanceof HTMLElement && active !== document.body ? active : null;
+        playEarcon("toggleOn");
+      } else {
+        playEarcon("toggleOff");
+      }
+      return next;
+    });
+    return true;
+  }, []);
+
+  const readLatestReply = useCallback(() => {
+    const answeredList = liveDoubts.filter((d) => d.status === "answered");
+    const target =
+      latestReplyToast ??
+      latestAnsweredRef.current ??
+      (answeredList.length > 0 ? answeredList[answeredList.length - 1] : null);
+    if (!target) {
+      playEarcon("toggleOff");
+      announceToScreenReader(
+        isHi ? "अभी शिक्षक का कोई उत्तर नहीं है।" : "No teacher reply yet.",
+        "polite"
+      );
+      return false;
+    }
+    const text = target.reply_text?.trim()
+      ? target.reply_text.trim()
+      : isHi
+        ? "शिक्षक ने इसे उत्तरित चिह्नित किया।"
+        : "Marked as answered by teacher.";
+    if (onSpeakText) {
+      onSpeakText(text);
+    } else {
+      announceToScreenReader(text, "polite");
+    }
+    return true;
+  }, [isHi, latestReplyToast, liveDoubts, onSpeakText]);
+
+  const dismissReplyBanner = useCallback(() => {
+    if (!latestReplyToast) return false;
+    setLatestReplyToast(null);
+    playEarcon("toggleOff");
+    announceToScreenReader(
+      isHi ? "उत्तर सूचना बंद की गई।" : "Reply notice dismissed.",
+      "polite"
+    );
+    return true;
+  }, [isHi, latestReplyToast]);
+
+  const handleEscape = useCallback(() => {
+    if (doubtsOpen) {
+      setDoubtsOpen(false);
+      playEarcon("toggleOff");
+      return true;
+    }
+    if (latestReplyToast) {
+      setLatestReplyToast(null);
+      playEarcon("toggleOff");
+      announceToScreenReader(
+        isHi ? "उत्तर सूचना बंद की गई।" : "Reply notice dismissed.",
+        "polite"
+      );
+      return true;
+    }
+    return false;
+  }, [doubtsOpen, isHi, latestReplyToast]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      readLatestReply,
+      toggleDoubts: toggleDoubtsPanel,
+      dismissReplyBanner,
+      handleEscape,
+    }),
+    [dismissReplyBanner, handleEscape, readLatestReply, toggleDoubtsPanel]
+  );
 
   const handleRepeat = () => {
     onRequestRepeat();
@@ -472,9 +624,16 @@ export function ClassroomStudentBar({
 
           {liveDoubts.length > 0 && (
             <button
+              ref={doubtsTriggerBtnRef}
               type="button"
-              onClick={() => setDoubtsOpen((prev) => !prev)}
+              onClick={toggleDoubtsPanel}
               aria-expanded={doubtsOpen}
+              aria-keyshortcuts="Alt+D"
+              title={
+                isHi
+                  ? "लाइव प्रश्न पैनल खोलें या बंद करें (Alt+D)"
+                  : "Toggle live doubts drawer (Alt+D)"
+              }
               className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 answeredDoubtsCount > 0
                   ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]"
@@ -506,8 +665,8 @@ export function ClassroomStudentBar({
       </div>
 
       {latestReplyToast && !doubtsOpen && (
-        <output
-          aria-live="assertive"
+        <section
+          aria-label={isHi ? "शिक्षक का नया उत्तर" : "New teacher reply"}
           className="max-w-[1600px] mx-auto mt-1.5 px-3 py-2 lms-surface border-[1.5px] border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs flex flex-wrap items-center justify-between gap-2"
         >
           <div className="flex items-start gap-2 min-w-0 flex-1">
@@ -530,34 +689,49 @@ export function ClassroomStudentBar({
             {latestReplyToast.reply_text?.trim() && onSpeakText && (
               <button
                 type="button"
+                aria-keyshortcuts="Alt+R"
                 onClick={() => onSpeakText(latestReplyToast.reply_text!)}
                 className="min-h-7 px-2.5 lms-control border border-[var(--border-strong)] bg-[var(--accent-soft)] text-[var(--ink-primary)] text-xs font-bold inline-flex items-center gap-1"
               >
                 <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{isHi ? "सुनें" : "Read Aloud"}</span>
+                <span>{isHi ? "सुनें (Alt+R)" : "Read Aloud (Alt+R)"}</span>
               </button>
             )}
             <button
               type="button"
-              onClick={() => setDoubtsOpen(true)}
+              aria-keyshortcuts="Alt+D"
+              onClick={() => {
+                const active = document.activeElement;
+                prevFocusBeforeDoubtsRef.current =
+                  active instanceof HTMLElement && active !== document.body ? active : null;
+                setDoubtsOpen(true);
+                playEarcon("toggleOn");
+              }}
               className="min-h-7 px-2.5 lms-control border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold"
             >
-              {isHi ? "सभी देखें" : "View All"}
+              {isHi ? "सभी देखें (Alt+D)" : "View All (Alt+D)"}
             </button>
             <button
               type="button"
-              onClick={() => setLatestReplyToast(null)}
-              aria-label={isHi ? "उत्तर सूचना बंद करें" : "Dismiss reply notice"}
+              aria-keyshortcuts="Escape"
+              onClick={() => {
+                setLatestReplyToast(null);
+                playEarcon("toggleOff");
+              }}
+              aria-label={isHi ? "उत्तर सूचना बंद करें (Escape)" : "Dismiss reply notice (Escape)"}
               className="min-w-7 min-h-7 inline-flex items-center justify-center lms-control border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
-        </output>
+        </section>
       )}
 
       {doubtsOpen && (
-        <div className="max-w-[1600px] mx-auto mt-2 p-3 lms-card bg-[var(--bg-surface)] space-y-2">
+        <div
+          ref={doubtsPanelRef}
+          className="max-w-[1600px] mx-auto mt-2 p-3 lms-card bg-[var(--bg-surface)] space-y-2"
+        >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-bold mono-data uppercase">
               {isHi
@@ -566,7 +740,11 @@ export function ClassroomStudentBar({
             </h3>
             <button
               type="button"
-              onClick={() => setDoubtsOpen(false)}
+              aria-keyshortcuts="Escape"
+              onClick={() => {
+                setDoubtsOpen(false);
+                playEarcon("toggleOff");
+              }}
               aria-label={isHi ? "प्रश्न पैनल बंद करें" : "Close live doubts drawer"}
               className="p-0.5"
             >
@@ -656,4 +834,4 @@ export function ClassroomStudentBar({
       </output>
     </section>
   );
-}
+});

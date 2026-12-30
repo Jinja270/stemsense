@@ -11,7 +11,12 @@ export type EarconKind =
   | "askOpen"
   | "askClose"
   | "correct"
-  | "wrong";
+  | "wrong"
+  | "toggleOn"
+  | "toggleOff"
+  | "classLive"
+  | "teacherReply"
+  | "quizAlert";
 
 let sharedCtx: AudioContext | null = null;
 let cuesEnabled = true;
@@ -127,6 +132,27 @@ export function playEarcon(kind: EarconKind, pan = 0): void {
       case "wrong":
         playTone(ctx, 293.66, 0, 0.16, 0.07, "sawtooth");
         playTone(ctx, 246.94, 0.14, 0.24, 0.065, "triangle");
+        break;
+      case "toggleOn":
+        playTone(ctx, 523.25, 0, 0.055, 0.055, "sine");
+        playTone(ctx, 659.25, 0.05, 0.075, 0.06, "sine");
+        break;
+      case "toggleOff":
+        playTone(ctx, 587.33, 0, 0.055, 0.055, "sine");
+        playTone(ctx, 415.3, 0.05, 0.075, 0.055, "sine");
+        break;
+      case "classLive":
+        playTone(ctx, 523.25, 0, 0.06, 0.06, "triangle");
+        playTone(ctx, 659.25, 0.055, 0.06, 0.065, "triangle");
+        playTone(ctx, 783.99, 0.11, 0.1, 0.07, "sine");
+        break;
+      case "teacherReply":
+        playTone(ctx, 587.33, 0, 0.08, 0.055, "sine");
+        playTone(ctx, 880, 0.075, 0.13, 0.055, "sine");
+        break;
+      case "quizAlert":
+        playTone(ctx, 659.25, 0, 0.06, 0.065, "triangle");
+        playTone(ctx, 783.99, 0.065, 0.11, 0.07, "triangle");
         break;
     }
   } catch {

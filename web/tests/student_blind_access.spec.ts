@@ -325,6 +325,13 @@ test.describe("parseVoiceCommand EN & HI coverage (zero false positives)", () =>
     ["फिर से बताएं", { type: "request_repeat" }],
     ["open live quiz", { type: "open_pushed_quiz" }],
     ["लाइव क्विज़", { type: "open_pushed_quiz" }],
+    ["read reply", { type: "read_reply" }],
+    ["teacher reply", { type: "read_reply" }],
+    ["what did the teacher say", { type: "read_reply" }],
+    ["शिक्षक का उत्तर", { type: "read_reply" }],
+    ["dismiss reply", { type: "dismiss_reply" }],
+    ["close reply", { type: "dismiss_reply" }],
+    ["सूचना बंद", { type: "dismiss_reply" }],
     ["leave class", { type: "leave_class" }],
     ["कक्षा छोड़ें", { type: "leave_class" }],
 
@@ -461,8 +468,9 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
     await expect(askDialog).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(askDialog).toHaveCount(0);
-    const afterAskFocus = await page.evaluate(() => document.activeElement?.tagName ?? "");
-    expect(["BUTTON", "MAIN", "A", "INPUT"]).toContain(afterAskFocus);
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName ?? ""))
+      .toMatch(/^(BUTTON|MAIN|A|INPUT|H3)$/);
 
     // J focuses #student-class-code (no active live class)
     await page.keyboard.press("j");
@@ -730,5 +738,225 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
     assertCleanErrors(errors, "StudentHome WCAG 2.2 AA matrix");
+  });
+
+  test("Quiet-by-default live alerts, Auto-Join persistence, Alt+R/Alt+D/Escape, and Alt+Q", async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    let roomIsLive = false;
+    let wsSend: ((data: string) => void) | null = null;
+
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        "stemsense.enrolled_class.v1",
+        JSON.stringify({ id: "cls-phy", name: "Physics 12", code: "PHY12A" }),
+      );
+      const spoken: string[] = [];
+      (window as unknown as { __spokenTexts?: string[] }).__spokenTexts = spoken;
+      const mockSynth = {
+        speaking: false,
+        pending: false,
+        paused: false,
+        onvoiceschanged: null as (() => void) | null,
+        getVoices: () => [],
+        cancel: () => {
+          mockSynth.speaking = false;
+        },
+        pause: () => {
+          mockSynth.paused = true;
+        },
+        resume: () => {
+          mockSynth.paused = false;
+        },
+        speak: (utter: { text?: string; onstart?: () => void; onend?: () => void }) => {
+          if (utter.text) spoken.push(utter.text);
+          mockSynth.speaking = true;
+          setTimeout(() => {
+            utter.onstart?.();
+            setTimeout(() => {
+              mockSynth.speaking = false;
+              utter.onend?.();
+            }, 15);
+          }, 5);
+        },
+      };
+      Object.defineProperty(window, "speechSynthesis", { value: mockSynth, configurable: true });
+    });
+
+    await page.route("**/api/v1/classes/by-code/PHY12A", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: "cls-phy",
+          name: "Physics 12",
+          code: "PHY12A",
+          active_room_code: roomIsLive ? "4821" : null,
+        }),
+      });
+    });
+
+    await page.route("**/api/rooms/4821", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "4821",
+          exists: true,
+          state: { doc_id: "demo", page_number: 1, updated_at: new Date().toISOString() },
+          tally: { student_count: 1, repeat_requests: 0, quiz_answered_count: 0, quiz_correct_count: 0 },
+        }),
+      });
+    });
+
+    await page.routeWebSocket(/\/ws\/rooms\/4821/, (ws) => {
+      wsSend = (data: string) => ws.send(data);
+      ws.send(
+        JSON.stringify({
+          type: "welcome",
+          peer_id: "stu-1",
+          session_id: "sess-1",
+          room_code: "4821",
+          role: "student",
+          state: { doc_id: "demo", page_number: 1, updated_at: new Date().toISOString() },
+          participants: [{ peer_id: "stu-1", role: "student", display_name: "Asha", hand_raised: false, mic_allowed: false, mic_on: false }],
+          live_doubts: [],
+        }),
+      );
+      ws.onMessage(() => {});
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/?edition=student", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: /^Join a Class$/i })).toBeVisible();
+
+    // Auto-Join toggle defaults to false and persists in localStorage
+    const autoJoinCheckbox = page.getByRole("checkbox", { name: /Auto-join live classes/i });
+    await expect(autoJoinCheckbox).not.toBeChecked();
+    await autoJoinCheckbox.check();
+    await expect(autoJoinCheckbox).toBeChecked();
+    expect(await page.evaluate(() => window.localStorage.getItem("stemsense_auto_join_live"))).toBe("true");
+    await autoJoinCheckbox.uncheck();
+    await expect(autoJoinCheckbox).not.toBeChecked();
+    expect(await page.evaluate(() => window.localStorage.getItem("stemsense_auto_join_live"))).toBe("false");
+
+    // Trigger live class -> concise "Physics 12 live. Press J." alert, then bare J joins with zero clicks
+    roomIsLive = true;
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? []),
+        { timeout: 6_000 },
+      )
+      .toContainEqual(expect.stringMatching(/Physics 12 live\. Press J\./i));
+
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("j");
+    await expect(page.getByRole("region", { name: /Classroom Sync status.*4821/i })).toBeVisible({
+      timeout: 8_000,
+    });
+
+    // Clear spoken log before testing doubt reply (mutate in-place so mockSynth closure stays linked)
+    await page.evaluate(() => {
+      const arr = (window as unknown as { __spokenTexts?: string[] }).__spokenTexts;
+      if (arr) arr.length = 0;
+    });
+
+    // Teacher replies to doubt -> short cue ONLY, NO auto-reading the full reply text
+    const fullReply = "Refraction bends light toward the normal when entering a denser medium.";
+    await expect.poll(() => Boolean(wsSend)).toBe(true);
+    wsSend!(
+      JSON.stringify({
+        type: "live_doubt_resolved",
+        doubt_id: "d-101",
+        reply_text: fullReply,
+        doubt: {
+          id: "d-101",
+          class_id: "cls-phy",
+          room_code: "4821",
+          student_name: "Asha",
+          question_text: "Why does light bend in glass?",
+          status: "answered",
+          reply_text: fullReply,
+          created_at: new Date().toISOString(),
+        },
+      }),
+    );
+
+    const bar = page.getByRole("region", { name: /Classroom Sync status.*4821/i });
+    await expect(bar.getByRole("button", { name: /Read Aloud \(Alt\+R\)/i })).toBeVisible();
+    await expect(bar.getByRole("button", { name: /View All \(Alt\+D\)/i })).toBeVisible();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? []),
+      )
+      .toContainEqual(expect.stringMatching(/Teacher replied\. Press Alt\+R\./i));
+
+    const spokenAfterAlert = await page.evaluate(
+      () => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? [],
+    );
+    expect(spokenAfterAlert.some((t) => t.includes("Refraction bends light"))).toBe(false);
+
+    // Alt+R explicitly reads the full reply aloud
+    await page.keyboard.press("Alt+R");
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? []),
+      )
+      .toContainEqual(expect.stringContaining("Refraction bends light"));
+
+    // Alt+D opens and focuses inside the Live Doubts drawer
+    await page.keyboard.press("Alt+D");
+    await expect(bar.getByRole("heading", { name: /Live Doubts & Teacher Replies/i })).toBeVisible();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const el = document.activeElement;
+          return Boolean(el && el.closest("ul"));
+        }),
+      )
+      .toBe(true);
+
+    // Escape #1 closes Doubts drawer; Escape #2 dismisses reply banner
+    await page.keyboard.press("Escape");
+    await expect(bar.getByRole("heading", { name: /Live Doubts & Teacher Replies/i })).toHaveCount(0);
+    await expect(bar.getByRole("button", { name: /Read Aloud \(Alt\+R\)/i })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bar.getByRole("button", { name: /Read Aloud \(Alt\+R\)/i })).toHaveCount(0);
+
+    // Switch to Exploring Independently (Alt+F) so pushed quiz stays closed until Alt+Q
+    await page.keyboard.press("Alt+F");
+    await page.evaluate(() => {
+      const arr = (window as unknown as { __spokenTexts?: string[] }).__spokenTexts;
+      if (arr) arr.length = 0;
+    });
+    wsSend!(
+      JSON.stringify({
+        type: "quiz_pushed",
+        quiz: {
+          id: "q-901",
+          title: "Optics Check",
+          question: "Which wave phenomenon proves light is a transverse wave?",
+          options: ["Polarization", "Reflection", "Refraction", "Dispersion"],
+          correct_index: 0,
+          explanation: "Only transverse waves can be polarized.",
+          pushed_at: new Date().toISOString(),
+        },
+      }),
+    );
+
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? []),
+      )
+      .toContainEqual(expect.stringMatching(/Quiz started\. Press Alt\+Q\./i));
+
+    // Alt+Q opens the pushed quiz dialog
+    await page.keyboard.press("Alt+Q");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("dialog")).toContainText(/Polarization/i);
+    await page.keyboard.press("Escape");
+
+    assertCleanErrors(errors, "Quiet-by-default live alerts");
   });
 });
