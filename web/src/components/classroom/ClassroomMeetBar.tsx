@@ -25,6 +25,7 @@ interface ClassroomMeetBarProps {
   activeSectionTitle: string | null;
   participants: ParticipantInfo[];
   liveDoubts: LiveDoubtItem[];
+  placement?: "top" | "bottom";
   onToggleMic: () => void;
   onClearAudioError: () => void;
   onGrantMic: (peerId: string) => void;
@@ -42,6 +43,7 @@ export function ClassroomMeetBar({
   activeSectionTitle,
   participants,
   liveDoubts,
+  placement = "top",
   onToggleMic,
   onClearAudioError,
   onGrantMic,
@@ -50,6 +52,7 @@ export function ClassroomMeetBar({
   onEndRoom,
 }: ClassroomMeetBarProps) {
   const isHi = lang === "hi";
+  const isBottom = placement === "bottom";
   const [drawer, setDrawer] = useState<"none" | "participants" | "doubts">("none");
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
@@ -57,88 +60,179 @@ export function ClassroomMeetBar({
   const raisedHandsCount = students.filter((s) => s.hand_raised).length;
   const openDoubts = liveDoubts.filter((d) => d.status === "open");
 
+  const drawerClass = isBottom
+    ? "absolute bottom-full left-0 right-0 z-50 mx-auto max-w-[1600px] mb-2 max-h-[50vh] overflow-y-auto shadow-lg"
+    : "max-w-[1600px] mx-auto mt-2";
+
   return (
     <section
       aria-label={isHi ? `शिक्षक लाइव कक्षा नियंत्रण — कमरा ${roomCode}` : `Teacher live class controls — Room ${roomCode}`}
-      className="shrink-0 w-full border-b-[1.5px] border-[var(--border-strong)] bg-[var(--bg-chrome)] text-[var(--ink-primary)] px-3 sm:px-5 py-2"
+      className={`relative shrink-0 w-full bg-[var(--bg-chrome)] text-[var(--ink-primary)] ${
+        isBottom
+          ? "border-t-2 border-[var(--border-strong)] px-3 sm:px-6 py-3"
+          : "border-b-[1.5px] border-[var(--border-strong)] px-3 sm:px-5 py-2"
+      }`}
     >
-      <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2 min-w-0">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="lms-pill px-2.5 py-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-            <Radio className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
-            <span>{isHi ? `कमरा ${roomCode}` : `Room ${roomCode}`}</span>
-          </span>
-
-          {activeSectionTitle && (
-            <span className="lms-pill px-2.5 py-1 bg-[var(--accent-soft)] border border-[var(--accent)] text-xs font-semibold truncate max-w-[220px]">
-              {activeSectionTitle}
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleMic}
-            aria-pressed={micOn}
-            className={`min-h-8 px-2.5 py-1 lms-control border text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              micOn
-                ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-            }`}
-          >
-            {micOn ? <Mic className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> : <MicOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
-            <span>{micOn ? (isHi ? "माइक चालू" : "Mic On") : isHi ? "माइक म्यूट" : "Mic Muted"}</span>
-            {micOn && audioLevel > 0.08 && (
-              <span
-                aria-hidden="true"
-                className="inline-block w-2 h-2 rounded-full bg-[var(--accent-ink)] shrink-0"
-              />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDrawer((prev) => (prev === "participants" ? "none" : "participants"))}
-            aria-expanded={drawer === "participants"}
-            className="min-h-8 px-2.5 py-1 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold mono-data inline-flex items-center gap-1.5 hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
-          >
-            <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{students.length}</span>
-            <span className="sr-only">{isHi ? " प्रतिभागी" : " Participants"}</span>
-            {raisedHandsCount > 0 && (
-              <span className="lms-pill px-1.5 py-0.5 text-[10px] bg-[var(--warn-bg)] text-[var(--warn-ink)] border border-[var(--warn-border)] inline-flex items-center gap-0.5">
-                <Hand className="w-2.5 h-2.5" aria-hidden="true" />
-                {raisedHandsCount}
-                <span className="sr-only">{isHi ? " ने हाथ उठाया" : " raised hand"}</span>
+      <div
+        className={`max-w-[1600px] mx-auto flex flex-wrap items-center min-w-0 ${
+          isBottom ? "justify-between gap-2.5 sm:gap-4" : "justify-between gap-2"
+        }`}
+      >
+        {isBottom ? (
+          <>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="lms-pill px-3 py-1.5 bg-[var(--bg-surface)] border-[1.5px] border-[var(--border-strong)] text-xs sm:text-sm font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                <Radio className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                <span>{isHi ? `कमरा ${roomCode}` : `Room ${roomCode}`}</span>
               </span>
-            )}
-          </button>
+              {activeSectionTitle && (
+                <span className="hidden md:inline-block lms-pill px-2.5 py-1 bg-[var(--accent-soft)] border border-[var(--accent)] text-xs font-semibold truncate max-w-[200px]">
+                  {activeSectionTitle}
+                </span>
+              )}
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setDrawer((prev) => (prev === "doubts" ? "none" : "doubts"))}
-            aria-expanded={drawer === "doubts"}
-            className="min-h-8 px-2.5 py-1 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold mono-data inline-flex items-center gap-1.5 hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
-          >
-            <MessageSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{isHi ? "प्रश्न" : "Doubts"}</span>
-            {openDoubts.length > 0 && (
-              <span className="lms-pill px-1.5 py-0.5 text-[10px] bg-[var(--accent)] text-[var(--accent-ink)]">
-                {openDoubts.length}
+            <button
+              type="button"
+              onClick={onToggleMic}
+              aria-pressed={micOn}
+              className={`min-h-10 px-4 py-1.5 lms-control border-[1.5px] text-xs sm:text-sm font-bold mono-data inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 ${
+                micOn
+                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+              }`}
+            >
+              {micOn ? <Mic className="w-4 h-4 shrink-0" aria-hidden="true" /> : <MicOff className="w-4 h-4 shrink-0" aria-hidden="true" />}
+              <span>{micOn ? (isHi ? "माइक चालू" : "Mic On") : isHi ? "माइक म्यूट" : "Mic Muted"}</span>
+              {micOn && audioLevel > 0.08 && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-2 h-2 rounded-full bg-[var(--accent-ink)] shrink-0"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDrawer((prev) => (prev === "participants" ? "none" : "participants"))}
+              aria-expanded={drawer === "participants"}
+              className="min-h-10 px-4 py-1.5 lms-control border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs sm:text-sm font-bold mono-data inline-flex items-center justify-center gap-2 hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
+            >
+              <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{isHi ? `छात्र (${students.length})` : `Students (${students.length})`}</span>
+              {raisedHandsCount > 0 && (
+                <span className="lms-pill px-1.5 py-0.5 text-[10px] bg-[var(--warn-bg)] text-[var(--warn-ink)] border border-[var(--warn-border)] inline-flex items-center gap-0.5">
+                  <Hand className="w-2.5 h-2.5" aria-hidden="true" />
+                  {raisedHandsCount}
+                  <span className="sr-only">{isHi ? " ने हाथ उठाया" : " raised hand"}</span>
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDrawer((prev) => (prev === "doubts" ? "none" : "doubts"))}
+              aria-expanded={drawer === "doubts"}
+              className="min-h-10 px-4 py-1.5 lms-control border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs sm:text-sm font-bold mono-data inline-flex items-center justify-center gap-2 hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
+            >
+              <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{isHi ? "प्रश्न" : "Doubts"}</span>
+              {openDoubts.length > 0 && (
+                <span className="lms-pill px-1.5 py-0.5 text-[10px] bg-[var(--accent)] text-[var(--accent-ink)]">
+                  {openDoubts.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onEndRoom}
+              className="min-h-10 px-4 py-1.5 lms-control border-[1.5px] border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs sm:text-sm font-bold mono-data inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{isHi ? "कक्षा समाप्त" : "End Class"}</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="lms-pill px-2.5 py-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                <Radio className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                <span>{isHi ? `कमरा ${roomCode}` : `Room ${roomCode}`}</span>
               </span>
-            )}
-          </button>
 
-          <button
-            type="button"
-            onClick={onEndRoom}
-            className="min-h-8 px-2.5 py-1 lms-control border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-          >
-            <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{isHi ? "कक्षा समाप्त" : "End Class"}</span>
-          </button>
-        </div>
+              {activeSectionTitle && (
+                <span className="lms-pill px-2.5 py-1 bg-[var(--accent-soft)] border border-[var(--accent)] text-xs font-semibold truncate max-w-[220px]">
+                  {activeSectionTitle}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onToggleMic}
+                aria-pressed={micOn}
+                className={`min-h-8 px-2.5 py-1 lms-control border text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  micOn
+                    ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                }`}
+              >
+                {micOn ? <Mic className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> : <MicOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                <span>{micOn ? (isHi ? "माइक चालू" : "Mic On") : isHi ? "माइक म्यूट" : "Mic Muted"}</span>
+                {micOn && audioLevel > 0.08 && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-2 h-2 rounded-full bg-[var(--accent-ink)] shrink-0"
+                  />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDrawer((prev) => (prev === "participants" ? "none" : "participants"))}
+                aria-expanded={drawer === "participants"}
+                className="min-h-8 px-2.5 py-1 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold mono-data inline-flex items-center gap-1.5 hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{students.length}</span>
+                <span className="sr-only">{isHi ? " प्रतिभागी" : " Participants"}</span>
+                {raisedHandsCount > 0 && (
+                  <span className="lms-pill px-1.5 py-0.5 text-[10px] bg-[var(--warn-bg)] text-[var(--warn-ink)] border border-[var(--warn-border)] inline-flex items-center gap-0.5">
+                    <Hand className="w-2.5 h-2.5" aria-hidden="true" />
+                    {raisedHandsCount}
+                    <span className="sr-only">{isHi ? " ने हाथ उठाया" : " raised hand"}</span>
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDrawer((prev) => (prev === "doubts" ? "none" : "doubts"))}
+                aria-expanded={drawer === "doubts"}
+                className="min-h-8 px-2.5 py-1 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold mono-data inline-flex items-center gap-1.5 hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
+              >
+                <MessageSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isHi ? "प्रश्न" : "Doubts"}</span>
+                {openDoubts.length > 0 && (
+                  <span className="lms-pill px-1.5 py-0.5 text-[10px] bg-[var(--accent)] text-[var(--accent-ink)]">
+                    {openDoubts.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onEndRoom}
+                className="min-h-8 px-2.5 py-1 lms-control border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isHi ? "कक्षा समाप्त" : "End Class"}</span>
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {audioError && (
@@ -154,7 +248,7 @@ export function ClassroomMeetBar({
       )}
 
       {drawer === "participants" && (
-        <div className="max-w-[1600px] mx-auto mt-2 p-3 lms-card bg-[var(--bg-surface)] space-y-2">
+        <div className={`${drawerClass} p-3 lms-card bg-[var(--bg-surface)] space-y-2`}>
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold mono-data uppercase">
               {isHi ? `जुड़े छात्र (${students.length})` : `Connected Students (${students.length})`}
@@ -209,7 +303,7 @@ export function ClassroomMeetBar({
       )}
 
       {drawer === "doubts" && (
-        <div className="max-w-[1600px] mx-auto mt-2 p-3 lms-card bg-[var(--bg-surface)] space-y-2">
+        <div className={`${drawerClass} p-3 lms-card bg-[var(--bg-surface)] space-y-2`}>
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold mono-data uppercase">
               {isHi ? `लाइव प्रश्न (${openDoubts.length} खुले)` : `Live Doubts (${openDoubts.length} open)`}
