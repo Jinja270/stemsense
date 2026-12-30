@@ -220,6 +220,32 @@ export function AskPageDialog({
   const effectiveHistoryKey = pageKey !== undefined ? pageKey : pageContext;
   const prevHistoryKeyRef = useRef(effectiveHistoryKey);
 
+  const triggerEscalateDoubt = useCallback(() => {
+    if (
+      !canEscalateToTeacher ||
+      !onEscalateDoubt ||
+      !lastQuestion ||
+      !answer ||
+      escalating ||
+      escalated
+    ) {
+      return;
+    }
+    setEscalating(true);
+    const sentMsg =
+      langRef.current === "hi"
+        ? "प्रश्न शिक्षक को भेजा गया।"
+        : "Doubt sent to teacher.";
+    void Promise.resolve(
+      onEscalateDoubt({ question: lastQuestion, aiAnswer: answer })
+    )
+      .then(() => {
+        setEscalated(true);
+        onSpeakTextRef.current(sentMsg);
+      })
+      .finally(() => setEscalating(false));
+  }, [canEscalateToTeacher, onEscalateDoubt, lastQuestion, answer, escalating, escalated]);
+
   const stopActiveMedia = useCallback((skipUpload: boolean) => {
     if (skipUpload) {
       skipUploadRef.current = true;
@@ -663,6 +689,17 @@ export function AskPageDialog({
             } else if ((e.code === "Digit3" || e.code === "Numpad3") && answer) {
               e.preventDefault();
               onSpeakText(answer);
+            } else if (
+              (e.code === "Digit4" || e.code === "Numpad4") &&
+              canEscalateToTeacher &&
+              onEscalateDoubt &&
+              lastQuestion &&
+              answer &&
+              !escalating &&
+              !escalated
+            ) {
+              e.preventDefault();
+              triggerEscalateDoubt();
             }
           }
         }}
@@ -899,22 +936,21 @@ export function AskPageDialog({
                       <button
                         type="button"
                         disabled={escalating}
-                        onClick={() => {
-                          setEscalating(true);
-                          void Promise.resolve(onEscalateDoubt({ question: lastQuestion, aiAnswer: answer }))
-                            .then(() => setEscalated(true))
-                            .finally(() => setEscalating(false));
-                        }}
+                        aria-keyshortcuts="4"
+                        onClick={triggerEscalateDoubt}
                         className="min-h-8 px-3 lms-control border border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent)] text-xs font-bold hover:bg-[var(--accent-soft)] disabled:opacity-60"
                       >
                         {escalating
                           ? lang === "hi"
                             ? "भेजा जा रहा है..."
                             : "Sending..."
-                          : escalateLabel ||
-                            (lang === "hi"
-                              ? "अस्पष्ट है? शिक्षक से पूछें"
-                              : "Still unclear? Raise Doubt to Teacher")}
+                          : escalateLabel
+                            ? escalateLabel.includes("(4)")
+                              ? escalateLabel
+                              : `${escalateLabel} (4)`
+                            : lang === "hi"
+                              ? "अस्पष्ट है? शिक्षक से पूछें (4)"
+                              : "Still unclear? Raise Doubt to Teacher (4)"}
                       </button>
                     )}
                   </div>
