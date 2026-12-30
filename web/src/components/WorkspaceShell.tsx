@@ -4353,6 +4353,20 @@ export function WorkspaceShell() {
         run: () => studentActionsRef.current.toggleScreenReaderMode(),
       },
       {
+        id: "toggle-auto-pause-diagrams",
+        group: lang === "hi" ? "पठन नियंत्रण" : "Reading",
+        label:
+          lang === "hi"
+            ? `आरेख विराम: ${autoPauseDiagrams ? "चालू" : "बंद"}`
+            : `Pause at Diagrams: ${autoPauseDiagrams ? "ON" : "OFF"}`,
+        shortcut: lang === "hi" ? "टॉगल" : "Toggle",
+        description:
+          lang === "hi"
+            ? "आरेख पर पहुँचकर स्वतः रुकें ताकि आप 1/2/3 कुंजियों से भाग सुन सकें"
+            : "Automatically pause at diagrams so you can explore explanation nodes with 1/2/3 keys",
+        run: () => setAutoPauseDiagrams((v) => !v),
+      },
+      {
         id: "export-study-pack",
         label:
           lang === "hi"
@@ -6493,6 +6507,7 @@ export function WorkspaceShell() {
       "toggle-reading-ruler",
       "open-pronunciation",
       "cycle-lens-style",
+      "toggle-auto-pause-diagrams",
     ]);
     return commands.filter((cmd) => !studentOnlyIds.has(cmd.id));
   }, [isTeacherEdition, studentCommands, commands]);
@@ -7086,59 +7101,65 @@ export function WorkspaceShell() {
         aria-label={lang === "hi" ? "रीडर शीर्ष पट्टी" : "Reader header"}
         className="relative z-40 shrink-0 min-h-14 lg:min-h-16 border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-3 sm:px-5 py-2"
       >
-        {/* Persistent Screen-Reader First toggle reachable immediately after the Skip Link */}
-        {!isTeacherEdition && (
-        <div className="max-w-[1600px] mx-auto mb-1.5 flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border-muted)]">
-          <button
-            type="button"
-            onClick={() => {
-              const next = !visionSettings.screenReaderMode;
-              updateVisionSetting({
-                screenReaderMode: next,
-                lensStyle: next ? "off" : visionSettings.lensStyle,
-                reducedMotion: next ? true : visionSettings.reducedMotion,
-              });
-              if (next) {
-                setMagnifierOpen(false);
-                magnifierOpenRef.current = false;
-              }
-              const msg = next
-                ? lang === "hi"
-                  ? "स्क्रीन-रीडर प्रथम मोड (NVDA / JAWS) चालू। शॉर्टकट अब Alt+Shift के साथ काम करेंगे और ऑटो-स्पीच बंद है।"
-                  : "Screen-Reader First mode (NVDA / JAWS) ON. Shortcuts now require Alt+Shift and auto-speech is off."
-                : lang === "hi"
-                  ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
-                  : "Screen-Reader First mode OFF. Single-key shortcuts enabled.";
-              setStatusMessage(msg);
-              announceToScreenReader(msg, "polite");
-            }}
-            aria-pressed={visionSettings.screenReaderMode}
-            className={`min-h-7 px-2.5 py-0.5 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1.5 transition-colors max-w-full text-left sm:whitespace-nowrap ${
-              visionSettings.screenReaderMode
-                ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-            }`}
-          >
-            <span>
+        {/* Active-only Screen-Reader First banner when ON (compact pill sits first in header DOM order when OFF) */}
+        {!isTeacherEdition && visionSettings.screenReaderMode && (
+          <div className="max-w-[1600px] mx-auto mb-1.5 flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border-muted)]">
+            <span className="text-[11px] font-bold mono-data text-[var(--accent)]">
               {lang === "hi"
-                ? `स्क्रीन-रीडर प्रथम (NVDA / JAWS): ${visionSettings.screenReaderMode ? "चालू" : "बंद"}`
-                : `Screen-Reader First (NVDA / JAWS): ${visionSettings.screenReaderMode ? "ON" : "OFF"}`}
+                ? "स्क्रीन-रीडर प्रथम (NVDA / JAWS) चालू · Alt+Shift शॉर्टकट · ऑटो-स्पीच बंद"
+                : "Screen-Reader First (NVDA / JAWS) active · Alt+Shift shortcuts · Auto-speech off"}
             </span>
-          </button>
-          <span className="hidden md:inline text-[11px] mono-data text-[var(--ink-secondary)]">
-            {visionSettings.screenReaderMode
-              ? lang === "hi"
-                ? "Alt+Shift शॉर्टकट · Alt+Shift+5 पढ़ें · ऑटो-स्पीच बंद"
-                : "Alt+Shift shortcuts · Alt+Shift+5 Play · Auto-speech off"
-              : lang === "hi"
-                ? "NVDA / JAWS के लिए चालू करें"
-                : "Enable for zero NVDA / JAWS Browse Mode collisions"}
-          </span>
-        </div>
+          </div>
         )}
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
-          {/* Brand Wordmark + Back to Library Escape Hatch + File Context (xl+ only) */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          {/* Compact SR-First toggle (first Tab stop after Skip Link!) + Brand Wordmark + Back Escape Hatch + Single Filename */}
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {!isTeacherEdition && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !visionSettings.screenReaderMode;
+                  updateVisionSetting({
+                    screenReaderMode: next,
+                    lensStyle: next ? "off" : visionSettings.lensStyle,
+                    reducedMotion: next ? true : visionSettings.reducedMotion,
+                  });
+                  if (next) {
+                    setMagnifierOpen(false);
+                    magnifierOpenRef.current = false;
+                  }
+                  const msg = next
+                    ? lang === "hi"
+                      ? "स्क्रीन-रीडर प्रथम मोड (NVDA / JAWS) चालू। शॉर्टकट अब Alt+Shift के साथ काम करेंगे और ऑटो-स्पीच बंद है।"
+                      : "Screen-Reader First mode (NVDA / JAWS) ON. Shortcuts now require Alt+Shift and auto-speech is off."
+                    : lang === "hi"
+                      ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
+                      : "Screen-Reader First mode OFF. Single-key shortcuts enabled.";
+                  setStatusMessage(msg);
+                  announceToScreenReader(msg, "polite");
+                }}
+                aria-pressed={visionSettings.screenReaderMode}
+                title={
+                  lang === "hi"
+                    ? "NVDA / JAWS के लिए Alt+Shift शॉर्टकट चालू करें"
+                    : "Enable Screen-Reader First mode (Alt+Shift shortcuts for NVDA / JAWS)"
+                }
+                className={`h-8 px-2.5 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                  visionSettings.screenReaderMode
+                    ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                }`}
+              >
+                <span className="sr-only">
+                  {lang === "hi" ? "स्क्रीन-रीडर प्रथम (NVDA / JAWS): " : "Screen-Reader First (NVDA / JAWS): "}
+                </span>
+                <span>
+                  {lang === "hi"
+                    ? `SR: ${visionSettings.screenReaderMode ? "चालू" : "बंद"}`
+                    : `SR First: ${visionSettings.screenReaderMode ? "ON" : "OFF"}`}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -7192,12 +7213,12 @@ export function WorkspaceShell() {
               <span>STEMSense</span>
             </h1>
             <span
-              className="hidden xl:inline-block h-5 w-px bg-[var(--border-muted)]"
+              className="hidden md:inline-block h-5 w-px bg-[var(--border-muted)]"
               aria-hidden="true"
             />
             <span
               lang="en"
-              className="hidden xl:inline-block mono-data text-xs font-bold px-2 py-1 border border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] truncate max-w-[220px] 2xl:max-w-[280px]"
+              className="hidden md:inline-block mono-data text-xs font-bold px-2 py-1 border border-[var(--border-muted)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] truncate max-w-[200px] lg:max-w-[260px]"
             >
               {(pendingDocTitle || doc.filename)
                 .replace(/\s*[-–—]\s*openstax-[a-z0-9-]+(?:\.pdf)?$/i, "")
@@ -7271,78 +7292,64 @@ export function WorkspaceShell() {
               </>
             )}
 
-            {/* Segmented Language Toggle */}
-            {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
-            <div
-              role="group"
-              aria-label={lang === "hi" ? "भाषा" : "Language"}
-              className="inline-flex border-[1.5px] border-[var(--border-strong)]"
-            >
+            {/* Single consolidated Voice (V) toggle promoted into top bar (Student & both modes) */}
+            {!isTeacherEdition && (
               <button
                 type="button"
-                lang="en"
-                aria-pressed={lang === "en"}
-                onClick={() => handleLanguageChange("en")}
-                className={`h-9 px-2.5 mono-data text-xs font-bold transition-colors ${
-                  lang === "en"
+                aria-pressed={voiceCmdsOn}
+                onClick={() => setVoiceCmdsOn((v) => !v)}
+                className={`h-9 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold whitespace-nowrap transition-colors ${
+                  voiceCmdsOn
                     ? "bg-[var(--accent)] text-[var(--accent-ink)]"
                     : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
                 }`}
               >
-                EN
+                <span>
+                  {lang === "hi"
+                    ? `वॉइस (V): ${voiceCmdsOn ? "चालू" : "बंद"}`
+                    : `Voice (V): ${voiceCmdsOn ? "ON" : "OFF"}`}
+                </span>
               </button>
-              <button
-                type="button"
-                lang="hi"
-                aria-pressed={lang === "hi"}
-                onClick={() => handleLanguageChange("hi")}
-                className={`h-9 px-2.5 text-xs font-bold border-l-[1.5px] border-[var(--border-strong)] transition-colors ${
-                  lang === "hi"
-                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                    : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                }`}
-              >
-                हिंदी
-              </button>
-            </div>
+            )}
 
-            {/* Extra utilities shown directly only on very wide screens (2xl+) outside live class; always available inside Menu (0) */}
+            {/* Single Consolidated Study & Voice Language Selector (preserves all 8 languages + shortcut 8) */}
+            <select
+              aria-label="Study & voice language"
+              value={studyLang}
+              onChange={(e) => {
+                const next = e.target.value as StudyLanguageCode;
+                stopPlayback(true);
+                studyLangRef.current = next;
+                setStudyLang(next);
+                try {
+                  window.localStorage.setItem("stemsense.study_lang.v1", next);
+                } catch {
+                  // ignore
+                }
+                if (next === "en" || next === "hi") {
+                  handleLanguageChange(next);
+                } else {
+                  const nextVoice = getDefaultVoice(next, voicesRef.current);
+                  voiceRef.current = nextVoice;
+                  setSelectedVoice(nextVoice);
+                }
+                e.currentTarget.blur();
+              }}
+              className="h-9 px-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs mono-data font-bold max-w-[140px] shrink-0"
+            >
+              <option value="en">English</option>
+              <option value="hi">हिन्दी (Hindi)</option>
+              <option value="ta">தமிழ் (Tamil)</option>
+              <option value="te">తెలుగు (Telugu)</option>
+              <option value="ml">മലയാളം (Malayalam)</option>
+              <option value="bn">বাংলা (Bengali)</option>
+              <option value="mr">मराठी (Marathi)</option>
+              <option value="kn">ಕನ್ನಡ (Kannada)</option>
+            </select>
+
+            {/* Upload & Samples live in Menu (0) and ← Library; keep Theme & Text Size at 2xl+ */}
             {!isTeacherLiveClass && !isStudentLiveClass && (
             <div className="hidden 2xl:inline-flex items-center gap-1.5">
-              <button
-                ref={uploadBtnRef}
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded={uploadOpen}
-                aria-controls="upload-popover"
-                onClick={() => {
-                  captureFocus();
-                  setSamplesOpen(false);
-                  setUploadOpen((v) => !v);
-                }}
-                className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{lang === "hi" ? "अपलोड" : "Upload"}</span>
-              </button>
-
-              <button
-                ref={samplesBtnRef}
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded={samplesOpen}
-                aria-controls="samples-popover"
-                onClick={() => {
-                  captureFocus();
-                  setUploadOpen(false);
-                  setSamplesOpen((v) => !v);
-                }}
-                className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
-              >
-                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{lang === "hi" ? "नमूने" : "Samples"}</span>
-              </button>
-
               <button
                 type="button"
                 onClick={handleToggleTheme}
@@ -7407,17 +7414,23 @@ export function WorkspaceShell() {
             {!isTeacherLiveClass && !isStudentLiveClass && (
             <button
               type="button"
-              onClick={classroom.openModal}
-              aria-label={
-                classroom.roomCode
-                  ? lang === "hi"
-                    ? `कक्षा सिंक — कमरा ${classroom.roomCode} खोलें`
-                    : `Classroom Sync — Room ${classroom.roomCode}`
-                  : lang === "hi"
-                    ? "कक्षा सिंक खोलें — शिक्षक या छात्र के रूप में जुड़ें"
-                    : "Open Classroom Sync — Host as teacher or join as student"
+              onClick={
+                editionInfo.edition === "student" ? goToStudentHome : classroom.openModal
               }
-              aria-haspopup="dialog"
+              aria-label={
+                editionInfo.edition === "student"
+                  ? lang === "hi"
+                    ? "छात्र गृह — लाइव कक्षा से जुड़ें या होम पर लौटें"
+                    : "Student Home — Join live class or return home"
+                  : classroom.roomCode
+                    ? lang === "hi"
+                      ? `कक्षा सिंक — कमरा ${classroom.roomCode} खोलें`
+                      : `Classroom Sync — Room ${classroom.roomCode}`
+                    : lang === "hi"
+                      ? "कक्षा सिंक खोलें — शिक्षक या छात्र के रूप में जुड़ें"
+                      : "Open Classroom Sync — Host as teacher or join as student"
+              }
+              aria-haspopup={editionInfo.edition === "student" ? undefined : "dialog"}
               className={`h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors whitespace-nowrap ${
                 classroom.roomCode
                   ? "bg-[var(--accent)] text-[var(--accent-ink)]"
@@ -7426,13 +7439,17 @@ export function WorkspaceShell() {
             >
               <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">
-                {classroom.roomCode
+                {editionInfo.edition === "student"
                   ? lang === "hi"
-                    ? `कमरा ${classroom.roomCode}`
-                    : `Room ${classroom.roomCode}`
-                  : lang === "hi"
-                    ? "कक्षा"
-                    : "Classroom"}
+                    ? "छात्र गृह"
+                    : "Student Home"
+                  : classroom.roomCode
+                    ? lang === "hi"
+                      ? `कमरा ${classroom.roomCode}`
+                      : `Room ${classroom.roomCode}`
+                    : lang === "hi"
+                      ? "कक्षा"
+                      : "Classroom"}
               </span>
             </button>
             )}
@@ -7802,13 +7819,6 @@ export function WorkspaceShell() {
               </div>
             )}
           </div>
-
-          {/* Ultra-compact hint only at 2xl+ to prevent sub-nav wrapping */}
-          <p className="hidden 2xl:block mono-data text-xs text-[var(--ink-secondary)] whitespace-nowrap">
-            {lang === "hi"
-              ? "Space/5 पढ़ें · 1/2/3 आगे-पीछे · 0 मदद"
-              : "Space/5 Play · 1/2/3 Nav · 0 Help"}
-          </p>
         </div>
       </nav>
 
@@ -8127,8 +8137,8 @@ export function WorkspaceShell() {
         </div>
       )}
 
-      {/* Live Speech & Audio-Cue Caption Bar (visual dual-sensory support; aria-live="off" avoids double-speak) */}
-      {!isTeacherEdition && (
+      {/* Auto-hidden Live Speech Caption Bar (shown only while speaking/buffering/paused; Voice (V) lives in header) */}
+      {!isTeacherEdition && (isPlaying || isSynthesizing || isGeneratingTutor || pausedAtDiagram) && (
       <div
         aria-live="off"
         data-caption-bar="true"
@@ -8139,23 +8149,9 @@ export function WorkspaceShell() {
             {lang === "hi" ? "कैप्शन" : "Caption"}
           </span>
           <span className="truncate text-[var(--ink-primary)]">
-            {statusMessage || (lang === "hi" ? "पढ़ने के लिए तैयार।" : "Ready to read.")}
+            {statusMessage || (lang === "hi" ? "वाचन जारी…" : "Reading…")}
           </span>
         </div>
-        <button
-          type="button"
-          aria-pressed={voiceCmdsOn}
-          onClick={() => setVoiceCmdsOn((v) => !v)}
-          className={`shrink-0 min-h-7 px-2 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold whitespace-nowrap transition-colors ${
-            voiceCmdsOn
-              ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-              : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-          }`}
-        >
-          {lang === "hi"
-            ? `वॉइस (V): ${voiceCmdsOn ? "चालू" : "बंद"}`
-            : `Voice (V): ${voiceCmdsOn ? "ON" : "OFF"}`}
-        </button>
       </div>
       )}
 

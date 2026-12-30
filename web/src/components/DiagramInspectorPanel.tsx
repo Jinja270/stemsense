@@ -547,13 +547,6 @@ export function DiagramInspectorPanel({
                   : "Figure details"}
             </p>
           </div>
-          <div className="shrink-0">
-            <VerificationBadge
-              verification={block.verification}
-              lang={lang}
-              showWarnings={false}
-            />
-          </div>
         </div>
 
         {/* Deduplicated switcher when page has multiple figures/tables/equations */}
@@ -625,11 +618,7 @@ export function DiagramInspectorPanel({
           <div className="border-b border-[var(--border-muted)] bg-[var(--bg-plate)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span className="mono-data text-xs font-bold text-[var(--ink-secondary)]">
-                {block.source_crop
-                  ? `${block.source_crop.image_width}×${block.source_crop.image_height}px`
-                  : lang === "hi"
-                    ? "आरेख झलक"
-                    : "Diagram preview"}
+                {lang === "hi" ? "आरेख झलक" : "Diagram preview"}
               </span>
               <div className="flex flex-wrap items-center gap-1 max-w-full">
                 <button
@@ -708,11 +697,11 @@ export function DiagramInspectorPanel({
                   aria-label={
                     sonifySpeed === "slow"
                       ? lang === "hi"
-                        ? "ध्वनि गति धीमी है — सामान्य करने के लिए दबाएँ"
-                        : "Sonify sweep speed: Slow. Activate to switch to Normal."
+                        ? "गति: धीमी — सामान्य करने के लिए दबाएँ"
+                        : "Speed: Slow. Activate to switch sonify sweep to Normal."
                       : lang === "hi"
-                        ? "ध्वनि गति सामान्य है — धीमी करने के लिए दबाएँ"
-                        : "Sonify sweep speed: Normal. Activate to switch to Slow."
+                        ? "गति: सामान्य — धीमी करने के लिए दबाएँ"
+                        : "Speed: Normal. Activate to switch sonify sweep to Slow."
                   }
                   className={`min-h-8 h-8 px-2 inline-flex items-center border-[1.5px] text-xs mono-data font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
                     sonifySpeed === "slow"
@@ -722,11 +711,11 @@ export function DiagramInspectorPanel({
                 >
                   {sonifySpeed === "slow"
                     ? lang === "hi"
-                      ? "धीमी"
-                      : "Slow"
+                      ? "गति: धीमी"
+                      : "Speed: Slow"
                     : lang === "hi"
-                      ? "सामान्य"
-                      : "Normal"}
+                      ? "गति: सामान्य"
+                      : "Speed: Normal"}
                 </button>
                 {onOpenTactileSvg && (
                   <button
@@ -1058,15 +1047,7 @@ export function DiagramInspectorPanel({
                 <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
-            <p className="mono-data text-xs text-[var(--ink-secondary)] truncate">
-              {activeStep ? activeStep.title : ""}
-            </p>
           </div>
-          <p className="mono-data text-xs text-[var(--ink-secondary)]">
-            {lang === "hi"
-              ? "1 पिछला · 2 दोहराएँ · 3 अगला · 5 रोकें/चलाएँ · Esc बाहर"
-              : "1 Prev · 2 Repeat · 3 Next · 5 Play/Pause · Esc Exit"}
-          </p>
         </div>
       )}
     </aside>
