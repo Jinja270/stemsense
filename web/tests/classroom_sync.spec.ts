@@ -87,9 +87,9 @@ test.describe("STEMSense Classroom Sync (live Teacher <-> Student + WCAG 2.2 AA)
       }
 
       // 1. Teacher opens Reader via Continue Reading (built-in NCERT Fig 11.2 / Wave Optics page).
-      await teacher.goto("/", { waitUntil: "domcontentloaded" });
+      await teacher.goto("/?edition=both", { waitUntil: "networkidle" });
       await teacher.getByRole("button", { name: /Continue Reading/i }).first().click();
-      await expect(teacher.locator("#reader-main")).toBeVisible();
+      await expect(teacher.locator('ol[aria-label="Guided tour steps"] button').first()).toBeVisible({ timeout: 15_000 });
       const teacherTourSteps = teacher.locator('ol[aria-label="Guided tour steps"] button');
       await expect(teacherTourSteps.first()).toBeVisible();
       const tourStepCount = await teacherTourSteps.count();

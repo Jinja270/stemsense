@@ -421,7 +421,7 @@ export const StudentAssignmentsPanel = forwardRef<
           : prev
       );
 
-      void loadWork();
+      void loadWork(true);
     },
     [loadWork, serverBaseUrl, studentName]
   );

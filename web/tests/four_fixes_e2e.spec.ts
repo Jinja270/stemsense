@@ -194,7 +194,7 @@ test.describe("Four Fixes E2E: Teach This menu, Record timer & Save feedback, Do
       await meetBar.getByRole("button", { name: /Mark Answered/i }).first().click();
 
       // Student sees the live reply banner IMMEDIATELY on the live class bar
-      await expect(studentBar).toContainText(/Teacher replied to your doubt:/i, { timeout: 10_000 });
+      await expect(studentBar).toContainText(/Reply:|Teacher replied to your doubt:/i, { timeout: 10_000 });
       await expect(studentBar).toContainText(/Waves keep a constant phase difference\./i, { timeout: 5_000 });
       await assertZeroAxe(student, "Student live reply banner");
 

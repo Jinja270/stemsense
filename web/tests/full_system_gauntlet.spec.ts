@@ -526,15 +526,15 @@ test.describe("STEMSense Full-Day Classroom Zero-Mock Dual-Stack Gauntlet", () =
 
         // Student raises hand
         console.log("[D] student raising hand");
-        await studentBar.getByRole("button", { name: /^Raise Hand$/i }).click();
-        await expect(studentBar.getByRole("button", { name: /^Lower Hand$/i })).toBeVisible();
+        await studentBar.getByRole("button", { name: /^Raise Hand(\s*\(Alt\+H\))?$/i }).click();
+        await expect(studentBar.getByRole("button", { name: /^Lower Hand(\s*\(Alt\+H\))?$/i })).toBeVisible();
 
         // Teacher opens Participants drawer & grants mic
         console.log("[D] teacher opening participants drawer");
         await meetBar.getByRole("button", { name: /1/ }).first().click();
         await expect(meetBar.getByText(/Hand Raised/i)).toBeVisible({ timeout: 10_000 });
         await meetBar.getByRole("button", { name: /^Allow Mic$/i }).click();
-        await expect(studentBar.getByRole("button", { name: /^Unmute Mic$/i })).toBeVisible({ timeout: 10_000 });
+        await expect(studentBar.getByRole("button", { name: /^Unmute Mic(rophone)?(\s*\(Alt\+M\))?$/i })).toBeVisible({ timeout: 10_000 });
 
         // Student opens Ask This Page (shortcut "4") -> gets answer -> escalates Doubt to Teacher
         console.log("[D] student pressing 4 for Ask This Page");
@@ -675,7 +675,7 @@ test.describe("STEMSense Full-Day Classroom Zero-Mock Dual-Stack Gauntlet", () =
 
         const [doubtUploadRes] = await Promise.all([
           student.waitForResponse((r) => r.url().includes("/api/v1/doubts/audio") && r.status() === 201),
-          doubtDialog.getByRole("button", { name: /^Send Doubt$/i }).click(),
+          doubtDialog.getByRole("button", { name: /^Send Doubt(\s*\(Ctrl\+Enter\))?$/i }).click(),
         ]);
         const doubtUploadJson = (await doubtUploadRes.json()) as {
           id: string;

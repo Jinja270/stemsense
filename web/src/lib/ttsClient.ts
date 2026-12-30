@@ -848,8 +848,12 @@ function buildFallbackWords(text: string, rate: number): TtsWordTiming[] {
 }
 
 const MAX_PRELOADED_AUDIO = 12;
+let nextSpeechControllerId = 0;
+let activeSpeechControllerId: number | null = null;
+let activeSpeechControllerPreempt: (() => void) | null = null;
 
 export class UnifiedSpeechController {
+  private readonly controllerId = ++nextSpeechControllerId;
   private audio: HTMLAudioElement | null = null;
   private preloadedAudio: Map<string, HTMLAudioElement> = new Map();
   private audioStartTimerId: number | null = null;
@@ -962,6 +966,10 @@ export class UnifiedSpeechController {
   }
 
   stop() {
+    if (activeSpeechControllerId === this.controllerId) {
+      activeSpeechControllerId = null;
+      activeSpeechControllerPreempt = null;
+    }
     this.sessionToken += 1;
     this.paused = false;
     this.mode = "idle";
@@ -1036,7 +1044,20 @@ export class UnifiedSpeechController {
   }
 
   async play(req: PlayRequest, callbacks: PlayCallbacks): Promise<void> {
+    if (activeSpeechControllerId !== null && activeSpeechControllerId !== this.controllerId) {
+      const preempt = activeSpeechControllerPreempt;
+      activeSpeechControllerId = null;
+      activeSpeechControllerPreempt = null;
+      preempt?.();
+    }
     this.stop();
+    activeSpeechControllerId = this.controllerId;
+    activeSpeechControllerPreempt = () => {
+      const cb = this.activeCallbacks;
+      this.activeCallbacks = {};
+      this.stop();
+      cb.onError?.("Preempted by another speech request.", "cancelled");
+    };
     this.bindStopAllListener();
     const token = this.sessionToken;
     this.activeCallbacks = callbacks;

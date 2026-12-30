@@ -1628,10 +1628,12 @@ export function useClassroomSync({
     if (studentFollowingRef.current) {
       setStudentFollowing(false);
       studentFollowingRef.current = false;
+      prevBufferedRef.current = false;
       setStudentLiveAnnouncement("");
     } else {
       setStudentFollowing(true);
       studentFollowingRef.current = true;
+      prevBufferedRef.current = false;
       const pending = bufferedStateRef.current;
       const pendingQuiz = bufferedQuizRef.current;
       bufferedStateRef.current = null;

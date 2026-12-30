@@ -261,11 +261,21 @@ export function CommandPalette({
       previouslyFocusedRef.current = null;
       const shouldRestore = !commandRanRef.current;
       commandRanRef.current = false;
-      if (shouldRestore && prev && typeof prev.focus === "function" && prev !== document.body) {
+      if (shouldRestore) {
         window.setTimeout(() => {
-          if (document.body.contains(prev)) {
+          if (
+            prev &&
+            typeof prev.focus === "function" &&
+            prev !== document.body &&
+            document.body.contains(prev)
+          ) {
             prev.focus();
+            return;
           }
+          const fallback =
+            (document.getElementById("reader-main") as HTMLElement | null) ??
+            (document.querySelector("main") as HTMLElement | null);
+          fallback?.focus({ preventScroll: true });
         }, 0);
       }
     };

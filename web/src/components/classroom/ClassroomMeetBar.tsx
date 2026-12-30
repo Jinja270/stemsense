@@ -8,6 +8,7 @@ import {
   Mic,
   MicOff,
   Radio,
+  Send,
   Users,
   X,
 } from "lucide-react";
@@ -31,6 +32,7 @@ interface ClassroomMeetBarProps {
   onGrantMic: (peerId: string) => void;
   onRevokeMic: (peerId: string) => void;
   onResolveDoubt: (doubtId: string, replyText?: string | null) => void;
+  onOpenQuizModal?: () => void;
   onEndRoom: () => void;
 }
 
@@ -49,6 +51,7 @@ export function ClassroomMeetBar({
   onGrantMic,
   onRevokeMic,
   onResolveDoubt,
+  onOpenQuizModal,
   onEndRoom,
 }: ClassroomMeetBarProps) {
   const isHi = lang === "hi";
@@ -144,6 +147,18 @@ export function ClassroomMeetBar({
               )}
             </button>
 
+            {onOpenQuizModal && (
+              <button
+                type="button"
+                onClick={onOpenQuizModal}
+                aria-haspopup="dialog"
+                className="min-h-10 px-4 py-1.5 lms-control border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs sm:text-sm font-bold mono-data inline-flex items-center justify-center gap-2 hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
+              >
+                <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{isHi ? "क्विज़ / कमरा" : "Quiz"}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onEndRoom}
@@ -221,6 +236,18 @@ export function ClassroomMeetBar({
                   </span>
                 )}
               </button>
+
+              {onOpenQuizModal && (
+                <button
+                  type="button"
+                  onClick={onOpenQuizModal}
+                  aria-haspopup="dialog"
+                  className="min-h-8 px-2.5 py-1 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold mono-data inline-flex items-center gap-1.5 hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{isHi ? "क्विज़" : "Quiz"}</span>
+                </button>
+              )}
 
               <button
                 type="button"

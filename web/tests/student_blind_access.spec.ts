@@ -1239,4 +1239,104 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
 
     assertCleanErrors(errors, "Regression #1/#61/#47/#34 + split-screen");
   });
+
+  test("Blindfold UX regressions: StudentHome Tab distance, CommandPalette fallback focus, ReaderDock rate select & CloudAuthModal aria-modal", async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/?edition=student", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#student-class-code")).toBeVisible();
+
+    // 1) M1: Open Self Study Library reachable within first 15 Tab stops in SR_OFF
+    let reachedLibrary = false;
+    for (let i = 0; i < 15; i += 1) {
+      await page.keyboard.press("Tab");
+      const name = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        return el?.getAttribute("aria-label") || el?.textContent?.trim() || "";
+      });
+      if (/Open Self Study Library/i.test(name)) {
+        reachedLibrary = true;
+        break;
+      }
+    }
+    expect(reachedLibrary, "Open Self Study Library must be reachable within 15 Tab stops").toBe(true);
+
+    // 2) M12: Closed CloudAuthModal <dialog> must NOT expose aria-modal="true"
+    const strayClosedAriaModal = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('dialog[aria-modal="true"]')).filter(
+        (d) => !(d as HTMLDialogElement).open,
+      ).length,
+    );
+    expect(strayClosedAriaModal).toBe(0);
+
+    // If Sign In button is present (Supabase configured), verify full focus trap + inert + restore
+    const signInBtn = page.getByRole("button", { name: /^Sign In$/i }).first();
+    if (await signInBtn.count()) {
+      await signInBtn.focus();
+      await page.keyboard.press("Enter");
+      const dlg = page.locator("dialog[open]");
+      await expect(dlg).toBeVisible();
+      await expect(dlg).toHaveAttribute("aria-modal", "true");
+      expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBeGreaterThan(0);
+      await page.keyboard.press("Tab");
+      const stayedInDialog = await page.evaluate(() =>
+        Boolean(document.activeElement?.closest("dialog[open]")),
+      );
+      expect(stayedInDialog).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(dlg).toHaveCount(0);
+      expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
+      await expect(signInBtn).toBeFocused();
+    }
+
+    // 3) M12: CommandPalette Escape from global BODY restores focus to #reader-main (never BODY)
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.waitForTimeout(80);
+    const afterPaletteTag = await page.evaluate(() => document.activeElement?.tagName || "BODY");
+    expect(afterPaletteTag).not.toBe("BODY");
+
+    // 4) M9: Dismissing class-ended notice via Escape lands focus on #student-class-code (not BODY)
+    await page.evaluate(() => {
+      window.sessionStorage.setItem(
+        "stemsense.class_ended_notice.v1",
+        "Class ended — your notes and recording were saved.",
+      );
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#student-class-code")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    const afterNoticeId = await page.evaluate(() => document.activeElement?.id || "");
+    expect(afterNoticeId).toBe("student-class-code");
+
+    // 5) M10: ReaderDock Speech rate <select> has explicit accessible name & keeps focus on change
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+    await page.keyboard.press("l");
+    await expect(page.locator("#library-search")).toBeVisible();
+    await page.keyboard.press("1");
+    const rateSelect = page.locator("#reader-rate-select");
+    await expect(rateSelect).toBeVisible({ timeout: 15000 });
+    await expect(rateSelect).toHaveAttribute("aria-label", /Speech rate/i);
+    await rateSelect.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(rateSelect).toBeFocused();
+    await expect(rateSelect).not.toHaveValue("1");
+
+    // 6) M5: Keyboard Where-Am-I shortcut 'W' matches 'I' in Reader
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+    await page.keyboard.press("w");
+    await page.waitForTimeout(100);
+    const statusText = await page.locator("#sr-announcer-polite, [data-status-snapshot='true']").allTextContents();
+    expect(statusText.join(" ")).toMatch(/page \d+ of \d+/i);
+
+    assertCleanErrors(errors, "Blindfold UX regressions");
+  });
 });

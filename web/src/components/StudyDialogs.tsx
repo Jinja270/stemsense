@@ -376,6 +376,8 @@ export function AskPageDialog({
       const curActiveBlockText = activeBlockTextRef.current;
 
       setQuestion("");
+      stopActiveMedia(true);
+      setIsRecording(false);
       setLastQuestion(clean);
       setShowHistory(false);
       setIsLoading(true);

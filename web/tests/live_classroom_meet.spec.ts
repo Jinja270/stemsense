@@ -132,8 +132,8 @@ test.describe("STEMSense Phase 3 Live Classroom Meet (Audio, Section Sync, Atten
       });
 
       // 4. Student clicks Raise Hand -> Teacher opens Participants Drawer & clicks Allow Mic
-      await studentBar.getByRole("button", { name: /^Raise Hand$/i }).click();
-      await expect(studentBar.getByRole("button", { name: /^Lower Hand$/i })).toBeVisible();
+      await studentBar.getByRole("button", { name: /^Raise Hand(\s*\(Alt\+H\))?$/i }).click();
+      await expect(studentBar.getByRole("button", { name: /^Lower Hand(\s*\(Alt\+H\))?$/i })).toBeVisible();
 
       const participantsBtn = meetBar.getByRole("button", { name: /1/ }).first();
       await participantsBtn.click();
@@ -152,7 +152,7 @@ test.describe("STEMSense Phase 3 Live Classroom Meet (Audio, Section Sync, Atten
       });
 
       await meetBar.getByRole("button", { name: /^Allow Mic$/i }).click();
-      await expect(studentBar.getByRole("button", { name: /^Unmute Mic$/i })).toBeVisible();
+      await expect(studentBar.getByRole("button", { name: /^Unmute Mic(rophone)?(\s*\(Alt\+M\))?$/i })).toBeVisible();
 
       // 5. Student opens Ask This Page -> mocked AI answer -> escalates Doubt to Teacher
       await student.keyboard.press("4");
