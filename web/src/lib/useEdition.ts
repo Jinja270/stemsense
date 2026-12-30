@@ -39,6 +39,16 @@ function hydrateSupabaseFromEdition(meta: EditionResponse): void {
   }
 }
 
+function getPortFallbackEdition(): AppEdition | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if (window.location.port === "3001") return "student";
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export interface UseEditionResult {
   edition: AppEdition;
   isResolved: boolean;
@@ -46,6 +56,7 @@ export interface UseEditionResult {
   lanIp: string | null;
   dbReady: boolean;
   isUrlOverride: boolean;
+  offlineError: boolean;
 }
 
 export function useEdition(): UseEditionResult {
@@ -56,12 +67,14 @@ export function useEdition(): UseEditionResult {
     lanIp: null,
     dbReady: false,
     isUrlOverride: false,
+    offlineError: false,
   });
 
   useEffect(() => {
     let active = true;
     const urlEdition = getUrlEdition();
     const envEdition = getEnvEdition();
+    const portFallback = getPortFallbackEdition();
 
     if (urlEdition) {
       setState({
@@ -71,6 +84,7 @@ export function useEdition(): UseEditionResult {
         lanIp: null,
         dbReady: false,
         isUrlOverride: true,
+        offlineError: false,
       });
       // Still fetch metadata (lanEnabled/lanIp/dbReady + runtime Supabase config) without overriding ?edition=
       void fetchEdition()
@@ -82,10 +96,15 @@ export function useEdition(): UseEditionResult {
             lanEnabled: meta.lan_enabled,
             lanIp: meta.lan_ip,
             dbReady: meta.db_ready,
+            offlineError: false,
           }));
         })
         .catch(() => {
-          // ignore if backend is offline
+          if (!active) return;
+          setState((prev) => ({
+            ...prev,
+            offlineError: true,
+          }));
         });
       return () => {
         active = false;
@@ -100,6 +119,7 @@ export function useEdition(): UseEditionResult {
         lanIp: null,
         dbReady: false,
         isUrlOverride: false,
+        offlineError: false,
       });
     }
 
@@ -108,23 +128,25 @@ export function useEdition(): UseEditionResult {
         hydrateSupabaseFromEdition(meta);
         if (!active) return;
         setState({
-          edition: parseEdition(meta.edition) || envEdition || "both",
+          edition: parseEdition(meta.edition) || envEdition || portFallback || "both",
           isResolved: true,
           lanEnabled: meta.lan_enabled,
           lanIp: meta.lan_ip,
           dbReady: meta.db_ready,
           isUrlOverride: false,
+          offlineError: false,
         });
       })
       .catch(() => {
         if (!active) return;
         setState({
-          edition: envEdition || "both",
+          edition: envEdition || portFallback || "both",
           isResolved: true,
           lanEnabled: false,
           lanIp: null,
           dbReady: false,
           isUrlOverride: false,
+          offlineError: true,
         });
       });
 

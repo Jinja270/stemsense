@@ -370,6 +370,7 @@ export interface OfflinePendingDoubt {
   audio_base64?: string | null;
   audio_mime?: string | null;
   audio_dropped_quota?: boolean;
+  audioDropped?: boolean;
   created_at: string;
 }
 
@@ -2713,7 +2714,7 @@ export function queueOfflineDoubt(
   const entry: OfflinePendingDoubt = {
     ...item,
     ...(oversized
-      ? { audio_base64: null, audio_mime: null, audio_dropped_quota: true }
+      ? { audio_base64: null, audio_mime: null, audio_dropped_quota: true, audioDropped: true }
       : {}),
     local_id: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     created_at: new Date().toISOString(),
@@ -2732,17 +2733,19 @@ export function queueOfflineDoubt(
           audio_base64: null,
           audio_mime: null,
           audio_dropped_quota: true,
+          audioDropped: true,
         };
         try {
           window.localStorage.setItem(
             OFFLINE_DOUBTS_KEY,
             JSON.stringify([textOnly, ...existing])
           );
-        } catch {
-          // Storage completely full; still return textOnly flag cleanly.
+        } catch (innerErr) {
+          console.warn("Could not persist offline doubt after dropping audio:", innerErr);
         }
         return textOnly;
       }
+      console.warn("Could not persist offline doubt:", err);
     }
   }
   return entry;
@@ -2777,10 +2780,11 @@ function base64ToBlob(base64: string, mime = "audio/webm"): Blob {
   return new Blob([bytes], { type: mime });
 }
 
-export async function syncPendingOfflineDoubts(serverBaseUrl?: string | null): Promise<{ syncedCount: number; failedCount: number }> {
+export async function syncPendingOfflineDoubts(serverBaseUrl?: string | null): Promise<{ syncedCount: number; failedCount: number; lastError?: string }> {
   const queue = getPendingOfflineDoubts();
   let syncedCount = 0;
   let failedCount = 0;
+  let lastError: string | undefined;
   for (const item of queue) {
     try {
       const audioBlob = item.audio_base64 ? base64ToBlob(item.audio_base64, item.audio_mime || "audio/webm") : null;
@@ -2802,9 +2806,11 @@ export async function syncPendingOfflineDoubts(serverBaseUrl?: string | null): P
       );
       removePendingOfflineDoubt(item.local_id);
       syncedCount += 1;
-    } catch {
+    } catch (err) {
       failedCount += 1;
+      lastError = err instanceof Error ? err.message : String(err);
+      console.warn("Failed to sync pending offline doubt:", item.local_id, err);
     }
   }
-  return { syncedCount, failedCount };
+  return lastError ? { syncedCount, failedCount, lastError } : { syncedCount, failedCount };
 }

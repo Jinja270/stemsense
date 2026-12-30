@@ -9,6 +9,35 @@ import type {
 
 const STUDY_LANGS = new Set<StudyLanguageCode>(["en", "hi", "ta", "te", "ml", "bn", "mr", "kn"]);
 
+const BROWSER_LOCALE_MAP: Record<StudyLanguageCode, string> = {
+  en: "en-US",
+  hi: "hi-IN",
+  ta: "ta-IN",
+  te: "te-IN",
+  ml: "ml-IN",
+  bn: "bn-IN",
+  mr: "mr-IN",
+  kn: "kn-IN",
+};
+
+export const STOP_ALL_AUDIO_EVENT = "stemsense:stop-all-audio";
+
+export function stopAllAppAudio(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new CustomEvent(STOP_ALL_AUDIO_EVENT));
+  } catch {
+    // ignore
+  }
+  if ("speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function normalizeStudyLang(raw?: string | null): StudyLanguageCode {
   if (!raw) return "en";
   const prefix = raw.trim().toLowerCase().split("-")[0].split("_")[0] as StudyLanguageCode;
@@ -824,7 +853,27 @@ export class UnifiedSpeechController {
   private audio: HTMLAudioElement | null = null;
   private preloadedAudio: Map<string, HTMLAudioElement> = new Map();
   private audioStartTimerId: number | null = null;
+  private audioWatchdogTimerId: number | null = null;
+  private audioStallTimerId: number | null = null;
+  private stopAllListener: (() => void) | null = null;
   private currentRate = 1.0;
+
+  private bindStopAllListener() {
+    if (typeof window === "undefined" || this.stopAllListener) return;
+    this.stopAllListener = () => {
+      if (this.mode !== "idle" || this.abortController || this.audio) {
+        this.stop();
+        this.activeCallbacks.onEnd?.();
+      }
+    };
+    window.addEventListener(STOP_ALL_AUDIO_EVENT, this.stopAllListener);
+  }
+
+  private unbindStopAllListener() {
+    if (typeof window === "undefined" || !this.stopAllListener) return;
+    window.removeEventListener(STOP_ALL_AUDIO_EVENT, this.stopAllListener);
+    this.stopAllListener = null;
+  }
 
   public setPlaybackRate(rate: number): void {
     const clamped = Math.max(0.5, Math.min(2.5, Number(rate) || 1.0));
@@ -867,6 +916,14 @@ export class UnifiedSpeechController {
       window.clearTimeout(this.audioStartTimerId);
       this.audioStartTimerId = null;
     }
+    if (this.audioWatchdogTimerId !== null) {
+      window.clearTimeout(this.audioWatchdogTimerId);
+      this.audioWatchdogTimerId = null;
+    }
+    if (this.audioStallTimerId !== null) {
+      window.clearTimeout(this.audioStallTimerId);
+      this.audioStallTimerId = null;
+    }
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -877,6 +934,10 @@ export class UnifiedSpeechController {
       try {
         a.onended = null;
         a.onerror = null;
+        a.onstalled = null;
+        a.onplaying = null;
+        a.onprogress = null;
+        a.ontimeupdate = null;
         a.pause();
         a.removeAttribute("src");
         a.load();
@@ -920,6 +981,7 @@ export class UnifiedSpeechController {
     this.destroyAudio();
     this.clearPreloadedAudio();
     this.cancelBrowserSpeech();
+    this.unbindStopAllListener();
   }
 
   pause() {
@@ -975,6 +1037,7 @@ export class UnifiedSpeechController {
 
   async play(req: PlayRequest, callbacks: PlayCallbacks): Promise<void> {
     this.stop();
+    this.bindStopAllListener();
     const token = this.sessionToken;
     this.activeCallbacks = callbacks;
     this.currentRate = Math.max(0.5, Math.min(2.5, Number(req.rate) || 1.0));
@@ -1137,22 +1200,65 @@ export class UnifiedSpeechController {
       this.lastTimingIndex = -1;
 
       const chunkCompleted = await new Promise<"ended" | "error" | "cancelled">((resolve) => {
+        let settled = false;
+        const resolveOnce = (result: "ended" | "error" | "cancelled") => {
+          if (settled) return;
+          settled = true;
+          resolve(result);
+        };
+        const clearStallTimer = () => {
+          if (this.audioStallTimerId !== null) {
+            window.clearTimeout(this.audioStallTimerId);
+            this.audioStallTimerId = null;
+          }
+        };
+        const armWatchdog = () => {
+          if (this.audioWatchdogTimerId !== null) {
+            window.clearTimeout(this.audioWatchdogTimerId);
+          }
+          const durationMs = this.currentDurationMs || (Number.isFinite(audio.duration) ? audio.duration * 1000 : 0);
+          const watchdogMs = Math.max(20000, Math.round((durationMs / Math.max(0.5, this.currentRate)) * 1.5));
+          this.audioWatchdogTimerId = window.setTimeout(() => {
+            if (token !== this.sessionToken || this.audio !== audio || settled) return;
+            if (this.paused) {
+              armWatchdog();
+              return;
+            }
+            this.destroyAudio();
+            resolveOnce("error");
+          }, watchdogMs);
+        };
+
         audio.onended = () => {
           if (token !== this.sessionToken) {
-            resolve("cancelled");
+            resolveOnce("cancelled");
             return;
           }
           this.destroyAudio();
-          resolve("ended");
+          resolveOnce("ended");
         };
         audio.onerror = () => {
           if (token !== this.sessionToken) {
-            resolve("cancelled");
+            resolveOnce("cancelled");
             return;
           }
           this.destroyAudio();
-          resolve("error");
+          resolveOnce("error");
         };
+        audio.onstalled = () => {
+          if (token !== this.sessionToken || this.audio !== audio || this.paused || settled) return;
+          clearStallTimer();
+          this.audioStallTimerId = window.setTimeout(() => {
+            if (token !== this.sessionToken || this.audio !== audio || this.paused || settled) return;
+            this.destroyAudio();
+            resolveOnce("error");
+          }, 8000);
+        };
+        audio.onplaying = clearStallTimer;
+        audio.onprogress = clearStallTimer;
+        audio.ontimeupdate = clearStallTimer;
+
+        armWatchdog();
 
         const playPromise = audio.play();
         const startCheck = playPromise
@@ -1177,13 +1283,17 @@ export class UnifiedSpeechController {
               try {
                 audio.onended = null;
                 audio.onerror = null;
+                audio.onstalled = null;
+                audio.onplaying = null;
+                audio.onprogress = null;
+                audio.ontimeupdate = null;
                 audio.pause();
                 audio.removeAttribute("src");
                 audio.load();
               } catch {
                 // ignore
               }
-              resolve("cancelled");
+              resolveOnce("cancelled");
               return;
             }
             if (!startedFired) {
@@ -1203,13 +1313,13 @@ export class UnifiedSpeechController {
               this.audioStartTimerId = null;
             }
             if (token !== this.sessionToken) {
-              resolve("cancelled");
+              resolveOnce("cancelled");
               return;
             }
             this.destroyAudio();
             if (err instanceof DOMException && err.name === "AbortError") {
               callbacks.onError?.("Playback cancelled.", "cancelled");
-              resolve("cancelled");
+              resolveOnce("cancelled");
               return;
             }
             if (err instanceof DOMException && err.name === "NotAllowedError") {
@@ -1217,10 +1327,10 @@ export class UnifiedSpeechController {
                 "Neural audio is ready — click Read Page again to start playback.",
                 "autoplay_blocked"
               );
-              resolve("cancelled");
+              resolveOnce("cancelled");
               return;
             }
-            resolve("error");
+            resolveOnce("error");
           });
       });
 
@@ -1234,6 +1344,7 @@ export class UnifiedSpeechController {
     if (token !== this.sessionToken) return;
     this.mode = "idle";
     this.clearPreloadedAudio();
+    this.unbindStopAllListener();
     callbacks.onEnd?.();
   }
 
@@ -1313,24 +1424,26 @@ export class UnifiedSpeechController {
     this.currentDurationMs = timings.length > 0 ? timings[timings.length - 1].end_ms : 0;
     this.lastTimingIndex = -1;
 
+    const normLang = normalizeStudyLang(lang);
+    const targetLocale = BROWSER_LOCALE_MAP[normLang];
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = lang === "hi" ? "hi-IN" : "en-US";
+    utterance.lang = targetLocale;
     utterance.rate = rate;
 
     const voices = synth.getVoices();
     const matched =
-      lang === "hi"
-        ? voices.find((v) => v.lang.toLowerCase().startsWith("hi") && /natural|neural|google/i.test(v.name)) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith("hi"))
-        : voices.find((v) => v.lang.toLowerCase().startsWith("en") && /online.*natural|ava|aria|jenny|natural/i.test(v.name)) ||
+      normLang === "en"
+        ? voices.find((v) => v.lang.toLowerCase().startsWith("en") && /online.*natural|ava|aria|jenny|natural/i.test(v.name)) ||
           voices.find((v) => v.lang.toLowerCase().startsWith("en") && /google|zira|samantha/i.test(v.name)) ||
           voices.find((v) => v.lang.toLowerCase().startsWith("en-us")) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith("en"));
+          voices.find((v) => v.lang.toLowerCase().startsWith("en"))
+        : voices.find((v) => v.lang.toLowerCase().startsWith(normLang) && /natural|neural|google/i.test(v.name)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(normLang));
     if (matched) utterance.voice = matched;
 
     callbacks.onStart?.({
       mode: "browser",
-      voice: matched?.name || (lang === "hi" ? "Browser HI" : "Browser EN"),
+      voice: matched?.name || `Browser ${normLang.toUpperCase()}`,
       durationMs: this.currentDurationMs,
       wordTimings: timings,
     });
@@ -1386,6 +1499,7 @@ export class UnifiedSpeechController {
         this.fallbackTimerId = null;
       }
       this.mode = "idle";
+      this.unbindStopAllListener();
       callbacks.onEnd?.();
     };
 
@@ -1396,6 +1510,7 @@ export class UnifiedSpeechController {
         this.fallbackTimerId = null;
       }
       this.mode = "idle";
+      this.unbindStopAllListener();
       const errName = (ev as SpeechSynthesisErrorEvent | undefined)?.error;
       if (errName === "not-allowed") {
         callbacks.onError?.("Speech playback blocked by browser.", "autoplay_blocked");

@@ -42,6 +42,10 @@ interface AssignmentDetailModalProps {
   open: boolean;
   assignment: AssignmentDetailItem | null;
   lang: LanguageCode;
+  screenReaderMode?: boolean;
+  serverBaseUrl?: string | null;
+  onSpeakText?: (text: string) => void;
+  onStopSpeech?: () => void;
   onSubmitText: (assignmentId: string, textContent: string) => Promise<void>;
   onClose: () => void;
 }
@@ -111,16 +115,116 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
+function buildBriefAssignmentSummary(
+  assignment: AssignmentDetailItem,
+  lang: LanguageCode
+): string {
+  const isHi = lang === "hi";
+  const sub = assignment.submission ?? null;
+  const isGraded = Boolean(
+    sub && (sub.status === "graded" || (sub.score !== null && sub.score !== undefined))
+  );
+  const maxPts = sub?.max_score ?? assignment.max_points ?? null;
+  const statusText = isGraded
+    ? isHi
+      ? `अंकित ${sub?.score ?? "—"}${maxPts !== null ? ` में से ${maxPts}` : ""}`
+      : `Graded ${sub?.score ?? "—"}${maxPts !== null ? ` out of ${maxPts}` : ""}`
+    : sub
+      ? isHi
+        ? "जमा किया गया"
+        : "Submitted"
+      : isHi
+        ? "शुरू नहीं हुआ"
+        : "Not started";
+  const feedbackHint =
+    isGraded && sub?.feedback
+      ? isHi
+        ? " शिक्षक टिप्पणी उपलब्ध है।"
+        : " Teacher feedback available."
+      : "";
+  return isHi
+    ? `${assignment.title}। कक्षा: ${assignment.class_name}। स्थिति: ${statusText}।${feedbackHint} पूरा विवरण सुनने के लिए R दबाएँ, या बंद करने के लिए Escape।`
+    : `${assignment.title}. Class: ${assignment.class_name}. Status: ${statusText}.${feedbackHint} Press R to read full details, or Escape to close.`;
+}
+
+function buildFullAssignmentSpeech(
+  assignment: AssignmentDetailItem,
+  lang: LanguageCode
+): string {
+  const isHi = lang === "hi";
+  const sub = assignment.submission ?? null;
+  const isGraded = Boolean(
+    sub && (sub.status === "graded" || (sub.score !== null && sub.score !== undefined))
+  );
+  const maxPts = sub?.max_score ?? assignment.max_points ?? null;
+  const dueLabel = formatDateLabel(assignment.due_at, lang);
+  const parts: string[] = [
+    assignment.title,
+    isHi ? `कक्षा: ${assignment.class_name}` : `Class: ${assignment.class_name}`,
+  ];
+  if (dueLabel) {
+    parts.push(isHi ? `अंतिम तिथि: ${dueLabel}` : `Due: ${dueLabel}`);
+  }
+  if (assignment.max_points != null) {
+    parts.push(
+      isHi ? `अधिकतम अंक: ${assignment.max_points}` : `Max points: ${assignment.max_points}`
+    );
+  }
+  parts.push(
+    isGraded
+      ? isHi
+        ? `स्थिति: अंकित। स्कोर: ${sub?.score ?? "—"}${maxPts !== null ? ` / ${maxPts}` : ""}`
+        : `Status: Graded. Score: ${sub?.score ?? "—"}` +
+          (maxPts !== null ? ` out of ${maxPts}` : "")
+      : sub
+        ? isHi
+          ? "स्थिति: जमा किया गया"
+          : "Status: Submitted"
+        : isHi
+          ? "स्थिति: शुरू नहीं हुआ"
+          : "Status: Not started"
+  );
+  parts.push(
+    assignment.description?.trim()
+      ? isHi
+        ? `निर्देश: ${assignment.description.trim()}`
+        : `Instructions: ${assignment.description.trim()}`
+      : isHi
+        ? "कोई अतिरिक्त निर्देश नहीं दिए गए हैं।"
+        : "No additional instructions."
+  );
+  if (sub?.text_content?.trim()) {
+    parts.push(
+      isHi
+        ? `आपका जमा उत्तर: ${sub.text_content.trim()}`
+        : `Your submitted answer: ${sub.text_content.trim()}`
+    );
+  }
+  if (isGraded && sub?.feedback?.trim()) {
+    parts.push(
+      isHi
+        ? `शिक्षक टिप्पणी: ${sub.feedback.trim()}`
+        : `Teacher feedback: ${sub.feedback.trim()}`
+    );
+  }
+  return parts.join(". ");
+}
+
 export function AssignmentDetailModal({
   open,
   assignment,
   lang,
+  screenReaderMode = false,
+  serverBaseUrl = null,
+  onSpeakText,
+  onStopSpeech,
   onSubmitText,
   onClose,
 }: AssignmentDetailModalProps) {
   const isHi = lang === "hi";
   const titleId = useId();
   const textareaId = useId();
+  const countId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -130,7 +234,32 @@ export function AssignmentDetailModal({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
-  const usingFallbackSpeechRef = useRef(false);
+  const onSpeakTextRef = useRef(onSpeakText);
+  const onStopSpeechRef = useRef(onStopSpeech);
+  const screenReaderModeRef = useRef(screenReaderMode);
+
+  useEffect(() => {
+    onSpeakTextRef.current = onSpeakText;
+    onStopSpeechRef.current = onStopSpeech;
+    screenReaderModeRef.current = screenReaderMode;
+  }, [onSpeakText, onStopSpeech, screenReaderMode]);
+
+  const speakOrAnnounce = useCallback(
+    (text: string, priority: "polite" | "assertive" = "polite") => {
+      const clean = (text || "").trim();
+      if (!clean) return;
+      if (screenReaderModeRef.current) {
+        announceToScreenReader(clean, priority);
+        return;
+      }
+      if (onSpeakTextRef.current) {
+        onSpeakTextRef.current(clean);
+      } else {
+        announceToScreenReader(clean, priority);
+      }
+    },
+    []
+  );
 
   const [draftText, setDraftText] = useState("");
   const [editingSubmission, setEditingSubmission] = useState(false);
@@ -155,14 +284,7 @@ export function AssignmentDetailModal({
       }
       audioRef.current = null;
     }
-    if (usingFallbackSpeechRef.current && typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore speechSynthesis errors
-      }
-    }
-    usingFallbackSpeechRef.current = false;
+    onStopSpeechRef.current?.();
     setTtsState("idle");
   }, []);
 
@@ -250,7 +372,8 @@ export function AssignmentDetailModal({
     } else {
       setDraftText("");
     }
-    // Intentionally reset draft only when opening a different assignment
+    speakOrAnnounce(buildBriefAssignmentSummary(assignment, lang), "polite");
+    // Intentionally reset draft and speak opening summary only when opening a different assignment
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
 
@@ -270,63 +393,30 @@ export function AssignmentDetailModal({
     }
   };
 
-  const speakWithBrowserFallback = useCallback(
-    (text: string) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        setTtsState("idle");
-        setTtsNotice(
-          isHi
-            ? "इस डिवाइस पर ऑडियो प्लेबैक उपलब्ध नहीं है।"
-            : "Audio playback is unavailable on this device."
-        );
-        return;
-      }
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = isHi ? "hi-IN" : "en-IN";
-        utterance.onend = () => {
-          usingFallbackSpeechRef.current = false;
-          setTtsState("idle");
-        };
-        utterance.onerror = () => {
-          usingFallbackSpeechRef.current = false;
-          setTtsState("idle");
-          setTtsNotice(
-            isHi ? "ब्राउज़र वाणी चलाई नहीं जा सकी।" : "Could not play browser speech."
-          );
-        };
-        usingFallbackSpeechRef.current = true;
-        setTtsNotice(
-          isHi
-            ? "ऑफ़लाइन/वैकल्पिक ब्राउज़र वाणी उपयोग में है।"
-            : "Using browser speech fallback."
-        );
-        setTtsState("playing");
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        usingFallbackSpeechRef.current = false;
-        setTtsState("idle");
-        setTtsNotice(
-          isHi ? "ऑडियो सुनाया नहीं जा सका।" : "Could not start read aloud playback."
-        );
-      }
-    },
-    [isHi]
-  );
-
   const handleReadAloud = useCallback(async () => {
     if (!assignment) return;
     setTtsNotice(null);
 
+    const textToSpeak = buildFullAssignmentSpeech(assignment, lang);
+
+    if (screenReaderModeRef.current) {
+      announceToScreenReader(textToSpeak, "polite");
+      return;
+    }
+
+    if (onSpeakTextRef.current) {
+      onSpeakTextRef.current(textToSpeak);
+      setTtsNotice(
+        isHi
+          ? "पूर्ण असाइनमेंट विवरण पढ़ा जा रहा है।"
+          : "Reading full assignment details."
+      );
+      return;
+    }
+
     if (ttsState === "playing") {
       if (audioRef.current) {
         audioRef.current.pause();
-        setTtsState("paused");
-        return;
-      }
-      if (usingFallbackSpeechRef.current && "speechSynthesis" in window) {
-        window.speechSynthesis.pause();
         setTtsState("paused");
         return;
       }
@@ -341,27 +431,18 @@ export function AssignmentDetailModal({
         } catch {
           stopSpeech();
         }
-      } else if (usingFallbackSpeechRef.current && "speechSynthesis" in window) {
-        window.speechSynthesis.resume();
-        setTtsState("playing");
-        return;
       }
     }
 
     stopSpeech();
-    const parts: string[] = [assignment.title];
-    if (assignment.description?.trim()) {
-      parts.push(assignment.description.trim());
-    }
-    const textToSpeak = parts.join(". ");
-
     const controller = new AbortController();
     ttsAbortRef.current = controller;
     setTtsState("loading");
 
     try {
       const ttsLang = isHi ? "hi" : "en";
-      const res = await fetch("/api/v1/tts", {
+      const base = (serverBaseUrl || "").replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/v1/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -385,7 +466,11 @@ export function AssignmentDetailModal({
 
       if (controller.signal.aborted) return;
 
-      const audio = new Audio(data.audio_url);
+      const resolvedUrl =
+        data.audio_url.startsWith("http") || !base
+          ? data.audio_url
+          : `${base}${data.audio_url.startsWith("/") ? "" : "/"}${data.audio_url}`;
+      const audio = new Audio(resolvedUrl);
       audioRef.current = audio;
       audio.onended = () => {
         if (audioRef.current === audio) {
@@ -396,7 +481,12 @@ export function AssignmentDetailModal({
       audio.onerror = () => {
         if (audioRef.current === audio) {
           audioRef.current = null;
-          speakWithBrowserFallback(textToSpeak);
+          setTtsState("idle");
+          const msg = isHi
+            ? "ऑडियो सुनाया नहीं जा सका।"
+            : "Could not play read aloud audio.";
+          setTtsNotice(msg);
+          announceToScreenReader(msg, "assertive");
         }
       };
       await audio.play();
@@ -407,13 +497,18 @@ export function AssignmentDetailModal({
       if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
         return;
       }
-      speakWithBrowserFallback(textToSpeak);
+      setTtsState("idle");
+      const msg = isHi
+        ? "ऑडियो इंजन उपलब्ध नहीं है।"
+        : "Read aloud service is currently unavailable.";
+      setTtsNotice(msg);
+      announceToScreenReader(msg, "assertive");
     } finally {
       if (ttsAbortRef.current === controller) {
         ttsAbortRef.current = null;
       }
     }
-  }, [assignment, isHi, speakWithBrowserFallback, stopSpeech, ttsState]);
+  }, [assignment, isHi, lang, serverBaseUrl, stopSpeech, ttsState]);
 
   const handleClose = () => {
     stopSpeech();
@@ -425,11 +520,11 @@ export function AssignmentDetailModal({
     if (!assignment) return;
     const cleaned = draftText.trim();
     if (!cleaned) {
-      setSubmitError(
-        isHi
-          ? "जमा करने से पहले कृपया अपना उत्तर लिखें।"
-          : "Please write your response before submitting."
-      );
+      const msg = isHi
+        ? "जमा करने से पहले कृपया अपना उत्तर लिखें।"
+        : "Please write your response before submitting.";
+      setSubmitError(msg);
+      speakOrAnnounce(msg, "assertive");
       return;
     }
 
@@ -446,7 +541,7 @@ export function AssignmentDetailModal({
       setEditingSubmission(false);
       const okMsg = isHi ? "असाइनमेंट जमा किया गया।" : "Assignment submitted.";
       setSubmitSuccess(okMsg);
-      announceToScreenReader(okMsg, "polite");
+      speakOrAnnounce(okMsg, "polite");
     } catch (err) {
       const msg =
         err instanceof Error && err.message
@@ -455,7 +550,7 @@ export function AssignmentDetailModal({
             ? "असाइनमेंट जमा नहीं किया जा सका।"
             : "Could not submit assignment.";
       setSubmitError(msg);
-      announceToScreenReader(msg, "assertive");
+      speakOrAnnounce(msg, "assertive");
     } finally {
       setSubmitting(false);
     }
@@ -495,6 +590,14 @@ export function AssignmentDetailModal({
           e.preventDefault();
           e.stopPropagation();
           handleClose();
+          return;
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "r" || e.key === "R")) {
+          const target = e.target as HTMLElement | null;
+          if (!target?.closest("input, textarea, select, [contenteditable='true']")) {
+            e.preventDefault();
+            void handleReadAloud();
+          }
         }
       }}
       className="m-auto w-[calc(100%-1.5rem)] max-w-[680px] max-h-[90vh] p-0 border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] lms-surface backdrop:bg-[var(--backdrop)] overflow-hidden"
@@ -573,6 +676,7 @@ export function AssignmentDetailModal({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
+                    aria-keyshortcuts="r"
                     onClick={() => void handleReadAloud()}
                     className="min-h-8 px-3 lms-control border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] text-xs font-bold inline-flex items-center gap-1.5"
                   >
@@ -599,8 +703,8 @@ export function AssignmentDetailModal({
                               ? "जारी रखें"
                               : "Resume"
                             : isHi
-                              ? "ज़ोर से पढ़ें (TTS)"
-                              : "Read Aloud (TTS)"}
+                              ? "ज़ोर से पढ़ें (R)"
+                              : "Read Aloud (R)"}
                     </span>
                   </button>
                   {(ttsState === "playing" || ttsState === "paused" || ttsState === "loading") && (
@@ -728,7 +832,7 @@ export function AssignmentDetailModal({
                   <label htmlFor={textareaId} className="text-sm font-bold">
                     {isHi ? "आपका उत्तर" : "Your Response"}
                   </label>
-                  <span className="text-[11px] mono-data text-[var(--ink-secondary)]">
+                  <span id={countId} className="text-[11px] mono-data text-[var(--ink-secondary)]">
                     {wordCount} {isHi ? "शब्द" : wordCount === 1 ? "word" : "words"} · {charCount}{" "}
                     {isHi ? "अक्षर" : charCount === 1 ? "char" : "chars"}
                   </span>
@@ -736,6 +840,7 @@ export function AssignmentDetailModal({
 
                 <textarea
                   id={textareaId}
+                  aria-describedby={countId}
                   value={draftText}
                   onChange={(e) => handleDraftChange(e.target.value)}
                   rows={7}

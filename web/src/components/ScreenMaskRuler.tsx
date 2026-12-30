@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { playEarcon } from "@/lib/audioCues";
 
 interface ScreenMaskRulerProps {
   enabled: boolean;
@@ -19,6 +20,24 @@ export function ScreenMaskRuler({
   activeWordIndex,
 }: ScreenMaskRulerProps) {
   const [band, setBand] = useState<{ top: number; bottom: number } | null>(null);
+  const prevEnabledRef = useRef<boolean>(false);
+  const enabledRef = useRef<boolean>(enabled);
+
+  useEffect(() => {
+    enabledRef.current = enabled;
+    if (prevEnabledRef.current !== enabled) {
+      prevEnabledRef.current = enabled;
+      playEarcon(enabled ? "toggleOn" : "toggleOff");
+    }
+  }, [enabled]);
+
+  useEffect(() => {
+    return () => {
+      if (enabledRef.current) {
+        playEarcon("toggleOff");
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!enabled) {

@@ -28,6 +28,8 @@ export type ClassroomConnectionStatus = "idle" | "connecting" | "open" | "reconn
 interface ClassroomModalProps {
   open: boolean;
   lang: LanguageCode;
+  screenReaderMode?: boolean;
+  onSpeakText?: (text: string) => void;
   edition?: "teacher" | "student" | "both";
   role: RoomRole | null;
   roomCode: string | null;
@@ -102,6 +104,8 @@ function trapTabKey(e: React.KeyboardEvent, container: HTMLElement | null): void
 export function ClassroomModal({
   open,
   lang,
+  screenReaderMode = false,
+  onSpeakText,
   edition = "both",
   role,
   roomCode,
@@ -138,8 +142,20 @@ export function ClassroomModal({
   const codeErrorId = useId();
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const onSpeakTextRef = useRef(onSpeakText);
+  onSpeakTextRef.current = onSpeakText;
+
+  const speakIfVoice = useCallback(
+    (msg: string) => {
+      if (!screenReaderMode && onSpeakTextRef.current) {
+        onSpeakTextRef.current(msg);
+      }
+    },
+    [screenReaderMode]
+  );
 
   const [joinCode, setJoinCode] = useState(() => sanitizeRoomCode(initialJoinCode));
   const [localError, setLocalError] = useState<string | null>(null);
@@ -165,10 +181,21 @@ export function ClassroomModal({
     const focusTimer = window.setTimeout(() => {
       if (!role && initialJoinCode && codeInputRef.current) {
         codeInputRef.current.focus();
+      } else if (headingRef.current) {
+        headingRef.current.focus();
       } else {
         dialogRef.current?.focus();
       }
     }, 30);
+    speakIfVoice(
+      isHi
+        ? role && roomCode
+          ? `कक्षा सिंक। कमरा ${roomCode}।`
+          : "कक्षा सिंक संवाद खुला।"
+        : role && roomCode
+          ? `Classroom sync. Room ${roomCode}.`
+          : "Classroom sync dialog opened."
+    );
 
     const onWinEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -209,20 +236,21 @@ export function ClassroomModal({
         document.body.removeChild(ta);
       }
       setCopiedTarget(target);
-      setFeedback(
+      const copyMsg =
         target === "code"
           ? isHi
             ? `कमरा कोड ${value} कॉपी किया गया।`
             : `Room code ${value} copied.`
           : isHi
             ? "जुड़ने का लिंक कॉपी किया गया।"
-            : "Join link copied."
-      );
+            : "Join link copied.";
+      setFeedback(copyMsg);
+      speakIfVoice(copyMsg);
       window.setTimeout(() => {
         setCopiedTarget((cur) => (cur === target ? null : cur));
       }, 2200);
     },
-    [isHi]
+    [isHi, speakIfVoice]
   );
 
   if (!open) return null;
@@ -253,11 +281,11 @@ export function ClassroomModal({
     e.preventDefault();
     const cleaned = sanitizeRoomCode(joinCode);
     if (!isValidRoomCode(cleaned)) {
-      setLocalError(
-        isHi
-          ? "कृपया 4 अंकों का मान्य कमरा कोड दर्ज करें।"
-          : "Please enter a valid 4-digit room code."
-      );
+      const msg = isHi
+        ? "कृपया 4 अंकों का मान्य कमरा कोड दर्ज करें।"
+        : "Please enter a valid 4-digit room code.";
+      setLocalError(msg);
+      speakIfVoice(msg);
       codeInputRef.current?.focus();
       return;
     }
@@ -312,7 +340,12 @@ export function ClassroomModal({
         <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Users className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
-            <h2 id={titleId} className="text-base sm:text-lg font-bold leading-tight">
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              id={titleId}
+              className="text-base sm:text-lg font-bold leading-tight outline-none focus-visible:outline-[2px] focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
+            >
               {isHi ? "कक्षा सिंक" : "Classroom Sync"}
             </h2>
             {role && roomCode && (

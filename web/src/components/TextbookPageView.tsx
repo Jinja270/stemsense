@@ -30,6 +30,7 @@ import type {
   PageBlock,
   PageResult,
   ReaderViewMode,
+  StudyLanguageCode,
   TutorNarrationResponse,
 } from "@/types/stemsense";
 
@@ -47,6 +48,8 @@ interface TextbookPageViewProps {
   inspectedBlockId: string | null;
   isPlaying: boolean;
   screenReaderMode?: boolean;
+  studyLang?: StudyLanguageCode;
+  onSpeakText?: (text: string) => void;
   onSelectBlock: (block: PageBlock, wordIndex?: number) => void;
   onInspectBlock: (block: PageBlock, focusTree?: boolean) => void;
   onOpenMathBraille?: (block: PageBlock) => void;
@@ -90,6 +93,8 @@ export function TextbookPageView({
   inspectedBlockId,
   isPlaying,
   screenReaderMode = false,
+  studyLang,
+  onSpeakText,
   onSelectBlock,
   onInspectBlock,
   onOpenMathBraille,
@@ -899,6 +904,15 @@ export function TextbookPageView({
                             type="button"
                             aria-pressed={Boolean(flatTables[block.block_id])}
                             aria-keyshortcuts="Alt+V"
+                            aria-label={
+                              flatTables[block.block_id]
+                                ? lang === "hi"
+                                  ? "ग्रिड तालिका दृश्य पर जाएँ"
+                                  : "Switch to Grid table view"
+                                : lang === "hi"
+                                  ? "फ़्लैट तालिका दृश्य पर जाएँ"
+                                  : "Switch to Flat table view"
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
                               setFlatTables((prev) => ({
@@ -1276,6 +1290,9 @@ export function TextbookPageView({
           }
           caption={exploringEquationBlock.source_crop?.caption_text}
           lang={lang}
+          studyLang={studyLang}
+          screenReaderMode={screenReaderMode}
+          onSpeakText={onSpeakText}
           returnFocusEl={exploreTriggerRefs.current.get(exploringEquationBlock.block_id) ?? null}
           externalNodeId={
             externalMathEquationId === exploringEquationBlock.block_id

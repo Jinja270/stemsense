@@ -12,6 +12,7 @@ export interface PaletteCommand {
   description: string;
   voicePhrase?: string;
   group?: string;
+  isSetting?: boolean;
   run: () => void;
 }
 
@@ -182,6 +183,7 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const commandRanRef = useRef(false);
   const optionRefs = useRef<Map<number, HTMLLIElement>>(new Map());
 
   useBackgroundInert(open);
@@ -210,11 +212,11 @@ export function CommandPalette({
   const orderedCommands = groupedCommands.ordered;
 
   const groupedHelp = useMemo(() => {
-    const tabItems = filtered.filter((cmd) =>
-      helpTab === "settings"
-        ? SETTINGS_BADGES.has(cmd.shortcut)
-        : !SETTINGS_BADGES.has(cmd.shortcut)
-    );
+    const tabItems = filtered.filter((cmd) => {
+      const isSettingItem =
+        cmd.isSetting !== undefined ? cmd.isSetting : SETTINGS_BADGES.has(cmd.shortcut);
+      return helpTab === "settings" ? isSettingItem : !isSettingItem;
+    });
     return buildCommandGroups(tabItems, fallbackGroupHeading);
   }, [filtered, helpTab, fallbackGroupHeading]);
 
@@ -225,6 +227,7 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!open) return;
+    commandRanRef.current = false;
     previouslyFocusedRef.current =
       document.activeElement instanceof HTMLElement && document.activeElement !== document.body
         ? document.activeElement
@@ -256,7 +259,9 @@ export function CommandPalette({
       window.removeEventListener("keydown", onWinEscape, true);
       const prev = previouslyFocusedRef.current;
       previouslyFocusedRef.current = null;
-      if (prev && typeof prev.focus === "function" && prev !== document.body) {
+      const shouldRestore = !commandRanRef.current;
+      commandRanRef.current = false;
+      if (shouldRestore && prev && typeof prev.focus === "function" && prev !== document.body) {
         window.setTimeout(() => {
           if (document.body.contains(prev)) {
             prev.focus();
@@ -334,6 +339,7 @@ export function CommandPalette({
         aria-selected={selected}
         onMouseEnter={() => setActiveIndex(idx)}
         onClick={() => {
+          commandRanRef.current = true;
           onClose();
           cmd.run();
         }}
@@ -418,6 +424,7 @@ export function CommandPalette({
             } else if (e.key === "Enter" && orderedCommands[activeIndex]) {
               e.preventDefault();
               const cmd = orderedCommands[activeIndex];
+              commandRanRef.current = true;
               onClose();
               cmd.run();
             }
@@ -462,14 +469,27 @@ export function CommandPalette({
                 const next = helpTab === "shortcuts" ? "settings" : "shortcuts";
                 setHelpTab(next);
                 helpTabsRef.current[next === "shortcuts" ? 0 : 1]?.focus();
+                if (!screenReaderMode && onAnnounce) {
+                  onAnnounce(
+                    next === "shortcuts"
+                      ? lang === "hi" ? "शॉर्टकट टैब" : "Shortcuts tab"
+                      : lang === "hi" ? "सेटिंग्स और प्रोफ़ाइल टैब" : "Settings and Profiles tab"
+                  );
+                }
               } else if (e.key === "Home") {
                 e.preventDefault();
                 setHelpTab("shortcuts");
                 helpTabsRef.current[0]?.focus();
+                if (!screenReaderMode && onAnnounce) {
+                  onAnnounce(lang === "hi" ? "शॉर्टकट टैब" : "Shortcuts tab");
+                }
               } else if (e.key === "End") {
                 e.preventDefault();
                 setHelpTab("settings");
                 helpTabsRef.current[1]?.focus();
+                if (!screenReaderMode && onAnnounce) {
+                  onAnnounce(lang === "hi" ? "सेटिंग्स और प्रोफ़ाइल टैब" : "Settings and Profiles tab");
+                }
               }
             }}
           >
@@ -483,7 +503,12 @@ export function CommandPalette({
               aria-selected={helpTab === "shortcuts"}
               aria-controls={`${helpTabIdPrefix}-panel-shortcuts`}
               tabIndex={helpTab === "shortcuts" ? 0 : -1}
-              onClick={() => setHelpTab("shortcuts")}
+              onClick={() => {
+                setHelpTab("shortcuts");
+                if (!screenReaderMode && onAnnounce) {
+                  onAnnounce(lang === "hi" ? "शॉर्टकट टैब" : "Shortcuts tab");
+                }
+              }}
               className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
                 helpTab === "shortcuts"
                   ? "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] -mb-px"
@@ -502,7 +527,12 @@ export function CommandPalette({
               aria-selected={helpTab === "settings"}
               aria-controls={`${helpTabIdPrefix}-panel-settings`}
               tabIndex={helpTab === "settings" ? 0 : -1}
-              onClick={() => setHelpTab("settings")}
+              onClick={() => {
+                setHelpTab("settings");
+                if (!screenReaderMode && onAnnounce) {
+                  onAnnounce(lang === "hi" ? "सेटिंग्स और प्रोफ़ाइल टैब" : "Settings and Profiles tab");
+                }
+              }}
               className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
                 helpTab === "settings"
                   ? "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] -mb-px"
@@ -633,6 +663,7 @@ export function CommandPalette({
                             <button
                               type="button"
                               onClick={() => {
+                                commandRanRef.current = true;
                                 onClose();
                                 cmd.run();
                               }}
@@ -675,6 +706,7 @@ export function CommandPalette({
                       <button
                         type="button"
                         onClick={() => {
+                          commandRanRef.current = true;
                           onClose();
                           cmd.run();
                         }}

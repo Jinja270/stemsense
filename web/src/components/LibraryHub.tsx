@@ -29,6 +29,7 @@ import {
   transcribeVoiceQuery,
 } from "@/lib/parityClient";
 import { type BookShelfEntry } from "@/lib/studyTools";
+import { stopAllAppAudio } from "@/lib/ttsClient";
 import { VISION_PROFILES, type VisionProfileId } from "@/lib/visionProfiles";
 import type { LanguageCode, NcertSampleInfo, StudyLanguageCode } from "@/types/stemsense";
 
@@ -306,20 +307,36 @@ export function LibraryHub({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const searchHitRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const hasAnnouncedRef = useRef(false);
   const hasFocusedRef = useRef(false);
 
   useEffect(() => {
-    fetchLibraryCatalog().then(setCatalog).catch(() => {});
-  }, []);
+    fetchLibraryCatalog()
+      .then(setCatalog)
+      .catch(() => {
+        const msg = isHi
+          ? "पुस्तकालय सूची लोड नहीं हो सकी।"
+          : "Could not load library catalog.";
+        setStatusMsg(msg);
+        playAlertClip("sync_error", lang, {
+          earcon: "error",
+          srText: msg,
+          screenReaderMode,
+        });
+      });
+  }, [isHi, lang, screenReaderMode]);
 
   useEffect(() => {
     let active = true;
     fetch("/health")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { tts_effective_provider?: string } | null) => {
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<{ tts_effective_provider?: string }>;
+      })
+      .then((data) => {
         if (!active || !data) return;
         const p = (data.tts_effective_provider || "").toLowerCase();
         if (p === "supertonic") {
@@ -336,7 +353,7 @@ export function LibraryHub({
       })
       .catch(() => {
         if (!active) return;
-        setTtsHealth({ label: "TTS Ready", labelHi: "TTS तैयार", provider: "fallback", online: false });
+        setTtsHealth({ label: "TTS Offline", labelHi: "TTS ऑफ़लाइन", provider: "offline", online: false });
       });
     return () => {
       active = false;
@@ -450,24 +467,53 @@ export function LibraryHub({
           : `STEMSense Library. ${items.length} items available. Focused on ${items[0]?.label || "Continue Reading"}. Use Up and Down arrows to browse, Enter to open, Slash to search, U to upload, or 0 for help.`;
         setStatusMsg(msg);
         announceToScreenReader(msg, "polite");
+        if (!screenReaderMode) {
+          let alreadyGreeted = false;
+          try {
+            alreadyGreeted = window.sessionStorage.getItem("stemsense.library_greeted.v1") === "1";
+            if (!alreadyGreeted) {
+              window.sessionStorage.setItem("stemsense.library_greeted.v1", "1");
+            }
+          } catch {
+            // sessionStorage unavailable
+          }
+          if (!alreadyGreeted) {
+            onSpeak(msg);
+          }
+        }
       }
     }, 60);
     return () => window.clearTimeout(t);
-  }, [isHi, items]);
+  }, [isHi, items, onSpeak, screenReaderMode]);
+
+  const visibleSearchHits = useMemo(() => searchHits.slice(0, 8), [searchHits]);
 
   const moveFocus = useCallback(
     (nextIdx: number) => {
-      if (items.length === 0) return;
-      const clamped = ((nextIdx % items.length) + items.length) % items.length;
+      const hitCount = visibleSearchHits.length;
+      const totalCount = hitCount + items.length;
+      if (totalCount === 0) return;
+      const clamped = ((nextIdx % totalCount) + totalCount) % totalCount;
       setFocusedIdx(clamped);
-      itemRefs.current[clamped]?.focus();
-      const target = items[clamped];
+      if (clamped < hitCount) {
+        const hit = visibleSearchHits[clamped];
+        searchHitRefs.current[clamped]?.focus();
+        const title = formatCleanBookTitle(hit.doc_title, catalog);
+        const msg = isHi
+          ? `खोज परिणाम ${clamped + 1} / ${hitCount}: ${title}, पृष्ठ ${hit.page_number}.`
+          : `Search result ${clamped + 1} of ${hitCount}: ${title}, page ${hit.page_number}.`;
+        reportStatus(msg, "polite", true);
+        return;
+      }
+      const itemIdx = clamped - hitCount;
+      itemRefs.current[itemIdx]?.focus();
+      const target = items[itemIdx];
       const msg = isHi
-        ? `${clamped + 1} / ${items.length}: ${target.label}. ${target.meta}.`
-        : `${clamped + 1} of ${items.length}: ${target.label}. ${target.meta}.`;
+        ? `${itemIdx + 1} / ${items.length}: ${target.label}. ${target.meta}.`
+        : `${itemIdx + 1} of ${items.length}: ${target.label}. ${target.meta}.`;
       reportStatus(msg, "polite", true);
     },
-    [isHi, items, reportStatus],
+    [catalog, isHi, items, reportStatus, visibleSearchHits],
   );
 
   const runSearch = useCallback(
@@ -481,6 +527,12 @@ export function LibraryHub({
       try {
         const hits = await runMultiChapterSearch(q);
         setSearchHits(hits);
+        if (hits.length > 0) {
+          setFocusedIdx(0);
+          window.setTimeout(() => {
+            searchHitRefs.current[0]?.focus({ preventScroll: true });
+          }, 30);
+        }
         const msg =
           hits.length > 0
             ? isHi
@@ -512,6 +564,7 @@ export function LibraryHub({
       return;
     }
     try {
+      stopAllAppAudio();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
       chunksRef.current = [];
@@ -533,7 +586,12 @@ export function LibraryHub({
             reportStatus(msg, "polite", true);
           }
         } catch (err) {
-          const msg = err instanceof Error ? err.message : "Voice search failed.";
+          const msg =
+            err instanceof Error
+              ? err.message
+              : isHi
+                ? "वॉइस खोज विफल रही।"
+                : "Voice search failed.";
           setStatusMsg(msg);
           playAlertClip("search_failed", lang, {
             earcon: "error",
@@ -581,7 +639,12 @@ export function LibraryHub({
       if (isInput) {
         if (e.key === "Escape") {
           (target as HTMLElement).blur();
-          itemRefs.current[focusedIdx]?.focus();
+          const hitCount = visibleSearchHits.length;
+          if (focusedIdx < hitCount) {
+            searchHitRefs.current[focusedIdx]?.focus();
+          } else {
+            itemRefs.current[focusedIdx - hitCount]?.focus();
+          }
         }
         return;
       }
@@ -646,7 +709,19 @@ export function LibraryHub({
       } else if (e.key === "Enter" || e.key === " ") {
         if (target?.tagName === "BUTTON") return;
         e.preventDefault();
-        const item = items[focusedIdx];
+        const hitCount = visibleSearchHits.length;
+        if (focusedIdx < hitCount) {
+          const hit = visibleSearchHits[focusedIdx];
+          if (hit) {
+            if (hit.doc_id.toLowerCase().endsWith(".pdf")) {
+              onOpenLibraryPdf(hit.doc_id, hit.page_number);
+            } else {
+              onOpenSearchPage(hit.page_number);
+            }
+          }
+          return;
+        }
+        const item = items[focusedIdx - hitCount];
         if (item) activateItem(item);
       } else if (shortcutsDisabled) {
         return;
@@ -700,11 +775,14 @@ export function LibraryHub({
       items,
       moveFocus,
       onOpenHelpMenu,
+      onOpenLibraryPdf,
       onOpenParitySuite,
+      onOpenSearchPage,
       reportStatus,
       screenReaderMode,
       shortcutsDisabled,
       toggleVoiceSearch,
+      visibleSearchHits,
     ],
   );
 
@@ -720,11 +798,16 @@ export function LibraryHub({
       return;
     }
     try {
-      setStatusMsg(`Importing ${file.name}...`);
+      setStatusMsg(isHi ? `${file.name} आयात हो रहा है...` : `Importing ${file.name}...`);
       const doc = await importMultiFormatFile(file, lang);
       onOpenImportedDoc(doc);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not import file.";
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isHi
+            ? "फ़ाइल आयात नहीं हो सकी।"
+            : "Could not import file.";
       setStatusMsg(msg);
       playAlertClip("file_import_failed", lang, {
         earcon: "error",
@@ -939,7 +1022,7 @@ export function LibraryHub({
                   </label>
                   <select
                     id="library-study-lang"
-                    aria-label="Study & voice language"
+                    aria-label={isHi ? "अध्ययन व आवाज़ भाषा" : "Study & voice language"}
                     value={studyLang ?? lang}
                     onChange={(e) => onChangeStudyLang(e.target.value as StudyLanguageCode)}
                     className="min-h-9 h-9 px-2.5 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data max-w-[165px]"
@@ -999,14 +1082,19 @@ export function LibraryHub({
               <button
                 type="button"
                 onClick={() => {
+                  if (onOpenHelpMenu) {
+                    onOpenHelpMenu();
+                    return;
+                  }
                   const help = isHi
                     ? "तीर कुंजियों से किताबें बदलें, एंटर से खोलें, स्लैश से खोजें, यू से अपलोड करें।"
                     : "Library keys: Up and Down arrows to browse, Enter to open, 1 to 9 quick launch, Slash to search all chapters, U to upload PDF, EPUB, DOCX, or PPTX, S for Parity Suite.";
-                  setStatusMsg(help);
-                  onSpeak(help);
+                  reportStatus(help, "polite", true);
                 }}
+                aria-haspopup={onOpenHelpMenu ? "dialog" : undefined}
+                aria-keyshortcuts={screenReaderMode ? "Alt+Shift+0" : "0"}
                 className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold mono-data hover:bg-[var(--accent-soft)] transition-colors whitespace-nowrap shrink-0"
-                aria-label={isHi ? "सहायता (0) — कीबोर्ड गाइड सुनें" : "Keys (0) — Speak keyboard guide"}
+                aria-label={isHi ? "सहायता (0) — कीबोर्ड गाइड खोलें" : "Keys (0) — Open keyboard guide"}
               >
                 <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{isHi ? "सहायता (0)" : "Keys (0)"}</span>
@@ -1069,7 +1157,15 @@ export function LibraryHub({
                     ? "Mic (M) — आवाज़ से खोजें"
                     : "Mic (M) — Voice search by microphone"
               }
-              title={isRecording ? "Stop & Search (M)" : "Voice Search (M)"}
+              title={
+                isRecording
+                  ? isHi
+                    ? "रोकें और खोजें (M)"
+                    : "Stop & Search (M)"
+                  : isHi
+                    ? "आवाज़ से खोजें (M)"
+                    : "Voice Search (M)"
+              }
               aria-keyshortcuts="M"
               className={`h-11 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 border-[1.5px] text-xs font-bold mono-data shrink-0 transition-colors ${
                 isRecording
@@ -1082,7 +1178,15 @@ export function LibraryHub({
               ) : (
                 <Mic className="w-4 h-4" aria-hidden="true" />
               )}
-              <span className="hidden sm:inline">{isRecording ? "Stop" : "Mic (M)"}</span>
+              <span className="hidden sm:inline">
+                {isRecording
+                  ? isHi
+                    ? "रोकें"
+                    : "Stop"
+                  : isHi
+                    ? "माइक (M)"
+                    : "Mic (M)"}
+              </span>
             </button>
             <button
               type="submit"
@@ -1113,6 +1217,11 @@ export function LibraryHub({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             aria-keyshortcuts="U"
+            aria-label={
+              isHi
+                ? "PDF या फ़ोटो अपलोड करें (U)"
+                : "Upload PDF or Photo (U)"
+            }
             className="h-auto min-h-11 py-2 sm:py-0 px-4 rounded-lg inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--ink-primary)] text-[var(--bg-surface)] text-xs font-bold mono-data hover:opacity-90 transition-opacity sm:whitespace-nowrap max-w-full shrink-0"
           >
             <FileUp className="w-4 h-4" aria-hidden="true" />
@@ -1142,10 +1251,16 @@ export function LibraryHub({
                   type="button"
                   onClick={() => {
                     onSelectVisionProfile(item.id);
+                    const wasSrOn = screenReaderMode;
                     if (screenReaderMode && onToggleScreenReaderMode) {
                       onToggleScreenReaderMode();
                     }
-                    onSpeak(`Vision profile set to ${isHi ? item.labelHi : item.labelEn}.`);
+                    const msg = isHi
+                      ? `दृष्टि प्रोफ़ाइल ${item.labelHi} पर सेट की गई।`
+                      : `Vision profile set to ${item.labelEn}.`;
+                    if (wasSrOn || !screenReaderMode) {
+                      reportStatus(msg, "polite", true);
+                    }
                   }}
                   aria-pressed={selected}
                   title={def ? (isHi ? def.conditionHi : def.conditionEn) : undefined}
@@ -1163,12 +1278,28 @@ export function LibraryHub({
               type="button"
               onClick={() => {
                 if (onToggleScreenReaderMode) {
+                  const nextOn = !screenReaderMode;
                   onToggleScreenReaderMode();
-                  const nextState = !screenReaderMode ? "ON" : "OFF";
-                  onSpeak(`Screen-Reader First mode ${nextState}.`);
+                  const msg = nextOn
+                    ? isHi
+                      ? "स्क्रीन-रीडर प्रथम मोड चालू। शॉर्टकट अब Alt+Shift के साथ काम करेंगे।"
+                      : "Screen-Reader First mode ON. Shortcuts now use Alt+Shift."
+                    : isHi
+                      ? "स्क्रीन-रीडर प्रथम मोड बंद। एक-कुंजी शॉर्टकट चालू।"
+                      : "Screen-Reader First mode OFF. Single-key shortcuts enabled.";
+                  setStatusMsg(msg);
+                  announceToScreenReader(msg, "polite");
+                  // Never speak over NVDA/JAWS when turning SR-First ON.
+                  if (!nextOn) {
+                    onSpeak(msg);
+                  }
                 } else {
                   onSelectVisionProfile("standard");
-                  onSpeak("Screen-Reader First mode toggled.");
+                  reportStatus(
+                    isHi ? "मानक प्रोफ़ाइल चुनी गई।" : "Standard profile selected.",
+                    "polite",
+                    true,
+                  );
                 }
               }}
               aria-pressed={screenReaderMode}
@@ -1204,23 +1335,35 @@ export function LibraryHub({
               </button>
             </div>
             <ul className="space-y-2">
-              {searchHits.slice(0, 8).map((hit, idx) => (
+              {visibleSearchHits.map((hit, idx) => (
                 <li key={`${hit.doc_id}-${hit.page_number}-${idx}`}>
                   <button
+                    ref={(el) => {
+                      searchHitRefs.current[idx] = el;
+                    }}
                     type="button"
+                    onFocus={() => setFocusedIdx(idx)}
                     onClick={() =>
                       hit.doc_id.toLowerCase().endsWith(".pdf")
                         ? onOpenLibraryPdf(hit.doc_id, hit.page_number)
                         : onOpenSearchPage(hit.page_number)
                     }
-                    className="w-full text-left p-2.5 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-canvas)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors"
+                    className={`w-full text-left p-2.5 rounded-lg border transition-colors ${
+                      focusedIdx === idx
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                        : "border-[var(--border-muted)] bg-[var(--bg-canvas)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                    }`}
                   >
                     <div className="text-xs font-bold flex items-center justify-between gap-2">
                       <span>{formatCleanBookTitle(hit.doc_title, catalog)}</span>
                       <span className="mono-data text-[11px] font-normal text-[var(--ink-secondary)] shrink-0">
                         {hit.match_count && hit.match_count > 1
-                          ? `${hit.match_count} matching pages · Starts P${hit.page_number}`
-                          : `Page ${hit.page_number}`}
+                          ? isHi
+                            ? `${hit.match_count} मिलान पृष्ठ · पृ. ${hit.page_number} से`
+                            : `${hit.match_count} matching pages · Starts P${hit.page_number}`
+                          : isHi
+                            ? `पृष्ठ ${hit.page_number}`
+                            : `Page ${hit.page_number}`}
                       </span>
                     </div>
                     <p className="text-xs text-[var(--ink-secondary)] mt-0.5">{hit.snippet}</p>
@@ -1241,7 +1384,7 @@ export function LibraryHub({
                   itemRefs.current[resumeEntry.idx] = el;
                 }}
                 type="button"
-                onFocus={() => setFocusedIdx(resumeEntry.idx)}
+                onFocus={() => setFocusedIdx(visibleSearchHits.length + resumeEntry.idx)}
                 onClick={() => activateItem(resumeEntry.item)}
                 className="w-full text-left p-5 sm:p-6 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:opacity-95 transition-opacity focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
               >
@@ -1302,7 +1445,7 @@ export function LibraryHub({
                 }
               >
                 {sampleEntries.map(({ item, idx }) => {
-                  const isActive = idx === focusedIdx;
+                  const isActive = visibleSearchHits.length + idx === focusedIdx;
                   return (
                     <li key={item.key} className="min-w-0">
                       <button
@@ -1310,7 +1453,7 @@ export function LibraryHub({
                           itemRefs.current[idx] = el;
                         }}
                         type="button"
-                        onFocus={() => setFocusedIdx(idx)}
+                        onFocus={() => setFocusedIdx(visibleSearchHits.length + idx)}
                         onClick={() => activateItem(item)}
                         className={`w-full h-full text-left p-4 rounded-lg border-[1.5px] transition-colors flex flex-col justify-between gap-3 focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] ${
                           isActive
@@ -1370,7 +1513,7 @@ export function LibraryHub({
                 }
               >
                 {shelfEntries.map(({ item, idx }) => {
-                  const isActive = idx === focusedIdx;
+                  const isActive = visibleSearchHits.length + idx === focusedIdx;
                   const entryProgress =
                     item.entry.totalPages > 0
                       ? Math.min(100, Math.max(0, Math.round((item.entry.lastPage / item.entry.totalPages) * 100)))
@@ -1382,7 +1525,7 @@ export function LibraryHub({
                           itemRefs.current[idx] = el;
                         }}
                         type="button"
-                        onFocus={() => setFocusedIdx(idx)}
+                        onFocus={() => setFocusedIdx(visibleSearchHits.length + idx)}
                         onClick={() => activateItem(item)}
                         aria-label={`${idx + 1}. ${item.label}. ${item.meta}`}
                         className={`w-full h-full text-left p-4 rounded-lg border-[1.5px] transition-colors flex flex-col justify-between gap-2.5 focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] ${

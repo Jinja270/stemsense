@@ -60,12 +60,16 @@ function trapTabKey(e: React.KeyboardEvent, container: HTMLElement | null): void
 interface CloudAuthButtonProps {
   defaultRole: "teacher" | "student";
   lang: LanguageCode;
+  screenReaderMode?: boolean;
+  onSpeakText?: (text: string) => void;
   onAuthChange?: (profile: CloudUserProfile | null) => void;
 }
 
 export function CloudAuthButton({
   defaultRole,
   lang,
+  screenReaderMode = false,
+  onSpeakText,
   onAuthChange,
 }: CloudAuthButtonProps) {
   const isHi = lang === "hi";
@@ -97,6 +101,27 @@ export function CloudAuthButton({
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const onSpeakTextRef = useRef(onSpeakText);
+  const screenReaderModeRef = useRef(screenReaderMode);
+
+  useEffect(() => {
+    onSpeakTextRef.current = onSpeakText;
+    screenReaderModeRef.current = screenReaderMode;
+  }, [onSpeakText, screenReaderMode]);
+
+  const speakOrAnnounce = useCallback((text: string, priority: "polite" | "assertive" = "polite") => {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    if (screenReaderModeRef.current) {
+      announceToScreenReader(clean, priority);
+      return;
+    }
+    if (onSpeakTextRef.current) {
+      onSpeakTextRef.current(clean);
+    } else {
+      announceToScreenReader(clean, priority);
+    }
+  }, []);
 
   const refreshState = useCallback(async () => {
     setPendingCount(getPendingCloudSyncCount());
@@ -166,6 +191,16 @@ export function CloudAuthButton({
             ? document.activeElement
             : triggerBtnRef.current;
         wasOpenRef.current = true;
+        speakOrAnnounce(
+          profile
+            ? isHi
+              ? "खाता संवाद खुला। सिंक या साइन आउट चुनें, या Escape दबाएँ।"
+              : "Account dialog open. Choose Sync Now or Sign Out, or press Escape to close."
+            : isHi
+              ? "साइन इन संवाद खुला। ईमेल और पासवर्ड दर्ज करें, या डेमो खाता आज़माएँ।"
+              : "Sign in dialog open. Enter email and password, or try the demo account.",
+          "polite"
+        );
       }
       if (!dlg.open) dlg.showModal();
       const timer = window.setTimeout(() => {
@@ -208,13 +243,15 @@ export function CloudAuthButton({
     try {
       const res = await flushCloudSyncQueue();
       setPendingCount(res.remaining);
-      if (res.error) setErrorMsg(res.error);
-      else {
-        setInfoMsg(
-          isHi
-            ? `क्लाउड सिंक पूर्ण (${res.flushed} अपलोड)।`
-            : `Cloud sync complete (${res.flushed} synced).`
-        );
+      if (res.error) {
+        setErrorMsg(res.error);
+        speakOrAnnounce(res.error, "assertive");
+      } else {
+        const msg = isHi
+          ? `क्लाउड सिंक पूर्ण (${res.flushed} अपलोड)।`
+          : `Cloud sync complete (${res.flushed} synced).`;
+        setInfoMsg(msg);
+        speakOrAnnounce(msg, "polite");
       }
     } finally {
       setSyncing(false);
@@ -226,9 +263,23 @@ export function CloudAuthButton({
     setErrorMsg(null);
     setInfoMsg(null);
     if (!email.trim() || !password) {
-      setErrorMsg(
-        isHi ? "ईमेल और पासवर्ड आवश्यक हैं।" : "Email and password are required."
-      );
+      const msg = isHi ? "ईमेल और पासवर्ड आवश्यक हैं।" : "Email and password are required.";
+      setErrorMsg(msg);
+      speakOrAnnounce(msg, "assertive");
+      return;
+    }
+    if (mode === "signup" && !fullName.trim()) {
+      const msg = isHi ? "पूरा नाम आवश्यक है।" : "Full name is required.";
+      setErrorMsg(msg);
+      speakOrAnnounce(msg, "assertive");
+      return;
+    }
+    if (mode === "signup" && password.length < 6) {
+      const msg = isHi
+        ? "पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।"
+        : "Password must be at least 6 characters.";
+      setErrorMsg(msg);
+      speakOrAnnounce(msg, "assertive");
       return;
     }
     setBusy(true);
@@ -237,17 +288,13 @@ export function CloudAuthButton({
         const p = await signInCloudAccount(email, password);
         setProfile(p);
         onAuthChange?.(p);
-        announceToScreenReader(
+        speakOrAnnounce(
           isHi ? "क्लाउड सिंक साइन इन सफल।" : "Signed in to cloud sync.",
           "polite"
         );
         setModalOpen(false);
         setPassword("");
       } else {
-        if (!fullName.trim()) {
-          setErrorMsg(isHi ? "पूरा नाम आवश्यक है।" : "Full name is required.");
-          return;
-        }
         const res = await signUpCloudAccount({
           email,
           password,
@@ -255,28 +302,33 @@ export function CloudAuthButton({
           role,
         });
         if (res.needsEmailConfirm) {
-          setInfoMsg(
-            isHi
-              ? "खाता बन गया! साइन इन करने से पहले अपने ईमेल की पुष्टि करें।"
-              : "Account created! Check your email to confirm before signing in."
-          );
+          const msg = isHi
+            ? "खाता बन गया! साइन इन करने से पहले अपने ईमेल की पुष्टि करें।"
+            : "Account created! Check your email to confirm before signing in.";
+          setInfoMsg(msg);
+          speakOrAnnounce(msg, "polite");
           setMode("signin");
         } else {
           setProfile(res.profile);
           onAuthChange?.(res.profile);
+          speakOrAnnounce(
+            isHi ? "खाता बन गया और साइन इन सफल।" : "Account created and signed in.",
+            "polite"
+          );
           setModalOpen(false);
           setPassword("");
         }
       }
       setPendingCount(getPendingCloudSyncCount());
     } catch (err) {
-      setErrorMsg(
+      const msg =
         err instanceof Error
           ? err.message
           : isHi
             ? "प्रमाणीकरण विफल।"
-            : "Authentication failed."
-      );
+            : "Authentication failed.";
+      setErrorMsg(msg);
+      speakOrAnnounce(msg, "assertive");
     } finally {
       setBusy(false);
     }
@@ -288,7 +340,7 @@ export function CloudAuthButton({
     const targetRole = role;
     setBusy(true);
     setDemoBusy(true);
-    announceToScreenReader(
+    speakOrAnnounce(
       targetRole === "teacher"
         ? isHi
           ? "शिक्षक डेमो खाते में साइन इन किया जा रहा है..."
@@ -302,7 +354,7 @@ export function CloudAuthButton({
       const p = await signInDemoAccount(targetRole);
       setProfile(p);
       onAuthChange?.(p);
-      announceToScreenReader(
+      speakOrAnnounce(
         targetRole === "teacher"
           ? isHi
             ? "शिक्षक डेमो खाते में साइन इन सफल।"
@@ -323,7 +375,7 @@ export function CloudAuthButton({
             ? "डेमो खाता साइन इन विफल।"
             : "Demo account sign in failed.";
       setErrorMsg(msg);
-      announceToScreenReader(msg, "assertive");
+      speakOrAnnounce(msg, "assertive");
     } finally {
       setDemoBusy(false);
       setBusy(false);
@@ -336,6 +388,7 @@ export function CloudAuthButton({
       await signOutCloudAccount();
       setProfile(null);
       onAuthChange?.(null);
+      speakOrAnnounce(isHi ? "साइन आउट सफल।" : "Signed out.", "polite");
       setModalOpen(false);
     } finally {
       setBusy(false);
@@ -347,13 +400,17 @@ export function CloudAuthButton({
     try {
       await navigator.clipboard.writeText(profile.email);
       setCopiedEmail(true);
-      announceToScreenReader(
+      speakOrAnnounce(
         isHi ? `ईमेल ${profile.email} कॉपी हो गया।` : `Copied email ${profile.email}.`,
         "polite"
       );
       window.setTimeout(() => setCopiedEmail(false), 1800);
     } catch {
+      const msg = isHi
+        ? `क्लिपबोर्ड कॉपी विफल। ईमेल: ${profile.email}`
+        : `Could not copy email. Email is ${profile.email}.`;
       setInfoMsg(profile.email);
+      speakOrAnnounce(msg, "assertive");
     }
   };
 
@@ -374,6 +431,7 @@ export function CloudAuthButton({
       <button
         ref={triggerBtnRef}
         type="button"
+        data-cloud-auth-btn="true"
         title={
           profile
             ? `${displayName}${profile.email ? ` · ${profile.email}` : ""}${!online ? (isHi ? " (ऑफ़लाइन)" : " (offline)") : ""}${pendingCount > 0 ? ` (${pendingCount} ${isHi ? "प्रतीक्षित" : "pending"})` : ""}`
@@ -589,7 +647,7 @@ export function CloudAuthButton({
               </div>
             </div>
           ) : (
-            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
+            <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
               {mode === "signup" && (
                 <>
                   <label className="block space-y-1 text-xs font-bold">

@@ -20,7 +20,7 @@ import {
   type BookmarkEntry,
   type BookShelfEntry,
 } from "@/lib/studyTools";
-import { clearTtsClientCache } from "@/lib/ttsClient";
+import { clearTtsClientCache, stopAllAppAudio } from "@/lib/ttsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 export type StudyToolsTab = "bookmarks" | "pronunciation" | "shelf" | "math" | "export";
@@ -29,6 +29,7 @@ interface StudyToolsModalProps {
   open: boolean;
   initialTab?: StudyToolsTab;
   lang: LanguageCode;
+  screenReaderMode?: boolean;
   fontId: AccessibleFontId;
   readingRuler: boolean;
   bookmarks: BookmarkEntry[];
@@ -99,6 +100,7 @@ export function StudyToolsModal({
   open,
   initialTab = "bookmarks",
   lang,
+  screenReaderMode = false,
   fontId,
   readingRuler,
   bookmarks,
@@ -146,6 +148,16 @@ export function StudyToolsModal({
 
   useBackgroundInert(open);
 
+  const speakIfVoice = useCallback(
+    (msg: string) => {
+      if (!screenReaderMode) onSpeakText(msg);
+    },
+    [onSpeakText, screenReaderMode]
+  );
+
+  const onSpeakRef = useRef(speakIfVoice);
+  onSpeakRef.current = speakIfVoice;
+
   const stopMathMic = useCallback((cancelTranscription = false) => {
     if (cancelTranscription) {
       abortTranscriptionRef.current = true;
@@ -175,6 +187,9 @@ export function StudyToolsModal({
       setTab(initialTab);
       setStatusMsg("");
       abortTranscriptionRef.current = false;
+      onSpeakRef.current(
+        lang === "hi" ? "अध्ययन उपकरण खुले।" : "Study tools opened."
+      );
       const timer = window.setTimeout(() => headingRef.current?.focus(), 0);
       return () => {
         window.clearTimeout(timer);
@@ -231,6 +246,7 @@ export function StudyToolsModal({
       const target = tabs[nextIdx];
       setTab(target.id);
       tabRefs.current[target.id]?.focus();
+      speakIfVoice(lang === "hi" ? target.labelHi : target.labelEn);
     }
   };
 
@@ -243,11 +259,12 @@ export function StudyToolsModal({
     onSavePronunciationMap(next);
     setPronWord("");
     setPronSpoken("");
-    setStatusMsg(
+    const msg =
       lang === "hi"
         ? `उच्चारण जोड़ा गया: ${w} → ${s}`
-        : `Added pronunciation: ${w} as ${s}.`
-    );
+        : `Added pronunciation: ${w} as ${s}.`;
+    setStatusMsg(msg);
+    speakIfVoice(msg);
   };
 
   const handleRemovePron = (word: string) => {
@@ -255,9 +272,10 @@ export function StudyToolsModal({
     delete next[word];
     clearTtsClientCache();
     onSavePronunciationMap(next);
-    setStatusMsg(
-      lang === "hi" ? `उच्चारण हटाया गया: ${word}` : `Removed pronunciation for ${word}.`
-    );
+    const msg =
+      lang === "hi" ? `उच्चारण हटाया गया: ${word}` : `Removed pronunciation for ${word}.`;
+    setStatusMsg(msg);
+    speakIfVoice(msg);
   };
 
   const handleConvertMath = async (override?: string) => {
@@ -275,9 +293,10 @@ export function StudyToolsModal({
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { latex: string };
       setMathLatex(data.latex || "");
-      setStatusMsg(
-        lang === "hi" ? "LaTeX समीकरण तैयार है।" : "Converted spoken math to LaTeX."
-      );
+      const msg =
+        lang === "hi" ? "LaTeX समीकरण तैयार है।" : "Converted spoken math to LaTeX.";
+      setStatusMsg(msg);
+      speakIfVoice(msg);
     } catch {
       const msg =
         lang === "hi"
@@ -285,6 +304,7 @@ export function StudyToolsModal({
           : "Could not convert spoken math right now.";
       setMathError(msg);
       setStatusMsg(msg);
+      speakIfVoice(msg);
     } finally {
       setMathLoading(false);
     }
@@ -304,9 +324,11 @@ export function StudyToolsModal({
           : "Microphone is unavailable in this browser.";
       setMathError(msg);
       setStatusMsg(msg);
+      speakIfVoice(msg);
       return;
     }
     try {
+      stopAllAppAudio();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mathStreamRef.current = stream;
       const rec = new MediaRecorder(stream);
@@ -344,13 +366,16 @@ export function StudyToolsModal({
               : "Could not transcribe voice. Try typing.";
           setMathError(msg);
           setStatusMsg(msg);
+          speakIfVoice(msg);
           setMathLoading(false);
         }
       };
       mathRecorderRef.current = rec;
       rec.start(250);
       setMathRecording(true);
-      setStatusMsg(lang === "hi" ? "माइक्रोफ़ोन रिकॉर्ड कर रहा है…" : "Recording spoken math…");
+      const msg = lang === "hi" ? "माइक्रोफ़ोन रिकॉर्ड कर रहा है…" : "Recording spoken math…";
+      setStatusMsg(msg);
+      speakIfVoice(msg);
     } catch {
       const msg =
         lang === "hi"
@@ -358,6 +383,7 @@ export function StudyToolsModal({
           : "Microphone permission denied.";
       setMathError(msg);
       setStatusMsg(msg);
+      speakIfVoice(msg);
     }
   };
 
@@ -417,7 +443,10 @@ export function StudyToolsModal({
               aria-selected={tab === t.id}
               aria-controls={`${baseId}-panel-${t.id}`}
               tabIndex={tab === t.id ? 0 : -1}
-              onClick={() => setTab(t.id)}
+              onClick={() => {
+                setTab(t.id);
+                speakIfVoice(lang === "hi" ? t.labelHi : t.labelEn);
+              }}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
               className={`px-3 py-2 text-xs font-bold border-t-[1.5px] border-x-[1.5px] ${
                 tab === t.id
@@ -460,7 +489,9 @@ export function StudyToolsModal({
                   onClick={() => {
                     onAddBookmark(bmNote.trim());
                     setBmNote("");
-                    setStatusMsg(lang === "hi" ? "बुकमार्क सहेजा गया।" : "Bookmark saved.");
+                    const msg = lang === "hi" ? "बुकमार्क सहेजा गया।" : "Bookmark saved.";
+                    setStatusMsg(msg);
+                    speakIfVoice(msg);
                   }}
                   className="h-10 px-4 inline-flex items-center justify-center gap-1.5 bg-[var(--accent)] text-[var(--accent-ink)] font-bold text-xs border-[1.5px] border-[var(--accent)]"
                 >
@@ -498,7 +529,12 @@ export function StudyToolsModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onDeleteBookmark(bm.id)}
+                        onClick={() => {
+                          onDeleteBookmark(bm.id);
+                          const msg = lang === "hi" ? "बुकमार्क हटाया गया।" : "Bookmark deleted.";
+                          setStatusMsg(msg);
+                          speakIfVoice(msg);
+                        }}
                         aria-label="Delete bookmark"
                         className="w-8 h-8 inline-flex items-center justify-center border border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
                       >
@@ -676,7 +712,11 @@ export function StudyToolsModal({
                   <span>{mathLoading ? "…" : lang === "hi" ? "बदलें" : "Convert"}</span>
                 </button>
               </div>
-              {mathError && <p className="text-xs font-bold text-[var(--danger-ink)]">{mathError}</p>}
+              {mathError && (
+                <p role="alert" className="text-xs font-bold text-[var(--danger-ink)]">
+                  {mathError}
+                </p>
+              )}
               {mathLatex && (
                 <div className="border-2 border-[var(--accent)] bg-[var(--accent-soft)] p-4 flex flex-col gap-3">
                   <div className="text-2xl text-[var(--ink-primary)]">

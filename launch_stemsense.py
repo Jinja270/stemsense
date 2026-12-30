@@ -484,6 +484,7 @@ def _open_app_window(url: str, edition: str = "both") -> tuple[subprocess.Popen[
             "--no-default-browser-check",
             "--disable-extensions",
             "--disable-background-mode",
+            "--autoplay-policy=no-user-gesture-required",
         ]
         proc = subprocess.Popen(cmd)
         _assign_windows_app_id(profile_dir, _get_app_user_model_id(key))

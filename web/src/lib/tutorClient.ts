@@ -7,6 +7,7 @@ import type {
 const MAX_TUTOR_CACHE_SIZE = 80;
 const clientTutorCache = new Map<string, TutorNarrationResponse>();
 const inflightTutor = new Map<string, Promise<TutorNarrationResponse>>();
+const inflightPageTutor = new Map<string, Promise<Record<string, TutorNarrationResponse>>>();
 const TUTOR_FETCH_TIMEOUT_MS = 15000;
 
 function getTutorCache(key: string): TutorNarrationResponse | undefined {
@@ -195,54 +196,66 @@ export async function fetchPageTutorNarrations(
   signal?: AbortSignal
 ): Promise<Record<string, TutorNarrationResponse>> {
   if (blocks.length === 0 || signal?.aborted) return {};
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 35000);
-  const onCallerAbort = () => controller.abort();
-  signal?.addEventListener("abort", onCallerAbort, { once: true });
-  try {
-    const res = await fetch("/api/v1/tutor/narrate-page", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({ blocks, lang, style }),
-    });
-    if (!res.ok) return {};
-    const body = (await res.json()) as { items?: Record<string, Partial<TutorNarrationResponse>> };
-    const out: Record<string, TutorNarrationResponse> = {};
-    const rawItems = body.items || {};
-    for (const [bid, data] of Object.entries(rawItems)) {
-      if (!data) continue;
-      const narration = typeof data.narration === "string" ? data.narration.trim() : "";
-      if (!narration) continue;
-      const resolvedLang =
-        data.lang === "hi" || data.lang === "ta" || data.lang === "te" || data.lang === "ml" || data.lang === "bn" || data.lang === "mr" || data.lang === "kn"
-          ? data.lang
-          : "en";
-      const resolvedStyle: "teach" | "brief" | "deep" =
-        data.style === "brief" || data.style === "deep" ? data.style : style;
-      const normalized: TutorNarrationResponse = {
-        cache_key: data.cache_key || `page-${bid}`,
-        narration,
-        key_concept: typeof data.key_concept === "string" ? data.key_concept.trim() : "",
-        glossary: Array.isArray(data.glossary) ? data.glossary : [],
-        tour_steps: Array.isArray(data.tour_steps) ? data.tour_steps : [],
-        model: typeof data.model === "string" ? data.model : "",
-        lang: resolvedLang,
-        style: resolvedStyle,
-        cached: Boolean(data.cached),
-        fallback: Boolean(data.fallback),
-        skipped: Boolean(data.skipped),
-      };
-      out[bid] = normalized;
-      if (!normalized.fallback && !normalized.skipped) {
-        setTutorCache(makeBaseBlockCacheKey(bid, resolvedLang, resolvedStyle), normalized);
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onCallerAbort);
+  const pageKey = `${blocks.map((b) => b.block_id).join(",")}|${lang}|${style}`;
+  const existing = inflightPageTutor.get(pageKey);
+  if (existing) {
+    return existing;
   }
+
+  const task = (async (): Promise<Record<string, TutorNarrationResponse>> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 35000);
+    const onCallerAbort = () => controller.abort();
+    signal?.addEventListener("abort", onCallerAbort, { once: true });
+    try {
+      const res = await fetch("/api/v1/tutor/narrate-page", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({ blocks, lang, style }),
+      });
+      if (!res.ok) return {};
+      const body = (await res.json()) as { items?: Record<string, Partial<TutorNarrationResponse>> };
+      const out: Record<string, TutorNarrationResponse> = {};
+      const rawItems = body.items || {};
+      for (const [bid, data] of Object.entries(rawItems)) {
+        if (!data) continue;
+        const narration = typeof data.narration === "string" ? data.narration.trim() : "";
+        if (!narration) continue;
+        const resolvedLang =
+          data.lang === "hi" || data.lang === "ta" || data.lang === "te" || data.lang === "ml" || data.lang === "bn" || data.lang === "mr" || data.lang === "kn"
+            ? data.lang
+            : "en";
+        const resolvedStyle: "teach" | "brief" | "deep" =
+          data.style === "brief" || data.style === "deep" ? data.style : style;
+        const normalized: TutorNarrationResponse = {
+          cache_key: data.cache_key || `page-${bid}`,
+          narration,
+          key_concept: typeof data.key_concept === "string" ? data.key_concept.trim() : "",
+          glossary: Array.isArray(data.glossary) ? data.glossary : [],
+          tour_steps: Array.isArray(data.tour_steps) ? data.tour_steps : [],
+          model: typeof data.model === "string" ? data.model : "",
+          lang: resolvedLang,
+          style: resolvedStyle,
+          cached: Boolean(data.cached),
+          fallback: Boolean(data.fallback),
+          skipped: Boolean(data.skipped),
+        };
+        out[bid] = normalized;
+        if (!normalized.fallback && !normalized.skipped) {
+          setTutorCache(makeBaseBlockCacheKey(bid, resolvedLang, resolvedStyle), normalized);
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onCallerAbort);
+      inflightPageTutor.delete(pageKey);
+    }
+  })();
+
+  inflightPageTutor.set(pageKey, task);
+  return task;
 }

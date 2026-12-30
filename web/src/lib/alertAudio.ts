@@ -1,5 +1,6 @@
 import { announceToScreenReader, type AnnouncePriority } from "@/components/SrAnnouncer";
 import { playEarcon, type EarconKind } from "@/lib/audioCues";
+import { STOP_ALL_AUDIO_EVENT } from "@/lib/ttsClient";
 
 export type AlertClipId =
   | "class_live_home"
@@ -50,20 +51,20 @@ export const ALERT_CLIP_TEXT: Record<AlertClipId, { en: string; hi: string }> = 
     hi: "शिक्षक ने कक्षा हटाई।",
   },
   class_enrolled: {
-    en: "Joined new class automatically.",
-    hi: "नई कक्षा जुड़ गई।",
+    en: "Joined new class. Press I.",
+    hi: "नई कक्षा जुड़ी। I दबाएँ।",
   },
   new_assignment: {
-    en: "New assignment posted.",
-    hi: "नया असाइनमेंट मिला।",
+    en: "New assignment posted. Press Q.",
+    hi: "नया असाइनमेंट। Q दबाएँ।",
   },
   new_quiz: {
-    en: "New quiz posted.",
-    hi: "नई क्विज़ मिली।",
+    en: "New quiz posted. Press Q.",
+    hi: "नई क्विज़। Q दबाएँ।",
   },
   doubt_reply_home: {
-    en: "Teacher answered your doubt.",
-    hi: "शिक्षक ने उत्तर दिया।",
+    en: "Teacher replied. Press D.",
+    hi: "उत्तर मिला। D दबाएँ।",
   },
   live_quiz_pushed: {
     en: "Quiz started. Press Alt Q.",
@@ -90,8 +91,8 @@ export const ALERT_CLIP_TEXT: Record<AlertClipId, { en: string; hi: string }> = 
     hi: "शिक्षक ने माइक बंद किया।",
   },
   audio_blocked: {
-    en: "Audio blocked. Press any key.",
-    hi: "ऑडियो रुका। कोई बटन दबाएँ।",
+    en: "Audio blocked. Press Alt U.",
+    hi: "ऑडियो रुका। Alt U दबाएँ।",
   },
   audio_failed: {
     en: "Audio connection failed.",
@@ -106,8 +107,8 @@ export const ALERT_CLIP_TEXT: Record<AlertClipId, { en: string; hi: string }> = 
     hi: "कक्षा सिंक त्रुटि।",
   },
   join_failed: {
-    en: "Could not join class.",
-    hi: "कक्षा जुड़ नहीं पाई।",
+    en: "Join failed. Press J.",
+    hi: "जुड़ नहीं पाए। J दबाएँ।",
   },
   file_import_failed: {
     en: "File import failed.",
@@ -134,8 +135,8 @@ export const ALERT_CLIP_TEXT: Record<AlertClipId, { en: string; hi: string }> = 
     hi: "समय समाप्त। जमा हुआ।",
   },
   quiz_save_failed: {
-    en: "Could not save score.",
-    hi: "अंक सहेज नहीं पाए।",
+    en: "Save failed. Press R.",
+    hi: "सहेजना विफल। R दबाएँ।",
   },
   note_save_failed: {
     en: "Note save failed.",
@@ -172,12 +173,122 @@ export interface PlayAlertClipOptions {
 
 const DEDUPE_COOLDOWN_MS = 600;
 const MAX_QUEUE_LENGTH = 6;
+const GESTURE_RETRY_TTL_MS = 15_000;
+const DRAIN_SAFETY_TIMEOUT_MS = 8_000;
+
+interface PendingGestureEntry {
+  url: string;
+  ts: number;
+}
 
 const lastPlayedAt = new Map<AlertClipId, number>();
 const preloadedUrls = new Map<string, HTMLAudioElement>();
 const clipQueue: string[] = [];
+const pendingGestureQueue: PendingGestureEntry[] = [];
 let activeAudio: HTMLAudioElement | null = null;
+let activeDrainTimer: number | null = null;
 let isPlayingQueue = false;
+let gestureListenersAttached = false;
+let stopListenerAttached = false;
+
+function clearActiveDrainTimer(): void {
+  if (activeDrainTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(activeDrainTimer);
+    activeDrainTimer = null;
+  }
+}
+
+function pruneExpiredGestureEntries(now = Date.now()): void {
+  for (let i = pendingGestureQueue.length - 1; i >= 0; i -= 1) {
+    if (now - pendingGestureQueue[i].ts > GESTURE_RETRY_TTL_MS) {
+      pendingGestureQueue.splice(i, 1);
+    }
+  }
+}
+
+function detachGestureRetryListeners(): void {
+  if (!gestureListenersAttached || typeof window === "undefined") return;
+  gestureListenersAttached = false;
+  window.removeEventListener("pointerdown", flushPendingGestureClips, true);
+  window.removeEventListener("keydown", flushPendingGestureClips, true);
+  window.removeEventListener("touchstart", flushPendingGestureClips, true);
+}
+
+/**
+ * Stop any currently playing alert clip, clear queued & pending-gesture clips,
+ * and reset queue state so audio can never deadlock or bleed into the mic.
+ */
+export function stopAlertAudio(): void {
+  clearActiveDrainTimer();
+  clipQueue.length = 0;
+  pendingGestureQueue.length = 0;
+  detachGestureRetryListeners();
+  const cur = activeAudio;
+  activeAudio = null;
+  isPlayingQueue = false;
+  if (cur) {
+    try {
+      cur.pause();
+      cur.removeAttribute("src");
+      cur.load();
+    } catch {
+      // ignore teardown errors
+    }
+  }
+}
+
+function ensureStopListener(): void {
+  if (stopListenerAttached || typeof window === "undefined") return;
+  stopListenerAttached = true;
+  window.addEventListener(STOP_ALL_AUDIO_EVENT, () => {
+    stopAlertAudio();
+  });
+}
+
+function flushPendingGestureClips(ev?: Event): void {
+  // Never flush queued alert clips on Escape or microphone/voice activation keys.
+  if (typeof KeyboardEvent !== "undefined" && ev instanceof KeyboardEvent) {
+    const key = ev.key;
+    if (key === "Escape" || key === "m" || key === "M" || key === "v" || key === "V") {
+      return;
+    }
+  }
+  detachGestureRetryListeners();
+  pruneExpiredGestureEntries();
+  if (pendingGestureQueue.length === 0) return;
+  const pending = pendingGestureQueue.splice(0, pendingGestureQueue.length);
+  for (const entry of pending) {
+    if (clipQueue.length >= MAX_QUEUE_LENGTH) {
+      clipQueue.shift();
+    }
+    clipQueue.push(entry.url);
+  }
+  drainQueue();
+}
+
+function attachGestureRetryListeners(): void {
+  if (gestureListenersAttached || typeof window === "undefined") return;
+  gestureListenersAttached = true;
+  window.addEventListener("pointerdown", flushPendingGestureClips, { capture: true, passive: true });
+  window.addEventListener("keydown", flushPendingGestureClips, { capture: true, passive: true });
+  window.addEventListener("touchstart", flushPendingGestureClips, { capture: true, passive: true });
+}
+
+function retainForGestureRetry(url: string): void {
+  const now = Date.now();
+  pruneExpiredGestureEntries(now);
+  const existing = pendingGestureQueue.find((e) => e.url === url);
+  if (existing) {
+    existing.ts = now;
+    attachGestureRetryListeners();
+    return;
+  }
+  if (pendingGestureQueue.length >= MAX_QUEUE_LENGTH) {
+    pendingGestureQueue.shift();
+  }
+  pendingGestureQueue.push({ url, ts: now });
+  attachGestureRetryListeners();
+}
 
 function normalizeAlertLang(lang: "en" | "hi" | string | undefined): AlertLang {
   if (!lang) return "en";
@@ -229,8 +340,11 @@ function drainQueue(): void {
   const finish = () => {
     if (settled) return;
     settled = true;
+    clearActiveDrainTimer();
     audio.removeEventListener("ended", finish);
     audio.removeEventListener("error", finish);
+    audio.removeEventListener("stalled", finish);
+    audio.removeEventListener("abort", finish);
     if (activeAudio === audio) {
       activeAudio = null;
     }
@@ -240,21 +354,40 @@ function drainQueue(): void {
 
   audio.addEventListener("ended", finish, { once: true });
   audio.addEventListener("error", finish, { once: true });
+  audio.addEventListener("stalled", finish, { once: true });
+  audio.addEventListener("abort", finish, { once: true });
+  if (typeof window !== "undefined") {
+    clearActiveDrainTimer();
+    activeDrainTimer = window.setTimeout(finish, DRAIN_SAFETY_TIMEOUT_MS);
+  }
 
   try {
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(() => {
+      playPromise.catch((err: unknown) => {
+        const isNotAllowed =
+          (err instanceof Error && err.name === "NotAllowedError") ||
+          (typeof err === "object" && err !== null && (err as { name?: string }).name === "NotAllowedError");
+        if (isNotAllowed) {
+          retainForGestureRetry(nextUrl);
+        }
         finish();
       });
     }
-  } catch {
+  } catch (err: unknown) {
+    const isNotAllowed =
+      (err instanceof Error && err.name === "NotAllowedError") ||
+      (typeof err === "object" && err !== null && (err as { name?: string }).name === "NotAllowedError");
+    if (isNotAllowed) {
+      retainForGestureRetry(nextUrl);
+    }
     finish();
   }
 }
 
 function enqueueClip(clipId: AlertClipId, normLang: AlertLang): void {
   if (typeof window === "undefined" || typeof Audio === "undefined") return;
+  ensureStopListener();
   const now = Date.now();
   const prevAt = lastPlayedAt.get(clipId) ?? 0;
   if (now - prevAt < DEDUPE_COOLDOWN_MS) {

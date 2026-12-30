@@ -2069,7 +2069,7 @@ async def _synthesize_speech_uncached_async(
         fallback_voice = (
             str(meta["fallback"])
             if meta and meta.get("fallback")
-            else ("hi-IN-SwaraNeural" if norm_lang == "hi" else "en-US-AvaMultilingualNeural")
+            else _default_voice_for_provider(norm_lang, "edge")
         )
         try:
             mp3_out, total_duration_ms, sentences, word_timings, spoken_text = (
@@ -2136,7 +2136,7 @@ async def _synthesize_speech_uncached_async(
         fallback_voice = (
             str(meta["fallback"])
             if meta and meta.get("fallback")
-            else ("hi-IN-SwaraNeural" if norm_lang == "hi" else "en-US-AvaMultilingualNeural")
+            else _default_voice_for_provider(norm_lang, "edge")
         )
         kokoro_voice_name = requested_voice.split(":", 1)[1].strip().lower()
         try:

@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2 } from "lucide-react";
+import { playEarcon } from "@/lib/audioCues";
+import { loadVisionSettings } from "@/lib/visionProfiles";
 import type { LanguageCode, PageBlock } from "@/types/stemsense";
 import type { AnalysisProgressState, AnalysisStageName } from "@/lib/sseClient";
 
@@ -137,10 +139,28 @@ export function AnalysisProgressCard({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const lastAnnouncedStageRef = useRef<string | null>(null);
+  const lastEarconErrorRef = useRef<string | null>(null);
   const lastAnnouncedCountAtRef = useRef<number>(0);
   const lastAnnouncedCountRef = useRef<number>(0);
+  const hasErrorRef = useRef(false);
+  hasErrorRef.current = Boolean(progressState?.error);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
+
+  // Soft 5-second heartbeat tick during long analyses for non-SR users
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (hasErrorRef.current) return;
+      try {
+        if (!loadVisionSettings().screenReaderMode) {
+          playEarcon("tick");
+        }
+      } catch {
+        // ignore
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Bind Escape to cancel active analysis when no dialog/modal is open
   useEffect(() => {
@@ -210,6 +230,10 @@ export function AnalysisProgressCard({
   useEffect(() => {
     if (progressState?.error) {
       setLiveAnnouncement(progressState.error);
+      if (lastEarconErrorRef.current !== progressState.error) {
+        lastEarconErrorRef.current = progressState.error;
+        playEarcon("error");
+      }
       return;
     }
 
@@ -218,6 +242,7 @@ export function AnalysisProgressCard({
       : activeStage.id;
 
     if (lastAnnouncedStageRef.current !== stageKey) {
+      const isTransition = lastAnnouncedStageRef.current !== null;
       lastAnnouncedStageRef.current = stageKey;
       const stageLabel =
         hasRealStream && progressState?.label
@@ -226,6 +251,15 @@ export function AnalysisProgressCard({
             ? activeStage.labelHi
             : activeStage.labelEn;
       setLiveAnnouncement(stageLabel);
+      if (isTransition) {
+        try {
+          if (!loadVisionSettings().screenReaderMode) {
+            playEarcon("tick");
+          }
+        } catch {
+          // ignore
+        }
+      }
       return;
     }
 

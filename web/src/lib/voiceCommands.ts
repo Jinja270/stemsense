@@ -23,6 +23,7 @@ export type VoiceCommandAction =
   | { type: "set_lang"; lang: StudyLanguageCode }
   | { type: "ask" }
   | { type: "quiz" }
+  | { type: "open_quiz_smart" }
   | { type: "where_am_i" }
   | { type: "bookmark" }
   | { type: "help" }
@@ -137,7 +138,7 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   if (hasTerm("standard theme|default theme|normal theme|मानक थीम|सामान्य थीम")) {
     return { type: "set_profile", profile: "standard" };
   }
-  if (hasTerm("change theme|next theme|cycle theme|थीम बदलो")) {
+  if (hasTerm("change theme|next theme|cycle theme|cycle profile|थीम बदलो")) {
     return { type: "cycle_profile" };
   }
 
@@ -146,8 +147,16 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   if (optMatch) {
     return { type: "quiz_option", option: Number(optMatch[1]) };
   }
-  if (hasTerm("repeat question|प्रश्न दोहराओ|प्रश्न फिर से")) return { type: "quiz_repeat" };
+  if (hasTerm("repeat question|read question|read quiz|read options|read choices|प्रश्न दोहराओ|प्रश्न फिर से|प्रश्न पढ़ो|विकल्प पढ़ो")) {
+    return { type: "quiz_repeat" };
+  }
   if (hasTerm("next question|अगला प्रश्न")) return { type: "quiz_next" };
+  if (hasTerm("open quiz|start quiz|take quiz|क्विज़ खोलो|क्विज खोलो|क्विज़ शुरू|क्विज शुरू")) {
+    return { type: "open_quiz_smart" };
+  }
+  if (hasTerm("what s on screen|whats on screen|what is on screen|read screen|स्क्रीन पर क्या है|स्क्रीन पढ़ो")) {
+    return { type: "where_am_i" };
+  }
 
   // Exports (specific multi-word phrases before shorter verbs)
   if (hasTerm("export braille|export brf|download braille|ब्रेल निर्यात|ब्रेल डाउनलोड")) {
@@ -214,17 +223,19 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   if (hasTerm("say again teacher|repeat please|फिर से बताएं|फिर से बतायें")) {
     return { type: "request_repeat" };
   }
-  if (hasTerm("leave class|exit class|कक्षा छोड़ें|कक्षा छोडें")) return { type: "leave_class" };
-  if (hasTerm("mute teacher|unmute teacher|शिक्षक म्यूट")) {
+  if (hasTerm("leave class|exit class|कक्षा छोड़ें|कक्षा छोडें|क्लास छोड़ो")) return { type: "leave_class" };
+  if (hasTerm("mute teacher|unmute teacher|शिक्षक म्यूट|टीचर म्यूट")) {
     return { type: "toggle_teacher_mute" };
   }
   if (hasTerm("toggle mic|unmute mic|mute mic|माइक")) return { type: "toggle_mic" };
   if (hasTerm("raise hand|lower hand|हाथ उठाओ|हाथ नीचे")) return { type: "raise_hand" };
-  if (hasTerm("follow teacher|explore independently|शिक्षक का अनुसरण")) {
+  if (hasTerm("follow teacher|explore independently|शिक्षक का अनुसरण|फॉलो")) {
     return { type: "toggle_follow" };
   }
-  if (hasTerm("auto record|record notes|ऑटो रिकॉर्ड")) return { type: "toggle_auto_notes" };
-  if (hasTerm("save note|नोट सहेजो")) return { type: "save_note_now" };
+  if (hasTerm("auto record|record notes|auto notes|ऑटो रिकॉर्ड|ऑटो नोट्स")) {
+    return { type: "toggle_auto_notes" };
+  }
+  if (hasTerm("save note|नोट सहेजो|नोट सेव करो")) return { type: "save_note_now" };
 
   // Student Home & LMS (specific phrases before "ask", "question", "home", etc.).
   if (hasTerm("toggle auto join|auto join|ऑटो जॉइन")) return { type: "toggle_auto_join" };
@@ -237,20 +248,27 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
     return { type: "voice_search" };
   }
   if (hasTerm("ask teacher|new doubt|शिक्षक से पूछें")) return { type: "ask_teacher" };
-  if (hasTerm("join live class|join live|लाइव कक्षा जुड़ें|लाइव कक्षा जुडें")) {
+  if (hasTerm("join live class|join live|लाइव कक्षा जुड़ें|लाइव कक्षा जुडें|लाइव क्लास")) {
     return { type: "join_live_class" };
   }
   if (hasTerm("enter code|class code|कोड")) return { type: "focus_join_code" };
   if (hasTerm("study guides|saved notes|my notes|अध्ययन गाइड|नोट्स")) {
     return { type: "open_study_guides" };
   }
-  if (hasTerm("my doubts|doubts|मेरे प्रश्न")) return { type: "open_doubts" };
-  if (hasTerm("assignments|my work|असाइनमेंट")) return { type: "open_assignments" };
+  if (hasTerm("my doubts|doubts|मेरे प्रश्न|डाउट|डाउट्स")) return { type: "open_doubts" };
+  if (
+    hasTerm(
+      "open assignment|start assignment|assignments|my work|what s due|whats due|what is due|pending work|असाइनमेंट|क्या बाकी है"
+    ) ||
+    /^(?:homework|my homework|show homework|open homework|check homework)$/.test(t)
+  ) {
+    return { type: "open_assignments" };
+  }
   if (hasTerm("refresh classes|refresh|रीफ्रेश")) return { type: "refresh_classes" };
 
   // Global app navigation.
   if (hasTerm("go home|student home|home|गृह|होम")) return { type: "go_home" };
-  if (hasTerm("open library|self study|library|पुस्तकालय|स्व अध्ययन")) {
+  if (hasTerm("open library|self study|library|पुस्तकालय|लाइब्रेरी|स्व अध्ययन")) {
     return { type: "go_library" };
   }
 

@@ -132,23 +132,41 @@ export const ClassroomStudentBar = forwardRef<
   const [repeatSent, setRepeatSent] = useState(false);
   const [doubtsOpen, setDoubtsOpen] = useState(false);
   const [latestReplyToast, setLatestReplyToast] = useState<LiveDoubtItem | null>(null);
+  const [replyToastFocused, setReplyToastFocused] = useState(false);
   const seenAnsweredKeysRef = useRef<Set<string>>(new Set());
   const latestAnsweredRef = useRef<LiveDoubtItem | null>(null);
+  const replyCycleIdxRef = useRef<number>(0);
+  const lastSyncErrorSpokenRef = useRef<string | null>(null);
+  const lastAudioErrorSpokenRef = useRef<string | null>(null);
+  const lastNoteErrorAtRef = useRef<number | null>(null);
   const doubtsTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const doubtsPanelRef = useRef<HTMLDivElement | null>(null);
+  const doubtItemRefs = useRef<Array<HTMLLIElement | null>>([]);
   const prevFocusBeforeDoubtsRef = useRef<HTMLElement | null>(null);
   const prevDoubtsOpenRef = useRef(false);
 
   const answeredDoubtsCount = liveDoubts.filter((d) => d.status === "answered").length;
 
-  // Auto-collapse reply toast into the highlighted Doubts (N) pill after 12s
+  const speakOrAnnounce = useCallback(
+    (msg: string, priority: "polite" | "assertive" = "polite") => {
+      if (!screenReaderMode && onSpeakText) {
+        onSpeakText(msg);
+      } else {
+        announceToScreenReader(msg, priority);
+      }
+    },
+    [onSpeakText, screenReaderMode]
+  );
+
+  // Auto-collapse reply toast into the highlighted Doubts (N) pill after 12s,
+  // pausing while focus is inside the toast so keyboard/SR users aren't cut off.
   useEffect(() => {
-    if (!latestReplyToast) return;
+    if (!latestReplyToast || replyToastFocused) return;
     const t = window.setTimeout(() => {
       setLatestReplyToast((cur) => (cur?.id === latestReplyToast.id ? null : cur));
     }, 12_000);
     return () => window.clearTimeout(t);
-  }, [latestReplyToast]);
+  }, [latestReplyToast, replyToastFocused]);
 
   const restoreFocusAfterDismiss = useCallback(() => {
     window.setTimeout(() => {
@@ -173,6 +191,7 @@ export const ClassroomStudentBar = forwardRef<
     }
     if (newestAnswered) {
       setLatestReplyToast(newestAnswered);
+      replyCycleIdxRef.current = 0;
       playAlertClip("live_doubt_reply", lang, {
         earcon: "teacherReply",
         screenReaderMode,
@@ -185,27 +204,70 @@ export const ClassroomStudentBar = forwardRef<
     if (notesSaveResult?.ok && notesSaveResult.at !== lastNoteSuccessAtRef.current) {
       lastNoteSuccessAtRef.current = notesSaveResult.at;
       playEarcon("success");
+    } else if (
+      notesSaveResult &&
+      !notesSaveResult.ok &&
+      notesSaveResult.at !== lastNoteErrorAtRef.current
+    ) {
+      lastNoteErrorAtRef.current = notesSaveResult.at;
+      playEarcon("error");
+      speakOrAnnounce(notesSaveResult.message, "assertive");
     }
-  }, [notesSaveResult]);
+  }, [notesSaveResult, speakOrAnnounce]);
+
+  useEffect(() => {
+    if (!syncError) {
+      lastSyncErrorSpokenRef.current = null;
+      return;
+    }
+    if (lastSyncErrorSpokenRef.current === syncError) return;
+    lastSyncErrorSpokenRef.current = syncError;
+    playEarcon("error");
+    speakOrAnnounce(syncError, "assertive");
+  }, [speakOrAnnounce, syncError]);
+
+  useEffect(() => {
+    if (!audioError) {
+      lastAudioErrorSpokenRef.current = null;
+      return;
+    }
+    if (lastAudioErrorSpokenRef.current === audioError) return;
+    lastAudioErrorSpokenRef.current = audioError;
+    playEarcon("error");
+    speakOrAnnounce(audioError, "assertive");
+  }, [audioError, speakOrAnnounce]);
+
+  const formatDoubtSpeech = useCallback(
+    (d: LiveDoubtItem, idx: number, total: number) => {
+      if (d.status === "answered") {
+        const reply = d.reply_text?.trim()
+          ? d.reply_text.trim()
+          : isHi
+            ? "शिक्षक ने इसे उत्तरित चिह्नित किया।"
+            : "Marked as answered by teacher.";
+        return isHi
+          ? `प्रश्न ${idx + 1} / ${total}, उत्तरित। प्रश्न: ${d.question_text}. शिक्षक का उत्तर: ${reply}`
+          : `Doubt ${idx + 1} of ${total}, answered. Question: ${d.question_text}. Teacher reply: ${reply}`;
+      }
+      return isHi
+        ? `प्रश्न ${idx + 1} / ${total}, शिक्षक की प्रतीक्षा में। प्रश्न: ${d.question_text}`
+        : `Doubt ${idx + 1} of ${total}, waiting for teacher. Question: ${d.question_text}`;
+    },
+    [isHi]
+  );
 
   useEffect(() => {
     const wasOpen = prevDoubtsOpenRef.current;
     prevDoubtsOpenRef.current = doubtsOpen;
     if (!wasOpen && doubtsOpen) {
       const timer = window.setTimeout(() => {
-        const panel = doubtsPanelRef.current;
-        if (!panel) return;
-        const firstInteractive =
-          panel.querySelector<HTMLElement>("li button") ||
-          panel.querySelector<HTMLElement>("li [tabindex='0']") ||
-          panel.querySelector<HTMLElement>("li") ||
-          panel.querySelector<HTMLElement>("button");
-        if (firstInteractive) {
-          if (firstInteractive.tagName === "LI" && !firstInteractive.hasAttribute("tabindex")) {
-            firstInteractive.setAttribute("tabindex", "-1");
-          }
-          firstInteractive.focus({ preventScroll: true });
+        const firstItem = doubtItemRefs.current[0];
+        if (firstItem && document.body.contains(firstItem)) {
+          firstItem.focus({ preventScroll: true });
+          return;
         }
+        const panel = doubtsPanelRef.current;
+        panel?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
       }, 20);
       return () => window.clearTimeout(timer);
     }
@@ -230,69 +292,125 @@ export const ClassroomStudentBar = forwardRef<
         prevFocusBeforeDoubtsRef.current =
           active instanceof HTMLElement && active !== document.body ? active : null;
         playEarcon("toggleOn");
+        const msg = isHi
+          ? `${liveDoubts.length} प्रश्न, ${answeredDoubtsCount} उत्तरित। तीर कुंजियों से बदलें, सुनने के लिए Enter दबाएँ।`
+          : `${liveDoubts.length} doubts, ${answeredDoubtsCount} answered. Arrows to browse, Enter to read.`;
+        speakOrAnnounce(msg, "polite");
       } else {
         playEarcon("toggleOff");
+        speakOrAnnounce(
+          isHi ? "प्रश्न पैनल बंद किया गया।" : "Doubts drawer closed.",
+          "polite"
+        );
       }
       return next;
     });
     return true;
-  }, []);
+  }, [answeredDoubtsCount, isHi, liveDoubts.length, speakOrAnnounce]);
 
   const readLatestReply = useCallback(() => {
-    const answeredList = liveDoubts.filter((d) => d.status === "answered");
-    const target =
-      latestReplyToast ??
-      latestAnsweredRef.current ??
-      (answeredList.length > 0 ? answeredList[answeredList.length - 1] : null);
-    if (!target) {
-      playEarcon("toggleOff");
-      announceToScreenReader(
-        isHi ? "अभी शिक्षक का कोई उत्तर नहीं है।" : "No teacher reply yet.",
-        "polite"
-      );
-      return false;
+    // Newest -> oldest order across all answered replies so repeated Alt+R cycles through them.
+    const answeredNewestFirst = liveDoubts.filter((d) => d.status === "answered").slice().reverse();
+    if (answeredNewestFirst.length === 0) {
+      const fallback = latestReplyToast ?? latestAnsweredRef.current;
+      if (!fallback) {
+        playEarcon("toggleOff");
+        speakOrAnnounce(
+          isHi ? "अभी शिक्षक का कोई उत्तर नहीं है।" : "No teacher reply yet.",
+          "polite"
+        );
+        return false;
+      }
+      const fallbackText = fallback.reply_text?.trim()
+        ? fallback.reply_text.trim()
+        : isHi
+          ? "शिक्षक ने इसे उत्तरित चिह्नित किया।"
+          : "Marked as answered by teacher.";
+      speakOrAnnounce(fallbackText, "polite");
+      return true;
     }
-    const text = target.reply_text?.trim()
+    const idx = replyCycleIdxRef.current % answeredNewestFirst.length;
+    const target = answeredNewestFirst[idx];
+    replyCycleIdxRef.current = (idx + 1) % answeredNewestFirst.length;
+    const replyBody = target.reply_text?.trim()
       ? target.reply_text.trim()
       : isHi
         ? "शिक्षक ने इसे उत्तरित चिह्नित किया।"
         : "Marked as answered by teacher.";
-    if (onSpeakText) {
-      onSpeakText(text);
-    } else {
-      announceToScreenReader(text, "polite");
-    }
+    const text =
+      answeredNewestFirst.length > 1
+        ? isHi
+          ? `उत्तर ${idx + 1} / ${answeredNewestFirst.length}: ${replyBody}`
+          : `Reply ${idx + 1} of ${answeredNewestFirst.length}: ${replyBody}`
+        : replyBody;
+    speakOrAnnounce(text, "polite");
     return true;
-  }, [isHi, latestReplyToast, liveDoubts, onSpeakText]);
+  }, [isHi, latestReplyToast, liveDoubts, speakOrAnnounce]);
 
   const dismissReplyBanner = useCallback(() => {
     if (!latestReplyToast) return false;
     setLatestReplyToast(null);
+    setReplyToastFocused(false);
     playEarcon("toggleOff");
-    announceToScreenReader(
+    speakOrAnnounce(
       isHi ? "उत्तर सूचना बंद की गई।" : "Reply notice dismissed.",
       "polite"
     );
     return true;
-  }, [isHi, latestReplyToast]);
+  }, [isHi, latestReplyToast, speakOrAnnounce]);
 
   const handleEscape = useCallback(() => {
     if (doubtsOpen) {
       setDoubtsOpen(false);
       playEarcon("toggleOff");
+      speakOrAnnounce(
+        isHi ? "प्रश्न पैनल बंद किया गया।" : "Doubts drawer closed.",
+        "polite"
+      );
       return true;
     }
     if (latestReplyToast) {
       setLatestReplyToast(null);
+      setReplyToastFocused(false);
       playEarcon("toggleOff");
-      announceToScreenReader(
+      speakOrAnnounce(
         isHi ? "उत्तर सूचना बंद की गई।" : "Reply notice dismissed.",
         "polite"
       );
       return true;
     }
+    if (syncError && onClearSyncError) {
+      onClearSyncError();
+      playEarcon("toggleOff");
+      speakOrAnnounce(
+        isHi ? "सिंक त्रुटि बंद की गई।" : "Sync error dismissed.",
+        "polite"
+      );
+      restoreFocusAfterDismiss();
+      return true;
+    }
+    if (audioError && onClearAudioError) {
+      onClearAudioError();
+      playEarcon("toggleOff");
+      speakOrAnnounce(
+        isHi ? "ऑडियो सूचना बंद की गई।" : "Audio alert dismissed.",
+        "polite"
+      );
+      restoreFocusAfterDismiss();
+      return true;
+    }
     return false;
-  }, [doubtsOpen, isHi, latestReplyToast]);
+  }, [
+    audioError,
+    doubtsOpen,
+    isHi,
+    latestReplyToast,
+    onClearAudioError,
+    onClearSyncError,
+    restoreFocusAfterDismiss,
+    speakOrAnnounce,
+    syncError,
+  ]);
 
   useImperativeHandle(
     ref,
@@ -414,6 +532,15 @@ export const ClassroomStudentBar = forwardRef<
               onClick={onToggleTeacherMute}
               aria-pressed={teacherMutedLocally}
               aria-keyshortcuts="Control+Shift+M"
+              aria-label={
+                teacherMutedLocally
+                  ? isHi
+                    ? "शिक्षक ऑडियो अनम्यूट करें (Ctrl+Shift+M)"
+                    : "Unmute teacher audio (Ctrl+Shift+M)"
+                  : isHi
+                    ? "शिक्षक ऑडियो म्यूट करें (Ctrl+Shift+M)"
+                    : "Mute teacher audio (Ctrl+Shift+M)"
+              }
               title={
                 isHi
                   ? "शिक्षक ऑडियो म्यूट/अनम्यूट करें (Ctrl+Shift+M)"
@@ -436,7 +563,15 @@ export const ClassroomStudentBar = forwardRef<
               onClick={onToggleRaiseHand}
               aria-pressed={handRaised}
               aria-keyshortcuts="Alt+H"
-              aria-label={handRaised ? (isHi ? "हाथ नीचे" : "Lower Hand") : isHi ? "हाथ उठाएँ" : "Raise Hand"}
+              aria-label={
+                handRaised
+                  ? isHi
+                    ? "हाथ नीचे करें (Alt+H)"
+                    : "Lower Hand (Alt+H)"
+                  : isHi
+                    ? "हाथ उठाएँ (Alt+H)"
+                    : "Raise Hand (Alt+H)"
+              }
               title={
                 isHi
                   ? "हाथ उठाएँ या नीचे करें (Alt+H)"
@@ -460,6 +595,15 @@ export const ClassroomStudentBar = forwardRef<
               onClick={onToggleMic}
               aria-pressed={micOn}
               aria-keyshortcuts="Alt+M"
+              aria-label={
+                micOn
+                  ? isHi
+                    ? "माइक बंद करें (Alt+M)"
+                    : "Mute Microphone (Alt+M)"
+                  : isHi
+                    ? "माइक खोलें (Alt+M)"
+                    : "Unmute Microphone (Alt+M)"
+              }
               title={
                 isHi
                   ? "अपना माइक चालू या बंद करें (Alt+M)"
@@ -691,6 +835,11 @@ export const ClassroomStudentBar = forwardRef<
               onClick={toggleDoubtsPanel}
               aria-expanded={doubtsOpen}
               aria-keyshortcuts="Alt+D"
+              aria-label={
+                isHi
+                  ? `लाइव प्रश्न (${liveDoubts.length}, ${answeredDoubtsCount} उत्तरित) — Alt+D`
+                  : `Live Doubts (${liveDoubts.length}, ${answeredDoubtsCount} answered) — Alt+D`
+              }
               title={
                 isHi
                   ? "लाइव प्रश्न पैनल खोलें या बंद करें (Alt+D)"
@@ -731,6 +880,12 @@ export const ClassroomStudentBar = forwardRef<
       {latestReplyToast && !doubtsOpen && (
         <section
           aria-label={isHi ? "शिक्षक का नया उत्तर" : "New teacher reply"}
+          onFocusCapture={() => setReplyToastFocused(true)}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setReplyToastFocused(false);
+            }
+          }}
           className="max-w-[1600px] mx-auto mt-1.5 px-3 py-1.5 lms-surface border-2 border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs flex items-center justify-between gap-2 shadow-md"
         >
           <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -829,10 +984,36 @@ export const ClassroomStudentBar = forwardRef<
             </p>
           ) : (
             <ul className="space-y-2 max-h-60 overflow-y-auto">
-              {liveDoubts.map((d) => (
+              {liveDoubts.map((d, idx) => (
                 <li
                   key={d.id}
-                  className="p-2.5 lms-surface border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1.5 text-xs"
+                  ref={(el) => {
+                    doubtItemRefs.current[idx] = el;
+                  }}
+                  tabIndex={0}
+                  aria-label={formatDoubtSpeech(d, idx, liveDoubts.length)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      const next = (idx + 1) % liveDoubts.length;
+                      doubtItemRefs.current[next]?.focus({ preventScroll: true });
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      const prev = (idx - 1 + liveDoubts.length) % liveDoubts.length;
+                      doubtItemRefs.current[prev]?.focus({ preventScroll: true });
+                    } else if (e.key === "Home") {
+                      e.preventDefault();
+                      doubtItemRefs.current[0]?.focus({ preventScroll: true });
+                    } else if (e.key === "End") {
+                      e.preventDefault();
+                      doubtItemRefs.current[liveDoubts.length - 1]?.focus({ preventScroll: true });
+                    } else if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      speakOrAnnounce(formatDoubtSpeech(d, idx, liveDoubts.length), "polite");
+                    }
+                  }}
+                  className="p-2.5 lms-surface border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-[var(--ink-primary)] break-words">
@@ -901,7 +1082,8 @@ export const ClassroomStudentBar = forwardRef<
                 onClearSyncError();
                 restoreFocusAfterDismiss();
               }}
-              aria-label={isHi ? "सिंक त्रुटि बंद करें" : "Dismiss sync error"}
+              aria-keyshortcuts="Escape"
+              aria-label={isHi ? "सिंक त्रुटि बंद करें (Escape)" : "Dismiss sync error (Escape)"}
               className="min-w-7 min-h-7 inline-flex items-center justify-center lms-control border border-[var(--danger-border)] hover:opacity-80 shrink-0"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -922,7 +1104,8 @@ export const ClassroomStudentBar = forwardRef<
                 onClearAudioError();
                 restoreFocusAfterDismiss();
               }}
-              aria-label={isHi ? "ऑडियो सूचना बंद करें" : "Dismiss audio alert"}
+              aria-keyshortcuts="Escape"
+              aria-label={isHi ? "ऑडियो सूचना बंद करें (Escape)" : "Dismiss audio alert (Escape)"}
               className="min-w-7 min-h-7 inline-flex items-center justify-center lms-control border border-[var(--warn-border)] hover:opacity-80 shrink-0"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
