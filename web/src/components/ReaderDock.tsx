@@ -284,14 +284,15 @@ export function ReaderDock({
 
           {/* Voice, speed & AI tutor controls */}
           <div className="flex flex-nowrap items-center gap-1 xl:gap-1.5 w-full sm:w-auto min-w-0 shrink-0">
-            <label className="inline-flex items-center gap-1 text-xs mono-data text-[var(--footer-muted)] min-w-0 flex-1 sm:flex-none">
+            <label htmlFor="reader-voice-select" className="inline-flex items-center gap-1 text-xs mono-data text-[var(--footer-muted)] min-w-0 flex-1 sm:flex-none">
               <Volume2 className="w-3.5 h-3.5 shrink-0 hidden xl:block" aria-hidden="true" />
               <span className="sr-only">{lang === "hi" ? "आवाज़ चुनें" : "Select voice"}</span>
               <select
+                id="reader-voice-select"
+                aria-label={lang === "hi" ? "आवाज़ चुनें" : "Select voice"}
                 value={langVoices.length > 0 ? selectedVoice : ""}
                 onChange={(e) => {
                   if (e.target.value) onVoiceChange(e.target.value);
-                  e.currentTarget.blur();
                 }}
                 disabled={langVoices.length === 0}
                 className={`w-full min-w-0 max-w-full sm:w-auto sm:max-w-[96px] xl:max-w-[200px] min-h-8 h-8 px-1.5 xl:px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold truncate disabled:opacity-60 ${FOCUS_RING_CLS}`}
@@ -308,13 +309,14 @@ export function ReaderDock({
               </select>
             </label>
 
-            <label className="inline-flex items-center gap-1 text-xs mono-data text-[var(--footer-muted)] shrink-0">
+            <label htmlFor="reader-rate-select" className="inline-flex items-center gap-1 text-xs mono-data text-[var(--footer-muted)] shrink-0">
               <span className="sr-only">{lang === "hi" ? "वाचन गति" : "Speech rate"}</span>
               <select
+                id="reader-rate-select"
+                aria-label={lang === "hi" ? "वाचन गति" : "Speech rate"}
                 value={String(rate)}
                 onChange={(e) => {
                   onRateChange(Number(e.target.value) as SpeechRate);
-                  e.currentTarget.blur();
                 }}
                 className={`min-h-8 h-8 px-1 xl:px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold ${FOCUS_RING_CLS}`}
               >

@@ -1219,8 +1219,8 @@ export function LibraryHub({
             aria-keyshortcuts="U"
             aria-label={
               isHi
-                ? "PDF या फ़ोटो अपलोड करें (U)"
-                : "Upload PDF or Photo (U)"
+                ? "PDF / फ़ोटो खोलें (U)"
+                : "Upload PDF / Photo (U)"
             }
             className="h-auto min-h-11 py-2 sm:py-0 px-4 rounded-lg inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--ink-primary)] text-[var(--bg-surface)] text-xs font-bold mono-data hover:opacity-90 transition-opacity sm:whitespace-nowrap max-w-full shrink-0"
           >

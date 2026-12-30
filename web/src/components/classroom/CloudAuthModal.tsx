@@ -2,7 +2,8 @@
 
 import { Check, CloudOff, Copy, LogIn, LogOut, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { createPortal } from "react-dom";
+import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import {
   type CloudUserProfile,
   flushCloudSyncQueue,
@@ -104,6 +105,8 @@ export function CloudAuthButton({
   const onSpeakTextRef = useRef(onSpeakText);
   const screenReaderModeRef = useRef(screenReaderMode);
 
+  useBackgroundInert(modalOpen);
+
   useEffect(() => {
     onSpeakTextRef.current = onSpeakText;
     screenReaderModeRef.current = screenReaderMode;
@@ -203,13 +206,15 @@ export function CloudAuthButton({
         );
       }
       if (!dlg.open) dlg.showModal();
-      const timer = window.setTimeout(() => {
+      const focusInitial = () => {
         if (!profile && emailInputRef.current) {
           emailInputRef.current.focus();
         } else {
           headingRef.current?.focus();
         }
-      }, 20);
+      };
+      focusInitial();
+      const timer = window.setTimeout(focusInitial, 20);
       return () => window.clearTimeout(timer);
     }
     if (dlg.open) {
@@ -491,9 +496,12 @@ export function CloudAuthButton({
         )}
       </button>
 
+      {typeof document !== "undefined"
+        ? createPortal(
       <dialog
         ref={dialogRef}
-        aria-modal="true"
+        tabIndex={-1}
+        aria-modal={modalOpen ? "true" : undefined}
         aria-labelledby="cloud-auth-title"
         onCancel={(e) => {
           e.preventDefault();
@@ -770,7 +778,10 @@ export function CloudAuthButton({
             </form>
           )}
         </div>
-      </dialog>
+      </dialog>,
+            document.body
+          )
+        : null}
     </>
   );
 }

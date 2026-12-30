@@ -324,12 +324,18 @@ export function AssignmentDetailModal({
         dialog.close();
       }
       const prev = previousFocusRef.current;
-      if (prev && typeof prev.focus === "function" && prev !== document.body) {
-        previousFocusRef.current = null;
-        window.setTimeout(() => {
-          if (document.body.contains(prev)) prev.focus();
-        }, 0);
-      }
+      previousFocusRef.current = null;
+      window.setTimeout(() => {
+        if (prev && typeof prev.focus === "function" && prev !== document.body && document.body.contains(prev)) {
+          prev.focus({ preventScroll: true });
+          return;
+        }
+        const fallback =
+          (document.querySelector('button[data-work-kind="assignment"]') as HTMLElement | null) ??
+          (document.getElementById("student-work-heading") as HTMLElement | null) ??
+          (document.getElementById("reader-main") as HTMLElement | null);
+        fallback?.focus({ preventScroll: true });
+      }, 0);
     }
   }, [open, assignment, stopSpeech]);
 
@@ -338,11 +344,17 @@ export function AssignmentDetailModal({
     return () => {
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
-      if (prev && typeof prev.focus === "function" && prev !== document.body) {
-        window.setTimeout(() => {
-          if (document.body.contains(prev)) prev.focus();
-        }, 0);
-      }
+      window.setTimeout(() => {
+        if (prev && typeof prev.focus === "function" && prev !== document.body && document.body.contains(prev)) {
+          prev.focus({ preventScroll: true });
+          return;
+        }
+        const fallback =
+          (document.querySelector('button[data-work-kind="assignment"]') as HTMLElement | null) ??
+          (document.getElementById("student-work-heading") as HTMLElement | null) ??
+          (document.getElementById("reader-main") as HTMLElement | null);
+        fallback?.focus({ preventScroll: true });
+      }, 0);
     };
   }, []);
 

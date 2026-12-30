@@ -544,8 +544,8 @@ export const StudentDoubtsPanel = forwardRef<StudentDoubtsPanelHandle, StudentDo
                             onClick={() => speakReply(d.reply_text!)}
                             aria-label={
                               isHi
-                                ? `शिक्षक का उत्तर सुनें: ${shortQ}`
-                                : `Read teacher reply for: ${shortQ}`
+                                ? `सुनें (R) — शिक्षक का उत्तर: ${shortQ}`
+                                : `Read Aloud (R) — teacher reply for: ${shortQ}`
                             }
                             className="min-h-7 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1"
                           >

@@ -926,6 +926,12 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       // ignore sessionStorage errors
     }
     onDismissClassEndedNotice?.();
+    window.setTimeout(() => {
+      const target =
+        (document.getElementById("student-class-code") as HTMLElement | null) ??
+        (document.getElementById("reader-main") as HTMLElement | null);
+      target?.focus({ preventScroll: true });
+    }, 0);
   };
 
   useEffect(() => {
@@ -948,6 +954,12 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         // ignore sessionStorage errors
       }
       onDismissClassEndedNotice?.();
+      window.setTimeout(() => {
+        const target =
+          (document.getElementById("student-class-code") as HTMLElement | null) ??
+          (document.getElementById("reader-main") as HTMLElement | null);
+        target?.focus({ preventScroll: true });
+      }, 0);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -1244,6 +1256,12 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         srText: msg,
         screenReaderMode,
       });
+      window.setTimeout(() => {
+        const inputEl = document.getElementById("student-class-code") as HTMLInputElement | null;
+        if (inputEl && document.body.contains(inputEl)) {
+          inputEl.focus();
+        }
+      }, 0);
     } finally {
       setBusy(false);
     }
@@ -2209,6 +2227,15 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 </div>
               </div>
 
+              <button
+                type="button"
+                onClick={onOpenSelfStudy}
+                className="w-full min-h-11 px-4 lms-control border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[var(--accent-soft)] transition-colors"
+              >
+                <span>{isHi ? "पुस्तकालय खोलें" : "Open Self Study Library"}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+              </button>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <button
                   ref={guidesTriggerBtnRef}
@@ -2294,15 +2321,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 />
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={onOpenSelfStudy}
-              className="w-full min-h-11 px-4 lms-control border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[var(--accent-soft)] transition-colors"
-            >
-              <span>{isHi ? "पुस्तकालय खोलें" : "Open Self Study Library"}</span>
-              <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-            </button>
           </section>
         </div>
 

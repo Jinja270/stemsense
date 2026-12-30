@@ -288,7 +288,7 @@ export function StudentNotesPanel({
                   <a
                     href={getStudyNoteExportUrl(note.id, serverBaseUrl)}
                     download
-                    aria-label={isHi ? `${noteTitle} को मार्कडाउन में निर्यात करें` : `Export ${noteTitle} as markdown`}
+                    aria-label={isHi ? `निर्यात .md: ${noteTitle}` : `Export .md: ${noteTitle}`}
                     onClick={() => {
                       playEarcon("success");
                       speakOrAnnounce(

@@ -1867,6 +1867,7 @@ export function WorkspaceShell() {
                 if (requestId !== playRequestIdRef.current) return;
                 setIsSynthesizing(false);
                 setIsPlaying(false);
+                if (code === "cancelled") return;
                 const msg = friendlyErrorText(
                   err,
                   "Audio playback failed. Press 2 to try again.",
@@ -5116,7 +5117,7 @@ export function WorkspaceShell() {
             ? "सीधे किसी भी पृष्ठ संख्या पर जाएँ"
             : "Open the page number jump box",
         run: () => {
-          if (bookSession && bookSession.totalPages > 1) {
+          if ((bookSession && bookSession.totalPages > 1) || doc.pages.length > 1) {
             captureFocus();
             setJumpPageOpen(true);
           }
@@ -5407,7 +5408,7 @@ export function WorkspaceShell() {
             );
             return;
           }
-          if (lower === "i") {
+          if (lower === "i" || lower === "w") {
             e.preventDefault();
             announceWhereAmI();
           } else if (lower === "b") {
@@ -5688,27 +5689,33 @@ export function WorkspaceShell() {
   const currentPageNumberForSync =
     bookSession?.currentPage ?? currentPage?.page_number ?? pageIdx + 1;
 
-  const teacherSnapshot = useMemo(
-    () => ({
+  const teacherSnapshot = useMemo(() => {
+    const activeBlk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
+    const sectionTitle = activeBlk ? getBlockHeadline(activeBlk, lang) : null;
+    return {
       doc_id: syncDocKey || doc.filename || "demo",
       page: currentPageNumberForSync,
+      active_block_id: activeBlk?.block_id ?? null,
+      active_section_title: sectionTitle || null,
       active_figure_id: inspectedBlockId ?? null,
       tour_step:
         activeTourBlockId && activeTourStepIndex >= 0 ? activeTourStepIndex : null,
       math_equation_id: mathTreeState.equationId,
       math_node_path: mathTreeState.nodePath,
-    }),
-    [
-      syncDocKey,
-      doc.filename,
-      currentPageNumberForSync,
-      inspectedBlockId,
-      activeTourBlockId,
-      activeTourStepIndex,
-      mathTreeState.equationId,
-      mathTreeState.nodePath,
-    ]
-  );
+    };
+  }, [
+    syncDocKey,
+    doc.filename,
+    currentPageNumberForSync,
+    blocks,
+    activeBlockIndex,
+    lang,
+    inspectedBlockId,
+    activeTourBlockId,
+    activeTourStepIndex,
+    mathTreeState.equationId,
+    mathTreeState.nodePath,
+  ]);
 
   const samplesRef = useRef(samples);
   samplesRef.current = samples;
@@ -6039,6 +6046,9 @@ export function WorkspaceShell() {
       const roleNow = endedRole ?? classroomRoleRef.current;
       if (roleNow === "student") {
         stopPlayback();
+        setQuizOpen(false);
+        setPushedQuizForDialog(null);
+        setAskOpen(false);
         const isHiNow = langRef.current === "hi";
         const savingMsg = isHiNow
           ? "कक्षा समाप्त हो गई है। आपके कक्षा नोट्स और रिकॉर्डिंग सहेजे जा रहे हैं..."
@@ -7737,6 +7747,7 @@ export function WorkspaceShell() {
         onGrantMic={classroom.grantStudentMic}
         onRevokeMic={classroom.revokeStudentMic}
         onResolveDoubt={classroom.resolveLiveDoubt}
+        onOpenQuizModal={classroom.openModal}
         onEndRoom={handleEndRoomAndReturn}
       />
     ) : null;
@@ -7757,6 +7768,7 @@ export function WorkspaceShell() {
         onGrantMic={classroom.grantStudentMic}
         onRevokeMic={classroom.revokeStudentMic}
         onResolveDoubt={classroom.resolveLiveDoubt}
+        onOpenQuizModal={classroom.openModal}
         onEndRoom={handleEndRoomAndReturn}
       />
     ) : null;
@@ -8023,12 +8035,10 @@ export function WorkspaceShell() {
             const normalized = normalizeServerBaseUrl(info.serverBaseUrl);
             if (normalized) setActiveTeacherServerUrl(normalized);
             if (info.studentName) studentDisplayNameRef.current = info.studentName;
-            setEditionHomeDismissed(true);
             if (info.activeRoomCode) {
+              setEditionHomeDismissed(true);
               setAppScreen("reader");
               focusMainLandmark();
-            } else {
-              setAppScreen("library");
             }
           }}
           onOpenSelfStudy={() => {
@@ -9634,22 +9644,28 @@ export function WorkspaceShell() {
       />
 
       {/* Jump to Page (Menu) */}
-      {bookSession && bookSession.totalPages > 1 && (
+      {((bookSession && bookSession.totalPages > 1) || doc.pages.length > 1) && (
         <JumpPageDialog
           open={jumpPageOpen}
-          totalPages={bookSession.totalPages}
-          currentPage={bookSession.currentPage}
+          totalPages={bookSession ? bookSession.totalPages : doc.pages.length}
+          currentPage={bookSession ? bookSession.currentPage : pageIdx + 1}
           lang={lang}
           screenReaderMode={visionSettings.screenReaderMode}
           onSpeakText={speakAnnouncement}
-          onJump={(pg) =>
-            void loadBookPage(
-              bookSession.sessionId,
-              bookSession.filename,
-              bookSession.totalPages,
-              pg
-            )
-          }
+          onJump={(pg) => {
+            if (bookSession) {
+              void loadBookPage(
+                bookSession.sessionId,
+                bookSession.filename,
+                bookSession.totalPages,
+                pg
+              );
+            } else {
+              const target = Math.max(0, Math.min(doc.pages.length - 1, pg - 1));
+              setPageIdx(target);
+              setActiveBlockId(doc.pages[target]?.blocks[0]?.block_id ?? null);
+            }
+          }}
           onClose={() => {
             setJumpPageOpen(false);
             restoreFocus();

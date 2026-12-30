@@ -257,6 +257,7 @@ test.describe("Deep Audit 27-Bug Dual-Stack Verification", () => {
       await expect(student.getByRole("heading", { name: noteTitle })).toBeVisible();
       await assertZeroA11y(student, "Student Saved Study Guides Panel");
       await student.getByRole("button", { name: new RegExp(`Delete ${noteTitle}`, "i") }).click();
+      await student.getByRole("button", { name: new RegExp(`Confirm delete ${noteTitle}`, "i") }).click();
       const deleteNoteResp = await deleteNoteRespPromise;
       expect(deleteNoteResp.status()).toBe(200);
       await expect(student.getByRole("heading", { name: noteTitle })).toBeHidden();

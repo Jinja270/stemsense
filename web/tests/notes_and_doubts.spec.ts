@@ -160,7 +160,7 @@ test.describe("STEMSense Phase 4 Notes Recorder, Study Guides & Bidirectional Do
       await doubtDialog.locator("#async-doubt-text").fill(testDoubtText);
       await Promise.all([
         student.waitForResponse((r) => r.url().includes("/api/v1/doubts/audio") && r.status() === 201),
-        doubtDialog.getByRole("button", { name: /^Send Doubt$/i }).click(),
+        doubtDialog.getByRole("button", { name: /^Send Doubt(\s*\(Ctrl\+Enter\))?$/i }).click(),
       ]);
       await expect(doubtDialog).toBeHidden();
 

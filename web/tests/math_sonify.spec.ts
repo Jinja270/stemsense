@@ -359,7 +359,7 @@ test.describe("Math Tree Explorer & Diagram Sonification Keyboard E2E", () => {
 
     // Tab to speed toggle and switch Normal -> Slow via Enter
     await page.keyboard.press("Tab");
-    const speedBtn = page.getByRole("button", { name: /Sonify sweep speed/i });
+    const speedBtn = page.getByRole("button", { name: /Sonify sweep speed|sonify sweep to/i });
     await expect(speedBtn).toBeFocused();
     await expect(speedBtn).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.press("Enter");
