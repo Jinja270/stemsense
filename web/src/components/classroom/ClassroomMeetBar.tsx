@@ -67,10 +67,10 @@ export function ClassroomMeetBar({
   return (
     <section
       aria-label={isHi ? `शिक्षक लाइव कक्षा नियंत्रण — कमरा ${roomCode}` : `Teacher live class controls — Room ${roomCode}`}
-      className={`relative shrink-0 w-full bg-[var(--bg-chrome)] text-[var(--ink-primary)] ${
+      className={`shrink-0 w-full bg-[var(--bg-chrome)] text-[var(--ink-primary)] ${
         isBottom
-          ? "border-t-2 border-[var(--border-strong)] px-3 sm:px-6 py-3"
-          : "border-b-[1.5px] border-[var(--border-strong)] px-3 sm:px-5 py-2"
+          ? "sticky bottom-0 z-40 border-t-2 border-[var(--border-strong)] px-3 sm:px-6 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]"
+          : "relative border-b-[1.5px] border-[var(--border-strong)] px-3 sm:px-5 py-2"
       }`}
     >
       <div

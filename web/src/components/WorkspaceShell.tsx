@@ -6476,10 +6476,26 @@ export function WorkspaceShell() {
     return list;
   }, [isAnyStudentLiveRoom, lang, visionSettings.screenReaderMode]);
 
-  const allCommands: PaletteCommand[] = useMemo(
-    () => [...studentCommands, ...commands],
-    [studentCommands, commands]
-  );
+  const allCommands: PaletteCommand[] = useMemo(() => {
+    if (!isTeacherEdition) return [...studentCommands, ...commands];
+    const studentOnlyIds = new Set([
+      "play",
+      "repeat",
+      "stop",
+      "ask",
+      "quiz",
+      "toggle-voice-commands",
+      "toggle-screen-reader-mode",
+      "flag-teacher-review",
+      "study-tools-bookmarks",
+      "quick-bookmark",
+      "dictionary-lookup",
+      "toggle-reading-ruler",
+      "open-pronunciation",
+      "cycle-lens-style",
+    ]);
+    return commands.filter((cmd) => !studentOnlyIds.has(cmd.id));
+  }, [isTeacherEdition, studentCommands, commands]);
 
   const commandPaletteEl = (
     <CommandPalette
