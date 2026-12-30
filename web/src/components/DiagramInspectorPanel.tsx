@@ -49,6 +49,7 @@ interface DiagramInspectorPanelProps {
   onReturnToPage: () => void;
   onExploreStateChange?: (exploring: boolean) => void;
   onSonifyBlock?: (block: PageBlock) => void;
+  sonifyTrigger?: number;
   onOpenTactileSvg?: (block: PageBlock) => void;
   onOpenMathBraille?: (block: PageBlock) => void;
 }
@@ -121,6 +122,7 @@ export function DiagramInspectorPanel({
   onReturnToPage,
   onExploreStateChange,
   onSonifyBlock: _onSonifyBlock,
+  sonifyTrigger = 0,
   onOpenTactileSvg,
   onOpenMathBraille,
 }: DiagramInspectorPanelProps) {
@@ -143,6 +145,7 @@ export function DiagramInspectorPanel({
   const continueBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevTourCompleteRef = useRef(tourComplete);
   const activeTourStepIndexRef = useRef(activeTourStepIndex);
+  const lastSonifyTriggerRef = useRef(sonifyTrigger);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -301,6 +304,13 @@ export function DiagramInspectorPanel({
       setCollapsedGroups(new Set());
     }
   }, [blockId, blockType]);
+
+  useEffect(() => {
+    if (sonifyTrigger === lastSonifyTriggerRef.current) return;
+    lastSonifyTriggerRef.current = sonifyTrigger;
+    if (!block) return;
+    handleToggleSonify();
+  }, [sonifyTrigger, block, handleToggleSonify]);
 
   const visibleRows = useMemo(
     () => allRows.filter((row) => !row.parentId || !collapsedGroups.has(row.parentId)),

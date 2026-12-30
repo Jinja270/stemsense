@@ -546,9 +546,11 @@ export function WorkspaceShell() {
   const [parityTab, setParityTab] = useState<ParityTab>("math");
   const [studyToolsTab, setStudyToolsTab] = useState<StudyToolsTab>("bookmarks");
   const [isExportingAudio, setIsExportingAudio] = useState(false);
+  const [sonifyTrigger, setSonifyTrigger] = useState(0);
   const [voiceCmdsOn, setVoiceCmdsOn] = useState(false);
   const voiceCmdsHydratedRef = useRef(false);
   const shouldPauseVoiceRef = useRef(false);
+  const isStudentHomeActiveRef = useRef(false);
   const studentHomeRef = useRef<StudentHomeHandle | null>(null);
   const voiceListenerRef = useRef<VoiceCommandListener | null>(null);
 
@@ -861,10 +863,12 @@ export function WorkspaceShell() {
   );
 
   // Initialize speech controller once and focus #reader-main only if focus is still on document.body
+  // (Skip initial mount focus steal on StudentHome so Tab visits Skip -> SR First -> Voice -> Commands -> Shortcuts.)
   useEffect(() => {
     controllerRef.current = new UnifiedSpeechController();
     const timers = pendingTimersRef.current;
     const focusTimer = scheduleTimer(() => {
+      if (isStudentHomeActiveRef.current) return;
       if (document.activeElement === document.body) {
         const main = document.getElementById("reader-main") as HTMLElement | null;
         main?.focus({ preventScroll: true });
@@ -888,61 +892,67 @@ export function WorkspaceShell() {
   useEffect(() => {
     let cancelled = false;
     const samplesAbort = new AbortController();
+    const hasImportedParam =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).has("imported");
 
-    void fetchDemoDocument().then(({ doc: loaded }) => {
-      if (cancelled) return;
-      setDoc(loaded);
-      const startPageIdx =
-        loaded.session_id === "demo-leph202-wave-optics" && loaded.pages.length >= 3 ? 2 : 0;
-      setPageIdx(startPageIdx);
-      const loadedPage = loaded.pages[startPageIdx] ?? loaded.pages[0];
-      const firstBlocks = (loadedPage?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
-      setActiveBlockId(firstBlocks[0]?.block_id ?? null);
-      setInspectedBlockId(pickDefaultInspected(firstBlocks));
-      const pgNum = loadedPage?.page_number ?? startPageIdx + 1;
-      const curLang = langRef.current;
-      setStatusMessage(
-        curLang === "hi"
-          ? `${loaded.filename} तैयार (पृष्ठ ${pgNum}, ${firstBlocks.length} अनुभाग)। पढ़ने के लिए Space या 5 दबाएँ, सभी नंबर कुंजियों के लिए 0 दबाएँ।`
-          : `Ready: ${loaded.filename}, page ${pgNum} (${firstBlocks.length} sections). Press Space or 5 to read, 1/2/3 to move, and 0 for help.`
-      );
-      // Attach lazy 19-page backend session for default Wave Optics PDF while keeping cached P1-P4 instant
-      if (loaded.session_id === "demo-leph202-wave-optics") {
-        void fetch("/api/v1/sessions/demo/leph202", {
-          method: "POST",
-          signal: samplesAbort.signal,
-        })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((meta: { session_id?: string; filename?: string; total_pages?: number } | null) => {
-            if (cancelled || !meta?.session_id || !meta.total_pages) return;
-            const sid = meta.session_id;
-            const fname = meta.filename || loaded.filename;
-            const total = meta.total_pages;
-            for (const pg of loaded.pages) {
-              const singlePageDoc: DocumentAnalysisResponse = {
-                ...loaded,
-                session_id: sid,
-                filename: fname,
-                page_count: total,
-                pages: [pg],
-              };
-              setBoundedMap(pageCacheRef.current, `${sid}:${pg.page_number}`, singlePageDoc, PAGE_CACHE_MAX);
-            }
-            setDoc((prev) =>
-              prev.session_id === "demo-leph202-wave-optics"
-                ? { ...prev, page_count: total }
-                : prev
-            );
-            setBookSession((prev) =>
-              prev ? prev : { sessionId: sid, filename: fname, totalPages: total, currentPage: pgNum }
-            );
-            setPageJumpInput(String(pgNum));
+    if (!hasImportedParam && !importedLoadedRef.current) {
+      void fetchDemoDocument().then(({ doc: loaded }) => {
+        if (cancelled || importedLoadedRef.current) return;
+        setDoc(loaded);
+        const startPageIdx =
+          loaded.session_id === "demo-leph202-wave-optics" && loaded.pages.length >= 3 ? 2 : 0;
+        setPageIdx(startPageIdx);
+        const loadedPage = loaded.pages[startPageIdx] ?? loaded.pages[0];
+        const firstBlocks = (loadedPage?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
+        setActiveBlockId(firstBlocks[0]?.block_id ?? null);
+        setInspectedBlockId(pickDefaultInspected(firstBlocks));
+        const pgNum = loadedPage?.page_number ?? startPageIdx + 1;
+        const curLang = langRef.current;
+        setStatusMessage(
+          curLang === "hi"
+            ? `${loaded.filename} तैयार (पृष्ठ ${pgNum}, ${firstBlocks.length} अनुभाग)। पढ़ने के लिए Space या 5 दबाएँ, सभी नंबर कुंजियों के लिए 0 दबाएँ।`
+            : `Ready: ${loaded.filename}, page ${pgNum} (${firstBlocks.length} sections). Press Space or 5 to read, 1/2/3 to move, and 0 for help.`
+        );
+        // Attach lazy 19-page backend session for default Wave Optics PDF while keeping cached P1-P4 instant
+        if (loaded.session_id === "demo-leph202-wave-optics") {
+          void fetch("/api/v1/sessions/demo/leph202", {
+            method: "POST",
+            signal: samplesAbort.signal,
           })
-          .catch(() => {
-            // Keep instant 4-page offline demo if backend is unavailable
-          });
-      }
-    });
+            .then((res) => (res.ok ? res.json() : null))
+            .then((meta: { session_id?: string; filename?: string; total_pages?: number } | null) => {
+              if (cancelled || importedLoadedRef.current || !meta?.session_id || !meta.total_pages) return;
+              if (docRef.current.session_id !== "demo-leph202-wave-optics") return;
+              const sid = meta.session_id;
+              const fname = meta.filename || loaded.filename;
+              const total = meta.total_pages;
+              for (const pg of loaded.pages) {
+                const singlePageDoc: DocumentAnalysisResponse = {
+                  ...loaded,
+                  session_id: sid,
+                  filename: fname,
+                  page_count: total,
+                  pages: [pg],
+                };
+                setBoundedMap(pageCacheRef.current, `${sid}:${pg.page_number}`, singlePageDoc, PAGE_CACHE_MAX);
+              }
+              setDoc((prev) =>
+                prev.session_id === "demo-leph202-wave-optics"
+                  ? { ...prev, page_count: total }
+                  : prev
+              );
+              setBookSession((prev) =>
+                prev ? prev : { sessionId: sid, filename: fname, totalPages: total, currentPage: pgNum }
+              );
+              setPageJumpInput(String(pgNum));
+            })
+            .catch(() => {
+              // Keep instant 4-page offline demo if backend is unavailable
+            });
+        }
+      });
+    }
 
     void fetchTtsVoices().then((list) => {
       if (cancelled) return;
@@ -2995,7 +3005,7 @@ export function WorkspaceShell() {
         ? "हैंड्स-फ़्री वॉइस कमांड चालू। बोलें: होम, लाइब्रेरी, अगला, दोहराओ, हाथ उठाएँ, या मदद।"
         : "Hands-free voice commands ON. Say home, library, next, repeat, raise hand, ask teacher, or help.";
     setStatusMessage(onMsg);
-    speakAnnouncement(onMsg);
+    announceToScreenReader(onMsg, "polite");
     const listener = createVoiceCommandListener(
       studyLang,
       (action, raw) => {
@@ -4495,12 +4505,23 @@ export function WorkspaceShell() {
       // F6 / Shift+F6 landmark region cycling (Header -> Reading Pane -> Diagram/Tour Pane -> Audio Bar)
       if (e.key === "F6") {
         e.preventDefault();
-        const headerEl = Array.from(document.querySelectorAll<HTMLElement>("header")).find(
-          (el) => !el.closest("#reader-main")
+        const isVisible = (el: HTMLElement | null): el is HTMLElement =>
+          el instanceof HTMLElement &&
+          el.getClientRects().length > 0 &&
+          window.getComputedStyle(el).visibility !== "hidden";
+        const headerEl = Array.from(document.querySelectorAll<HTMLElement>("header[aria-label]")).find(
+          (el) => !el.closest("#reader-main") && isVisible(el)
         ) ?? null;
-        const asideEl = document.querySelector<HTMLElement>("aside");
-        const mainEl = document.querySelector<HTMLElement>("#reader-main");
-        const footerEl = document.querySelector<HTMLElement>("footer");
+        const mainEl = (() => {
+          const el = document.querySelector<HTMLElement>("main#reader-main");
+          return isVisible(el) ? el : null;
+        })();
+        const asideEl = Array.from(document.querySelectorAll<HTMLElement>("aside[aria-label]")).find(
+          isVisible
+        ) ?? null;
+        const footerEl = Array.from(document.querySelectorAll<HTMLElement>("footer[aria-label]")).find(
+          isVisible
+        ) ?? null;
         const regions = [headerEl, mainEl, asideEl, footerEl].filter(
           (el): el is HTMLElement => el instanceof HTMLElement
         );
@@ -4521,14 +4542,15 @@ export function WorkspaceShell() {
           targetRegion.querySelectorAll<HTMLElement>(
             'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
           )
-        );
+        ).filter(isVisible);
         const firstFocusable =
           targetRegion === mainEl && asideEl
             ? candidates.find((el) => !asideEl.contains(el))
             : candidates[0];
         if (firstFocusable) {
           firstFocusable.focus();
-        } else {
+        }
+        if (!targetRegion.contains(document.activeElement)) {
           if (!targetRegion.hasAttribute("tabindex")) targetRegion.setAttribute("tabindex", "-1");
           targetRegion.focus();
         }
@@ -4609,6 +4631,46 @@ export function WorkspaceShell() {
           } else if (lower === "v") {
             e.preventDefault();
             setVoiceCmdsOn((v) => !v);
+          } else if (lower === "s") {
+            e.preventDefault();
+            const targetDiagram =
+              (inspectedBlock?.block_type === "diagram" ? inspectedBlock : null) ??
+              blocksRef.current.find((b) => b.block_type === "diagram") ??
+              (inspectedBlock && isInspectableBlock(inspectedBlock) ? inspectedBlock : null) ??
+              blocksRef.current.find(isInspectableBlock) ??
+              null;
+            if (targetDiagram) {
+              if (targetDiagram.block_id !== inspectedBlock?.block_id) {
+                setInspectedBlockId(targetDiagram.block_id);
+              }
+              setSonifyTrigger((n) => n + 1);
+            } else {
+              handleSonifyActive();
+            }
+          } else if (lower === "e") {
+            e.preventDefault();
+            const targetEq =
+              (inspectedBlock?.equation ? inspectedBlock : null) ??
+              (blocksRef.current[activeBlockIndexRef.current]?.equation
+                ? blocksRef.current[activeBlockIndexRef.current]
+                : null) ??
+              blocksRef.current.find((b) => Boolean(b.equation)) ??
+              null;
+            if (!targetEq) {
+              const msg =
+                langRef.current === "hi"
+                  ? "इस पृष्ठ पर कोई समीकरण नहीं मिला।"
+                  : "No equation found on this page to explore.";
+              setStatusMessage(msg);
+              announceToScreenReader(msg, "polite");
+              return;
+            }
+            setActiveBlockId(targetEq.block_id);
+            setExternalMathSync((prev) => ({
+              equationId: targetEq.block_id,
+              nodePath: null,
+              tick: prev.tick + 1,
+            }));
           }
         }
         return;
@@ -4697,6 +4759,8 @@ export function WorkspaceShell() {
     handleQuickBookmark,
     handleDictionaryLookup,
     handleOpenStudyTools,
+    handleSonifyActive,
+    inspectedBlock,
   ]);
 
   // Short-circuit ReadingMagnifier props when closed
@@ -5623,6 +5687,7 @@ export function WorkspaceShell() {
     editionInfo.edition === "student" &&
     !editionHomeDismissed &&
     appScreen === "library";
+  isStudentHomeActiveRef.current = isStudentHomeActive;
 
   const focusMainLandmark = useCallback(() => {
     window.setTimeout(() => {
@@ -6743,8 +6808,8 @@ export function WorkspaceShell() {
       <ParitySuiteModal
         open={parityOpen}
         initialTab={parityTab}
-        docId={bookSession?.filename || doc.filename || "document"}
-        docTitle={bookSession?.filename || doc.filename || "STEMSense Document"}
+        docId={doc.filename || bookSession?.filename || "document"}
+        docTitle={doc.filename || bookSession?.filename || "STEMSense Document"}
         pageNumber={bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}
         activeBlockId={activeBlockId || ""}
         activeText={
@@ -6965,11 +7030,6 @@ export function WorkspaceShell() {
             <button
               type="button"
               onClick={openAskDialog}
-              aria-label={
-                lang === "hi"
-                  ? "इस पृष्ठ से प्रश्न पूछें (4)"
-                  : "Ask this page by voice or text (4)"
-              }
               title={
                 lang === "hi"
                   ? "बोलकर या लिखकर प्रश्न पूछें (4)"
@@ -6978,8 +7038,12 @@ export function WorkspaceShell() {
               className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] mono-data text-xs font-bold hover:opacity-90 whitespace-nowrap"
             >
               <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">{lang === "hi" ? "पूछें (4)" : "Ask (4)"}</span>
-              <span className="sm:hidden" aria-hidden="true">4</span>
+              <span>{lang === "hi" ? "पूछें (4)" : "Ask (4)"}</span>
+              <span className="sr-only">
+                {lang === "hi"
+                  ? ": इस पृष्ठ से प्रश्न पूछें"
+                  : ": ask this page by voice or text"}
+              </span>
             </button>
 
             {!isTeacherLiveClass && !isStudentLiveClass && (
@@ -7212,11 +7276,6 @@ export function WorkspaceShell() {
               ref={menuBtnRef}
               type="button"
               onClick={openHelpMenu}
-              aria-label={
-                lang === "hi"
-                  ? "मेनू और सभी शॉर्टकट खोलें (0)"
-                  : "Open menu and spoken key guide (0)"
-              }
               title={
                 lang === "hi"
                   ? "मेनू, अपलोड, थीम व सहायता (0)"
@@ -7225,8 +7284,12 @@ export function WorkspaceShell() {
               className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap"
             >
               <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">{lang === "hi" ? "मेनू (0)" : "Menu (0)"}</span>
-              <span className="sm:hidden" aria-hidden="true">0</span>
+              <span>{lang === "hi" ? "मेनू (0)" : "Menu (0)"}</span>
+              <span className="sr-only">
+                {lang === "hi"
+                  ? ": सभी शॉर्टकट खोलें"
+                  : ": open menu and spoken key guide"}
+              </span>
             </button>
           </div>
         </div>
@@ -7786,6 +7849,7 @@ export function WorkspaceShell() {
                   setStatusMessage(desc);
                   void speakAnnouncement(desc);
                 }}
+                sonifyTrigger={sonifyTrigger}
                 onOpenTactileSvg={(blk) => {
                   setInspectedBlockId(blk.block_id);
                   captureFocus();
@@ -8163,8 +8227,8 @@ export function WorkspaceShell() {
       <ParitySuiteModal
         open={parityOpen}
         initialTab={parityTab}
-        docId={bookSession?.filename || doc.filename || "document"}
-        docTitle={bookSession?.filename || doc.filename || "STEMSense Document"}
+        docId={doc.filename || bookSession?.filename || "document"}
+        docTitle={doc.filename || bookSession?.filename || "STEMSense Document"}
         pageNumber={bookSession?.currentPage || currentPage?.page_number || pageIdx + 1}
         activeBlockId={activeBlockId || ""}
         activeText={

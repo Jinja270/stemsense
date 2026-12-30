@@ -152,6 +152,12 @@ def _is_trusted_local_teacher_request(request: Request) -> bool:
             if not _is_trusted_local_host_entry(part, disallow_student_port=True):
                 return False
 
+    standard_forwarded_host = (request.headers.get("x-forwarded-host") or "").strip()
+    if standard_forwarded_host:
+        for part in standard_forwarded_host.split(","):
+            if not _is_trusted_local_host_entry(part, disallow_student_port=True):
+                return False
+
     origin = (request.headers.get("origin") or "").strip()
     if origin:
         if not _is_trusted_local_host_entry(origin, disallow_student_port=True):
@@ -212,6 +218,11 @@ def require_profile_access(request: Request) -> None:
                 _is_trusted_local_host_entry(part, disallow_student_port=False)
                 for part in forwarded_host.split(",")
             )
+            standard_forwarded_host = (request.headers.get("x-forwarded-host") or "").strip()
+            std_fwd_host_ok = not standard_forwarded_host or all(
+                _is_trusted_local_host_entry(part, disallow_student_port=False)
+                for part in standard_forwarded_host.split(",")
+            )
             origin = (request.headers.get("origin") or "").strip()
             origin_ok = True
             if origin:
@@ -220,7 +231,7 @@ def require_profile_access(request: Request) -> None:
                     origin_ok = _is_loopback_host(parsed.hostname)
                 except ValueError:
                     origin_ok = False
-            if xff_ok and fwd_host_ok and origin_ok:
+            if xff_ok and fwd_host_ok and std_fwd_host_ok and origin_ok:
                 return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

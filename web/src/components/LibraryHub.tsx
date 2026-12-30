@@ -1287,7 +1287,6 @@ export function LibraryHub({
                         type="button"
                         onFocus={() => setFocusedIdx(idx)}
                         onClick={() => activateItem(item)}
-                        aria-label={`${idx + 1}. ${item.label}. ${item.meta}`}
                         className={`w-full h-full text-left p-4 rounded-lg border-[1.5px] transition-colors flex flex-col justify-between gap-3 focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] ${
                           isActive
                             ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)]"
