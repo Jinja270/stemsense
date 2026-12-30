@@ -454,24 +454,25 @@ function mergeSyncedPageBlocks(
             ...s.verification,
           } as unknown as PageBlock["verification"])
         : (local?.verification ?? null);
-      const mergedCrop = local?.source_crop
-        ? local.source_crop
-        : s.source_crop
-          ? ({
-              image_path: "",
-              image_base64: null,
-              crop_url: null,
-              caption_text: null,
-              region_id: s.block_id,
-              page_number: s.page_number ?? pageNumber,
-              block_type: blockType,
-              bbox: { x1: 0, y1: 0, x2: 0, y2: 0 },
-              image_width: 0,
-              image_height: 0,
-              order_index: s.order_index ?? idx,
-              ...s.source_crop,
-            } as unknown as PageBlock["source_crop"])
-          : null;
+      const mergedCrop =
+        local?.source_crop && local.block_type === blockType
+          ? local.source_crop
+          : s.source_crop
+            ? ({
+                image_path: "",
+                image_base64: null,
+                crop_url: null,
+                caption_text: null,
+                region_id: s.block_id,
+                page_number: s.page_number ?? pageNumber,
+                block_type: blockType,
+                bbox: { x1: 0, y1: 0, x2: 0, y2: 0 },
+                image_width: 0,
+                image_height: 0,
+                order_index: s.order_index ?? idx,
+                ...s.source_crop,
+              } as unknown as PageBlock["source_crop"])
+            : null;
       return {
         block_id: s.block_id,
         page_number: s.page_number ?? local?.page_number ?? pageNumber,
@@ -529,6 +530,8 @@ export function WorkspaceShell() {
   const [syncDocKey, setSyncDocKey] = useState<string>("demo");
   const syncDocKeyRef = useRef<string>("demo");
   syncDocKeyRef.current = syncDocKey;
+  const loadedDocKeyRef = useRef<string>("demo");
+  const pendingDocSwitchRef = useRef<string | null>(null);
   const [mathTreeState, setMathTreeState] = useState<{
     equationId: string | null;
     nodePath: string | null;
@@ -898,7 +901,8 @@ export function WorkspaceShell() {
 
     if (!hasImportedParam && !importedLoadedRef.current) {
       void fetchDemoDocument().then(({ doc: loaded }) => {
-        if (cancelled || importedLoadedRef.current) return;
+        if (cancelled || importedLoadedRef.current || pendingDocSwitchRef.current || syncDocKeyRef.current !== "demo") return;
+        loadedDocKeyRef.current = "demo";
         setDoc(loaded);
         const startPageIdx =
           loaded.session_id === "demo-leph202-wave-optics" && loaded.pages.length >= 3 ? 2 : 0;
@@ -922,7 +926,7 @@ export function WorkspaceShell() {
           })
             .then((res) => (res.ok ? res.json() : null))
             .then((meta: { session_id?: string; filename?: string; total_pages?: number } | null) => {
-              if (cancelled || importedLoadedRef.current || !meta?.session_id || !meta.total_pages) return;
+              if (cancelled || importedLoadedRef.current || pendingDocSwitchRef.current || syncDocKeyRef.current !== "demo" || !meta?.session_id || !meta.total_pages) return;
               if (docRef.current.session_id !== "demo-leph202-wave-optics") return;
               const sid = meta.session_id;
               const fname = meta.filename || loaded.filename;
@@ -3191,6 +3195,8 @@ export function WorkspaceShell() {
         setAnalysisProgress(null);
         setBoundedMap(pageCacheRef.current, cacheKey, cachedDoc, PAGE_CACHE_MAX);
         setBookSession({ sessionId, filename, totalPages, currentPage: clamped });
+        loadedDocKeyRef.current = syncDocKeyRef.current;
+        pendingDocSwitchRef.current = null;
         applyNewDocument(cachedDoc, curLang);
         if (classroomRoleRef.current === "student") {
           const snapKey = `${syncDocKeyRef.current}::${clamped}`;
@@ -3318,6 +3324,8 @@ export function WorkspaceShell() {
         if (seq !== pageLoadSeqRef.current) return;
         setFailedPageRequest(null);
         setBookSession({ sessionId, filename, totalPages, currentPage: clamped });
+        loadedDocKeyRef.current = syncDocKeyRef.current;
+        pendingDocSwitchRef.current = null;
         applyNewDocument(parsed, curLang);
         if (classroomRoleRef.current === "student") {
           const snapKey = `${syncDocKeyRef.current}::${clamped}`;
@@ -3500,7 +3508,12 @@ export function WorkspaceShell() {
 
     setErrorMessage(null);
     setPendingDocTitle(sample.title);
-    setSyncDocKey(`sample:${sample.sample_id}`);
+    const targetSampleKey = `sample:${sample.sample_id}`;
+    pendingDocSwitchRef.current = targetSampleKey;
+    syncDocKeyRef.current = targetSampleKey;
+    setSyncDocKey(targetSampleKey);
+    bookSessionRef.current = null;
+    setBookSession(null);
     setIsAnalyzing(true);
     stopPlayback(true);
     setStatusMessage(
@@ -3522,6 +3535,7 @@ export function WorkspaceShell() {
 
       pageCacheRef.current.clear();
       prefetchedTutorNotesRef.current.clear();
+      bookSessionRef.current = null;
       setBookSession(null);
 
       // Update language and voice BEFORE applyNewDocument unless student sync preserves local prefs
@@ -3545,7 +3559,21 @@ export function WorkspaceShell() {
         setSelectedVoice(nextVoice);
       }
 
+      loadedDocKeyRef.current = targetSampleKey;
+      pendingDocSwitchRef.current = null;
       applyNewDocument(parsed, nextLang);
+      if (classroomRoleRef.current === "student") {
+        const pgNum = parsed.pages[0]?.page_number ?? 1;
+        const snapKey = `${targetSampleKey}::${pgNum}`;
+        const pendingSnap =
+          syncedPageSnapshotsRef.current.get(snapKey) ??
+          getSyncedPageContentRef.current?.(targetSampleKey, pgNum) ??
+          null;
+        if (pendingSnap) {
+          lastAppliedSyncedSigRef.current = "";
+          applySyncedSnapshotToStudentRef.current?.(pendingSnap);
+        }
+      }
     } catch (err) {
       if (seq !== pageLoadSeqRef.current) return;
       if (err instanceof DOMException && err.name === "AbortError") {
@@ -3564,6 +3592,9 @@ export function WorkspaceShell() {
         pageLoadAbortRef.current = null;
       }
       if (seq === pageLoadSeqRef.current) {
+        if (pendingDocSwitchRef.current === targetSampleKey) {
+          pendingDocSwitchRef.current = null;
+        }
         setIsAnalyzing(false);
       }
     }
@@ -4914,24 +4945,37 @@ export function WorkspaceShell() {
       if (targetDoc && targetDoc !== syncDocKeyRef.current) {
         if (targetDoc.startsWith("sample:")) {
           const sid = targetDoc.slice("sample:".length);
-          const found = samplesRef.current.find((s) => s.sample_id === sid);
-          if (found) {
-            switchingDoc = true;
-            syncDocKeyRef.current = targetDoc;
-            pendingSyncedPageRef.current = targetPage;
-            pendingSyncedFigureRef.current = state.active_figure_id ?? null;
-            pendingSyncedTourStepRef.current =
-              typeof state.tour_step === "number" && state.tour_step >= 0
-                ? state.tour_step
-                : null;
-            void handleSampleSelect(found, { preserveLanguage: true });
-          }
+          const found =
+            samplesRef.current.find((s) => s.sample_id === sid) ??
+            ({
+              sample_id: sid,
+              title: sid,
+              subject: "",
+              grade: "",
+              language: langRef.current,
+              page_number: targetPage ?? 1,
+              highlight: "",
+            } satisfies NcertSampleInfo);
+          switchingDoc = true;
+          syncDocKeyRef.current = targetDoc;
+          setSyncDocKey(targetDoc);
+          pendingDocSwitchRef.current = targetDoc;
+          bookSessionRef.current = null;
+          setBookSession(null);
+          pendingSyncedPageRef.current = targetPage;
+          pendingSyncedFigureRef.current = state.active_figure_id ?? null;
+          pendingSyncedTourStepRef.current =
+            typeof state.tour_step === "number" && state.tour_step >= 0
+              ? state.tour_step
+              : null;
+          void handleSampleSelect(found, { preserveLanguage: true });
         } else if (targetDoc.startsWith("library:")) {
           const libId = targetDoc.slice("library:".length);
           if (libId) {
             switchingDoc = true;
             syncDocKeyRef.current = targetDoc;
             setSyncDocKey(targetDoc);
+            pendingDocSwitchRef.current = targetDoc;
             setPendingDocTitle(libId);
             pendingSyncedFigureRef.current = state.active_figure_id ?? null;
             pendingSyncedTourStepRef.current =
@@ -4948,12 +4992,18 @@ export function WorkspaceShell() {
                 )
               )
               .catch(() => {
+                if (pendingDocSwitchRef.current === targetDoc) {
+                  pendingDocSwitchRef.current = null;
+                }
                 // Keep student safe if library doc isn't present locally
               });
           }
         } else if (targetDoc === "demo" || targetDoc === SAMPLE_DOCUMENT.filename) {
           syncDocKeyRef.current = "demo";
           setSyncDocKey("demo");
+          loadedDocKeyRef.current = "demo";
+          pendingDocSwitchRef.current = null;
+          bookSessionRef.current = null;
           setBookSession(null);
           applyNewDocument(SAMPLE_DOCUMENT, langRef.current);
         } else {
@@ -4969,6 +5019,9 @@ export function WorkspaceShell() {
           setIsAnalyzing(false);
           syncDocKeyRef.current = targetDoc;
           setSyncDocKey(targetDoc);
+          loadedDocKeyRef.current = targetDoc;
+          pendingDocSwitchRef.current = null;
+          bookSessionRef.current = null;
           setBookSession(null);
           setPendingDocTitle(targetDoc);
           pendingSyncedPageRef.current = targetPage;
@@ -5027,7 +5080,7 @@ export function WorkspaceShell() {
         }
       }
 
-      if (!switchingDoc && targetPage !== null) {
+      if (!switchingDoc && !pendingDocSwitchRef.current && targetPage !== null) {
         const bs = bookSessionRef.current;
         if (bs && bs.totalPages > 1) {
           if (bs.currentPage !== targetPage) {
@@ -5265,6 +5318,15 @@ export function WorkspaceShell() {
       docRef.current.pages[pageIdxRef.current]?.page_number ??
       pageIdxRef.current + 1;
     if (snapshot.doc_id !== activeDocId) {
+      return;
+    }
+    if (pendingDocSwitchRef.current === snapshot.doc_id) {
+      return;
+    }
+    if (
+      !docRef.current.session_id.startsWith("synced:") &&
+      loadedDocKeyRef.current !== snapshot.doc_id
+    ) {
       return;
     }
     const isPendingSyncedPage =
