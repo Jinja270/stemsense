@@ -163,18 +163,102 @@ def _venv_python(prefer_windowless: bool = False) -> str:
     return str(cand) if cand.is_file() else sys.executable
 
 
+def _is_port_open(host: str, port: int, timeout_s: float = 0.12) -> bool:
+    """Fast non-HTTP TCP connect probe to avoid Windows closed-port HTTP backoff."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout_s)
+            return sock.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+
+
+def _probe_url_once(url: str, timeout_s: float = 0.5) -> tuple[bool, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout_s) as resp:
+            if 200 <= resp.status < 500:
+                return True, resp.read().decode("utf-8", errors="ignore")
+    except Exception:
+        pass
+    return False, ""
+
+
 def _poll_url(url: str, timeout_s: float = 45.0) -> tuple[bool, str]:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
-                if 200 <= resp.status < 500:
-                    return True, resp.read().decode("utf-8", errors="ignore")
-        except Exception:
-            if timeout_s <= 2.0:
-                break
-            time.sleep(0.5)
+        ok, body = _probe_url_once(url, timeout_s=min(2.0, timeout_s))
+        if ok:
+            return True, body
+        if timeout_s <= 2.0:
+            break
+        time.sleep(0.5)
     return False, ""
+
+
+def _poll_services_concurrently(
+    api_url: str,
+    api_port: int,
+    api_ready: bool,
+    api_body: str,
+    frontend_url: str,
+    web_port: int,
+    web_ready: bool,
+    timeout_s: float = 45.0,
+    interval_s: float = 0.08,
+    request_timeout_s: float = 0.5,
+) -> tuple[bool, str, bool]:
+    """Interleave fast TCP + HTTP probes for API and Web without closed-port backoff."""
+    api_ok = api_ready
+    health_body = api_body
+    web_ok = web_ready
+    deadline = time.monotonic() + timeout_s
+    while not (api_ok and web_ok) and time.monotonic() < deadline:
+        if not api_ok and _is_port_open("127.0.0.1", api_port, timeout_s=0.12):
+            ok, body = _probe_url_once(api_url, timeout_s=request_timeout_s)
+            if ok:
+                api_ok = True
+                health_body = body
+        if not web_ok and _is_port_open("127.0.0.1", web_port, timeout_s=0.12):
+            ok, _ = _probe_url_once(frontend_url, timeout_s=request_timeout_s)
+            if ok:
+                web_ok = True
+        if api_ok and web_ok:
+            break
+        time.sleep(interval_s)
+    return api_ok, health_body, web_ok
+
+
+def _resolve_node_exe(node_env: dict[str, str] | None = None) -> str | None:
+    """Resolve node executable preferring system node, then runtime/node/."""
+    search_path = node_env.get("PATH") if node_env else None
+    found = shutil.which("node", path=search_path) or shutil.which("node")
+    if found:
+        return found
+    runtime_node_dir = ROOT_DIR / "runtime" / "node"
+    candidates = (
+        [runtime_node_dir / "node.exe", runtime_node_dir / "bin" / "node"]
+        if os.name == "nt"
+        else [runtime_node_dir / "bin" / "node", runtime_node_dir / "node"]
+    )
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _resolve_web_start_cmd(
+    npm_cmd: str,
+    node_env: dict[str, str] | None,
+    bind_host: str,
+    web_port: int,
+) -> list[str]:
+    """Launch Next.js directly via node.exe when available, bypassing npm.cmd shell hop."""
+    next_bin = WEB_DIR / "node_modules" / "next" / "dist" / "bin" / "next"
+    if next_bin.is_file():
+        node_exe = _resolve_node_exe(node_env)
+        if node_exe:
+            return [node_exe, str(next_bin), "start", "-H", bind_host, "-p", str(web_port)]
+    return [npm_cmd, "run", "start", "--", "-H", bind_host, "-p", str(web_port)]
 
 
 def _resolve_node_and_npm() -> tuple[str, dict[str, str] | None]:
@@ -596,8 +680,16 @@ def main(argv: list[str] | None = None) -> int:
     web_proc: subprocess.Popen[bytes] | None = None
 
     try:
-        api_ready, health_body = _poll_url(api_url, 1.5)
-        web_ready, _ = _poll_url(frontend_url, 1.5)
+        api_ready, health_body = (
+            _probe_url_once(api_url, timeout_s=1.5)
+            if _is_port_open("127.0.0.1", api_port, timeout_s=0.12)
+            else (False, "")
+        )
+        web_ready, _ = (
+            _probe_url_once(frontend_url, timeout_s=1.5)
+            if _is_port_open("127.0.0.1", web_port, timeout_s=0.12)
+            else (False, "")
+        )
 
         if not web_ready and not (WEB_DIR / ".next").is_dir():
             print("Building STEMSense web frontend (first launch)...", flush=True)
@@ -620,15 +712,26 @@ def main(argv: list[str] | None = None) -> int:
                 **popen_kwargs,  # type: ignore[arg-type]
             )
         if not web_ready:
+            web_start_cmd = _resolve_web_start_cmd(npm_cmd, node_env, bind_host, web_port)
             web_proc = subprocess.Popen(
-                [npm_cmd, "run", "start", "--", "-H", bind_host, "-p", str(web_port)],
+                web_start_cmd,
                 cwd=str(WEB_DIR),
                 **web_popen_kwargs,  # type: ignore[arg-type]
             )
 
         try:
-            api_ok, health_body = (True, health_body) if api_ready else _poll_url(api_url, 45.0)
-            web_ok, _ = (True, "") if web_ready else _poll_url(frontend_url, 45.0)
+            api_ok, health_body, web_ok = _poll_services_concurrently(
+                api_url=api_url,
+                api_port=api_port,
+                api_ready=api_ready,
+                api_body=health_body,
+                frontend_url=frontend_url,
+                web_port=web_port,
+                web_ready=web_ready,
+                timeout_s=45.0,
+                interval_s=0.08,
+                request_timeout_s=0.5,
+            )
             if not (api_ok and web_ok):
                 msg = (
                     "STEMSense failed to start in time.\n\n"

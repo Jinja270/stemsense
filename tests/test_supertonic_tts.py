@@ -39,7 +39,9 @@ from api.app.tts.supertonic_engine import (
     synthesize_wav_bytes_async,
     synthesize_wav_bytes_sync,
     synthesize_waveform_sync,
+    warm_supertonic_sync,
 )
+from api.app.tts.humanizer import SentenceChunk
 
 FAKE_MP3 = b"\xff\xfb\x90\x00" + b"\x00" * 128
 
@@ -470,3 +472,77 @@ def test_live_supertonic_en_and_hi_wav_integration() -> None:
         assert wf.getsampwidth() == 2
         assert wf.getframerate() == SUPERTONIC_SAMPLE_RATE
     assert (hi_infer_s / (hi_dur_ms / 1000.0)) < 5.0
+
+
+def test_warm_supertonic_sync_runs_dummy_infer_without_disk_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict] = []
+
+    class _FakeTTS:
+        sample_rate = SUPERTONIC_SAMPLE_RATE
+
+        def get_voice_style(self, preset: str) -> str:
+            return f"style:{preset}"
+
+        def synthesize(self, text: str, **kwargs):
+            calls.append({"text": text, **kwargs})
+            return np.zeros(256, dtype=np.float32), 0.01
+
+    monkeypatch.setattr(supertonic_engine, "is_supertonic_runtime_ready", lambda: True)
+    monkeypatch.setattr(supertonic_engine, "get_supertonic_model", lambda: _FakeTTS())
+    monkeypatch.setattr(engine, "DEFAULT_CACHE_DIR", tmp_path)
+
+    before_files = set(tmp_path.rglob("*"))
+    real_cache = Path(".cache") / "tts"
+    before_real = set(real_cache.rglob("*")) if real_cache.exists() else set()
+    ok = warm_supertonic_sync("supertonic:F1")
+    after_files = set(tmp_path.rglob("*"))
+    after_real = set(real_cache.rglob("*")) if real_cache.exists() else set()
+
+    assert ok is True
+    assert len(calls) == 1
+    assert calls[0]["text"] == "Hi."
+    assert calls[0]["voice_style"] == "style:F1"
+    assert calls[0]["total_steps"] == 2
+    assert after_files == before_files
+    assert after_real == before_real
+
+
+def test_synthesize_supertonic_block_sync_returns_wav_without_ffmpeg() -> None:
+    samples = (np.sin(np.linspace(0, 2 * np.pi * 440, SUPERTONIC_SAMPLE_RATE // 4)) * 0.25).astype(np.float32)
+
+    with (
+        patch.object(
+            engine,
+            "_synthesize_supertonic_waveform_sync",
+            return_value=(samples, SUPERTONIC_SAMPLE_RATE, 250.0, "F1"),
+        ),
+        patch.object(engine.subprocess, "run") as mock_run,
+    ):
+        wav_bytes, dur_ms, sents, _wt, spoken = engine._synthesize_supertonic_block_sync(
+            [
+                SentenceChunk(
+                    index=0,
+                    display_text="Hello world.",
+                    text="Hello world.",
+                    pause_after_ms=0,
+                )
+            ],
+            "supertonic:F1",
+            "en",
+            1.0,
+        )
+
+    mock_run.assert_not_called()
+    assert wav_bytes[:4] == b"RIFF"
+    assert wav_bytes[8:12] == b"WAVE"
+    assert dur_ms > 0
+    assert len(sents) == 1
+    assert "Hello world" in spoken
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getsampwidth() == 2
+        assert wf.getframerate() == SUPERTONIC_SAMPLE_RATE
+

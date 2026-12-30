@@ -11,18 +11,12 @@ import logging
 import random
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from groq import (
-    APIConnectionError,
-    APIStatusError,
-    APITimeoutError,
-    AsyncGroq,
-    InternalServerError,
-    RateLimitError,
-)
-from PIL import Image
 from pydantic import BaseModel, ValidationError
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +53,8 @@ def encode_image_data_url(
     if len(raw_bytes) <= max_bytes and raw_bytes.startswith(_PNG_SIGNATURE):
         encoded = base64.b64encode(raw_bytes).decode("ascii")
         return f"data:image/png;base64,{encoded}"
+
+    from PIL import Image
 
     with Image.open(io.BytesIO(raw_bytes)) as opened:
         img = opened.copy()
@@ -122,12 +118,21 @@ def _extract_status_code(exc: Exception) -> int | None:
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:
+    from groq import RateLimitError
+
     if isinstance(exc, RateLimitError):
         return True
     return _extract_status_code(exc) == 429
 
 
 def _is_retryable_error(exc: Exception) -> bool:
+    from groq import (
+        APIConnectionError,
+        APITimeoutError,
+        InternalServerError,
+        RateLimitError,
+    )
+
     if isinstance(
         exc,
         (
@@ -200,12 +205,14 @@ class GroqClient:
     def client(self) -> Any:
         """Lazily initialize AsyncGroq when no injected client is provided."""
         if self._client is None:
+            import groq as _groq_pkg
+
             from api.app.groq_pool import create_async_groq_client
 
             self._client = create_async_groq_client(
                 api_key=self.api_key or None,
                 timeout=30.0,
-            ) or AsyncGroq(
+            ) or _groq_pkg.AsyncGroq(
                 api_key=self.api_key or None,
                 max_retries=0,
                 timeout=30.0,
@@ -459,6 +466,8 @@ class GroqClient:
 
         last_output = ""
         last_error: Exception | None = None
+
+        from groq import APIStatusError
 
         from api.app.groq_pool import (
             available_keys,

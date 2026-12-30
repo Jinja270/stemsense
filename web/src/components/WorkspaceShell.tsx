@@ -136,6 +136,7 @@ import {
   getDefaultVoice,
   getFirstSpeechChunk,
   isLocalOfflineVoice,
+  prefetchSpeech,
   splitIntoSpeechChunks,
   synthesizeSpeech,
   UnifiedSpeechController,
@@ -1176,6 +1177,7 @@ export function WorkspaceShell() {
   // avoids ONNX contention, and prioritizes the first chunks of upcoming blocks).
   useEffect(() => {
     if (!editionInfo.isResolved || isTeacherEdition || isStudentInLiveRoom || appScreen !== "reader") return;
+    if (visionSettings.screenReaderMode) return;
     if (isAnalyzing || blocks.length === 0) return;
     if (narrationMode === "teach" && isPreparingTutorPage) return;
 
@@ -1289,6 +1291,61 @@ export function WorkspaceShell() {
     isPreparingTutorPage,
     isAnalyzing,
     blocks,
+    visionSettings.screenReaderMode,
+  ]);
+
+  // Debounced silent Chunk-0 prefetch for live-class students when a page or Teacher's
+  // highlighted section (`activeBlockId`) changes. Never auto-plays, never runs in
+  // Screen-Reader First mode, and never touches Voice (V) state (`shouldPauseVoice`).
+  useEffect(() => {
+    if (!editionInfo.isResolved || isTeacherEdition || !isStudentInLiveRoom || appScreen !== "reader") return;
+    if (visionSettings.screenReaderMode) return;
+    if (isAnalyzing || blocks.length === 0) return;
+    if (isPlayingRef.current) return;
+
+    const targetBlock = blocks[activeBlockIndex] ?? blocks[0];
+    if (!targetBlock || isDecorativeBlock(targetBlock)) return;
+
+    const note = narrationMode === "teach" ? tutorNotesRef.current[targetBlock.block_id] : undefined;
+    const rawText =
+      note && !note.skipped && note.narration
+        ? note.narration.trim()
+        : buildSpeechTextForBlock(targetBlock, lang, 0).trim();
+    const firstChunk = getFirstSpeechChunk(rawText);
+    if (!firstChunk) return;
+
+    const abort = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (abort.signal.aborted || screenReaderModeRef.current || isPlayingRef.current) return;
+      void prefetchSpeech({
+        text: firstChunk,
+        lang,
+        voice: selectedVoice,
+        rate,
+        skipTimestamps: false,
+        signal: abort.signal,
+      });
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      abort.abort();
+    };
+  }, [
+    editionInfo.isResolved,
+    isTeacherEdition,
+    isStudentInLiveRoom,
+    appScreen,
+    visionSettings.screenReaderMode,
+    isAnalyzing,
+    blocks,
+    activeBlockIndex,
+    doc.session_id,
+    currentPage?.page_number,
+    lang,
+    selectedVoice,
+    rate,
+    narrationMode,
   ]);
 
   // Focus inside Upload / Samples popovers when opened, and dismiss on Escape or outside click
@@ -3284,6 +3341,7 @@ export function WorkspaceShell() {
             // Immediately prefetch Sentence-1 Kokoro audio for Block 1 so playback is ready
             if (
               !isTeacherEditionRef.current &&
+              !screenReaderModeRef.current &&
               block1PrefetchedSeqRef.current !== seq &&
               !isDecorativeBlock(evt.block)
             ) {
@@ -3601,7 +3659,7 @@ export function WorkspaceShell() {
   };
 
   const prefetchAnnouncement = useCallback((text: string) => {
-    if (isTeacherEditionRef.current) return;
+    if (isTeacherEditionRef.current || screenReaderModeRef.current) return;
     const clean = text.trim();
     if (!clean) return;
     void synthesizeSpeech({

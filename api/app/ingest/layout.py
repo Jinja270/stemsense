@@ -8,10 +8,37 @@ import threading
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-import cv2
-import numpy as np
-import onnxruntime as ort
+if TYPE_CHECKING:
+    import numpy as np
+
+
+def _get_ort() -> Any:
+    """Lazily load onnxruntime while preserving `layout.ort` monkeypatch hooks."""
+    mod = globals().get("ort")
+    if mod is None:
+        import onnxruntime as _ort
+
+        mod = _ort
+        globals()["ort"] = mod
+    return mod
+
+
+def __getattr__(name: str) -> Any:
+    if name == "ort":
+        return _get_ort()
+    if name == "cv2":
+        import cv2 as _cv2
+
+        globals()["cv2"] = _cv2
+        return _cv2
+    if name == "np":
+        import numpy as _np
+
+        globals()["np"] = _np
+        return _np
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 from api.app.ingest.normalize import (
     NormalizedPage,
@@ -260,13 +287,16 @@ class DocLayoutONNXDetector:
         self.imgsz = imgsz
         self.conf_threshold = conf_threshold
         self.iou_threshold = iou_threshold
-        self.session = ort.InferenceSession(
+        self.session = _get_ort().InferenceSession(
             str(model_path),
             providers=["CPUExecutionProvider"],
         )
         self.input_name = self.session.get_inputs()[0].name
 
     def _preprocess(self, image_rgb: np.ndarray) -> tuple[np.ndarray, float, float, float]:
+        import cv2
+        import numpy as np
+
         h, w = image_rgb.shape[:2]
         scale = min(self.imgsz / float(w), self.imgsz / float(h))
         new_w = max(1, int(round(w * scale)))
@@ -305,6 +335,9 @@ class DocLayoutONNXDetector:
         pad_x: float,
         pad_y: float,
     ) -> list[DetectedRegion]:
+        import cv2
+        import numpy as np
+
         arr = np.asarray(raw_output)
         if arr.ndim == 3:
             arr = arr[0]
@@ -426,6 +459,9 @@ def _detect_opencv_tables(
     text_blocks: list[TextBlockInfo] | None = None,
 ) -> list[tuple[int, int, int, int]]:
     """Detect ruled tables via horizontal/vertical line morphology and grid intersections."""
+    import cv2
+    import numpy as np
+
     h, w = image_rgb.shape[:2]
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
     blur = cv2.GaussianBlur(gray, (3, 3), 0)
@@ -800,6 +836,9 @@ def _detect_image_layout(page: NormalizedPage) -> list[DetectedRegion]:
         )
 
     # 2. Foreground mask excluding tables
+    import cv2
+    import numpy as np
+
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
     blur = cv2.GaussianBlur(gray, (3, 3), 0)
     _, binary = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)

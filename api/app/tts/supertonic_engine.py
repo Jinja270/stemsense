@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 SUPERTONIC_MODEL_NAME = "supertonic-3"
 SUPERTONIC_SAMPLE_RATE = 44100
-SUPERTONIC_DEFAULT_STEPS = 8
+SUPERTONIC_DEFAULT_STEPS = 6
 SUPERTONIC_MIN_SPEED = 0.75
 SUPERTONIC_MAX_SPEED = 2.0
 # Raw Supertonic 3 output peaks around -8 to -11 dBFS (~0.30-0.41 linear) with a small DC offset,
@@ -288,14 +288,25 @@ def synthesize_wav_bytes_sync(
 
 
 def warm_supertonic_sync(voice: str = SUPERTONIC_DEFAULT_EN_PRESET) -> bool:
-    """Best-effort synchronous warmup loading ONNX sessions and a voice style (no downloads)."""
+    """Best-effort synchronous warmup loading ONNX sessions, style, and one silent dummy infer."""
     if not is_supertonic_runtime_ready():
         return False
     try:
         with _INFER_LOCK:
             tts = get_supertonic_model()
             preset = parse_supertonic_voice_id(voice, norm_lang="en")
-            _get_voice_style(tts, preset)
+            style = _get_voice_style(tts, preset)
+            # Run a tiny dummy inference to warm ONNX Runtime kernels/allocators, then discard.
+            dummy_wav, dummy_dur = tts.synthesize(
+                "Hi.",
+                voice_style=style,
+                total_steps=2,
+                speed=1.0,
+                silence_duration=0.0,
+                lang="en",
+                verbose=False,
+            )
+            del dummy_wav, dummy_dur
         return True
     except Exception as exc:  # noqa: BLE001
         logger.debug("Supertonic warmup skipped: %s", exc)

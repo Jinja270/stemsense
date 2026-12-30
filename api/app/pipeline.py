@@ -16,8 +16,6 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
-import pymupdf
-
 from api.app.config import Settings, get_settings
 from api.app.schemas import (
     DocumentAnalysisResponse,
@@ -399,6 +397,8 @@ def create_book_session(
     if ext == ".pdf":
         if b"%PDF-" not in file_bytes[:1024]:
             raise ValueError("Uploaded file is not a valid PDF document.")
+        import pymupdf
+
         try:
             doc = pymupdf.open(stream=file_bytes, filetype="pdf")
         except Exception as exc:
