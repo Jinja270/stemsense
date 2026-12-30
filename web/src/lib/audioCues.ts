@@ -16,7 +16,14 @@ export type EarconKind =
   | "toggleOff"
   | "classLive"
   | "teacherReply"
-  | "quizAlert";
+  | "quizAlert"
+  | "micReady"
+  | "remoteJump"
+  | "teacherMoved"
+  | "reconnect"
+  | "tick"
+  | "success"
+  | "error";
 
 let sharedCtx: AudioContext | null = null;
 let cuesEnabled = true;
@@ -186,6 +193,34 @@ export function playEarcon(kind: EarconKind, pan = 0): void {
         case "quizAlert":
           playTone(ctx, 659.25, 0, 0.06, 0.19, "triangle");
           playTone(ctx, 880, 0.065, 0.11, 0.22, "triangle");
+          break;
+        case "micReady":
+          playTone(ctx, 587.33, 0, 0.06, 0.14, "sine");
+          playTone(ctx, 880, 0.05, 0.11, 0.16, "sine");
+          break;
+        case "remoteJump":
+          playTone(ctx, 440, 0, 0.055, 0.11, "triangle");
+          playTone(ctx, 659.25, 0.05, 0.09, 0.12, "triangle");
+          break;
+        case "teacherMoved":
+          playTone(ctx, 392, 0, 0.065, 0.09, "sine");
+          playTone(ctx, 493.88, 0.055, 0.11, 0.1, "sine");
+          break;
+        case "reconnect":
+          playTone(ctx, 392, 0, 0.05, 0.11, "triangle");
+          playTone(ctx, 523.25, 0.045, 0.055, 0.12, "triangle");
+          playTone(ctx, 659.25, 0.09, 0.09, 0.13, "sine");
+          break;
+        case "tick":
+          playTone(ctx, 987.77, 0, 0.04, 0.08, "triangle");
+          break;
+        case "success":
+          playTone(ctx, 523.25, 0, 0.065, 0.12, "triangle");
+          playTone(ctx, 783.99, 0.055, 0.12, 0.13, "sine");
+          break;
+        case "error":
+          playTone(ctx, 311.13, 0, 0.075, 0.1, "sawtooth");
+          playTone(ctx, 233.08, 0.065, 0.11, 0.1, "triangle");
           break;
       }
     } catch {

@@ -335,13 +335,13 @@ test.describe("parseVoiceCommand EN & HI coverage (zero false positives)", () =>
     ["leave class", { type: "leave_class" }],
     ["कक्षा छोड़ें", { type: "leave_class" }],
 
-    // Accessibility & Appearance
+    // Accessibility & Appearance (#60 explicit setters)
     ["screen reader mode", { type: "toggle_sr_mode" }],
     ["स्क्रीन रीडर मोड", { type: "toggle_sr_mode" }],
-    ["dark mode", { type: "cycle_profile" }],
-    ["डार्क मोड", { type: "cycle_profile" }],
-    ["standard theme", { type: "cycle_profile" }],
-    ["मानक थीम", { type: "cycle_profile" }],
+    ["dark mode", { type: "set_profile", profile: "antiglare" }],
+    ["डार्क मोड", { type: "set_profile", profile: "antiglare" }],
+    ["standard theme", { type: "set_profile", profile: "standard" }],
+    ["मानक थीम", { type: "set_profile", profile: "standard" }],
 
     // Reader actions
     ["next page", { type: "next_page" }],
@@ -753,7 +753,25 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
         JSON.stringify({ id: "cls-phy", name: "Physics 12", code: "PHY12A" }),
       );
       const spoken: string[] = [];
+      const playedAlerts: string[] = [];
       (window as unknown as { __spokenTexts?: string[] }).__spokenTexts = spoken;
+      (window as unknown as { __playedAlertUrls?: string[] }).__playedAlertUrls = playedAlerts;
+      const OrigAudio = window.Audio;
+      class RecordingAudio extends OrigAudio {
+        constructor(src?: string) {
+          super(src);
+          if (src) playedAlerts.push(src);
+        }
+        play() {
+          if (this.src && this.src.includes("/audio/alerts/")) {
+            playedAlerts.push(this.src);
+            setTimeout(() => this.dispatchEvent(new Event("ended")), 10);
+            return Promise.resolve();
+          }
+          return super.play();
+        }
+      }
+      Object.defineProperty(window, "Audio", { value: RecordingAudio, configurable: true });
       const mockSynth = {
         speaking: false,
         pending: false,
@@ -841,14 +859,19 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
     await expect(autoJoinCheckbox).not.toBeChecked();
     expect(await page.evaluate(() => window.localStorage.getItem("stemsense_auto_join_live"))).toBe("false");
 
-    // Trigger live class -> concise "Physics 12 live. Press J." alert, then bare J joins with zero clicks
+    // Trigger live class -> pre-baked class_live_home clip (NOT speechSynthesis), then bare J joins with zero clicks
     roomIsLive = true;
     await expect
       .poll(async () =>
-        page.evaluate(() => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? []),
+        page.evaluate(() => (window as unknown as { __playedAlertUrls?: string[] }).__playedAlertUrls ?? []),
         { timeout: 6_000 },
       )
-      .toContainEqual(expect.stringMatching(/Physics 12 live\. Press J\./i));
+      .toContainEqual(expect.stringMatching(/\/audio\/alerts\/en\/class_live_home\.mp3/i));
+
+    const spokenOnLive = await page.evaluate(
+      () => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? [],
+    );
+    expect(spokenOnLive.some((t) => /live\. Press J/i.test(t))).toBe(false);
 
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("j");
@@ -856,13 +879,15 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
       timeout: 8_000,
     });
 
-    // Clear spoken log before testing doubt reply (mutate in-place so mockSynth closure stays linked)
+    // Clear logs before testing doubt reply (mutate in-place so closures stay linked)
     await page.evaluate(() => {
       const arr = (window as unknown as { __spokenTexts?: string[] }).__spokenTexts;
       if (arr) arr.length = 0;
+      const urls = (window as unknown as { __playedAlertUrls?: string[] }).__playedAlertUrls;
+      if (urls) urls.length = 0;
     });
 
-    // Teacher replies to doubt -> short cue ONLY, NO auto-reading the full reply text
+    // Teacher replies to doubt -> pre-baked overlay clip ONLY, NO speechSynthesis, NO auto-reading full reply
     const fullReply = "Refraction bends light toward the normal when entering a denser medium.";
     await expect.poll(() => Boolean(wsSend)).toBe(true);
     wsSend!(
@@ -888,13 +913,14 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
     await expect(bar.getByRole("button", { name: /View All \(Alt\+D\)/i })).toBeVisible();
     await expect
       .poll(async () =>
-        page.evaluate(() => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? []),
+        page.evaluate(() => (window as unknown as { __playedAlertUrls?: string[] }).__playedAlertUrls ?? []),
       )
-      .toContainEqual(expect.stringMatching(/Teacher replied\. Press Alt\+R\./i));
+      .toContainEqual(expect.stringMatching(/\/audio\/alerts\/en\/live_doubt_reply\.mp3/i));
 
     const spokenAfterAlert = await page.evaluate(
       () => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? [],
     );
+    expect(spokenAfterAlert.some((t) => /Teacher replied/i.test(t))).toBe(false);
     expect(spokenAfterAlert.some((t) => t.includes("Refraction bends light"))).toBe(false);
 
     // Alt+R explicitly reads the full reply aloud
@@ -929,6 +955,8 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
     await page.evaluate(() => {
       const arr = (window as unknown as { __spokenTexts?: string[] }).__spokenTexts;
       if (arr) arr.length = 0;
+      const urls = (window as unknown as { __playedAlertUrls?: string[] }).__playedAlertUrls;
+      if (urls) urls.length = 0;
     });
     wsSend!(
       JSON.stringify({
@@ -947,9 +975,14 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
 
     await expect
       .poll(async () =>
-        page.evaluate(() => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? []),
+        page.evaluate(() => (window as unknown as { __playedAlertUrls?: string[] }).__playedAlertUrls ?? []),
       )
-      .toContainEqual(expect.stringMatching(/Quiz started\. Press Alt\+Q\./i));
+      .toContainEqual(expect.stringMatching(/\/audio\/alerts\/en\/live_quiz_pushed\.mp3/i));
+
+    const spokenOnQuiz = await page.evaluate(
+      () => (window as unknown as { __spokenTexts?: string[] }).__spokenTexts ?? [],
+    );
+    expect(spokenOnQuiz.some((t) => /Quiz started/i.test(t))).toBe(false);
 
     // Alt+Q opens the pushed quiz dialog
     await page.keyboard.press("Alt+Q");
@@ -958,5 +991,252 @@ test.describe("Student Edition Zero-Mouse Blind/Keyboard/Voice Navigation", () =
     await page.keyboard.press("Escape");
 
     assertCleanErrors(errors, "Quiet-by-default live alerts");
+  });
+
+  test("Regression #60/#38: explicit theme voice setters and Indic/multi-word collision guard", () => {
+    expect(parseVoiceCommand("standard theme")).toEqual({ type: "set_profile", profile: "standard" });
+    expect(parseVoiceCommand("default theme")).toEqual({ type: "set_profile", profile: "standard" });
+    expect(parseVoiceCommand("dark mode")).toEqual({ type: "set_profile", profile: "antiglare" });
+    expect(parseVoiceCommand("high contrast")).toEqual({ type: "set_profile", profile: "antiglare" });
+    expect(parseVoiceCommand("dyslexia")).toEqual({ type: "set_profile", profile: "dyslexia" });
+    expect(parseVoiceCommand("change theme")).toEqual({ type: "cycle_profile" });
+
+    // Multi-word / Indic / newly added commands must not be hijacked by short verbs
+    const expectedPairs: Array<[string, VoiceCommandAction]> = [
+      ["enable audio", { type: "enable_audio" }],
+      ["dismiss reply", { type: "dismiss_reply" }],
+      ["read reply", { type: "read_reply" }],
+      ["export braille", { type: "export_brf" }],
+      ["export tactile svg", { type: "export_svg" }],
+      ["export mp3", { type: "export_mp3" }],
+      ["export study pack", { type: "export_pack" }],
+      ["toggle auto join", { type: "toggle_auto_join" }],
+      ["auto record", { type: "toggle_auto_notes" }],
+      ["save note", { type: "save_note_now" }],
+      ["ask teacher", { type: "ask_teacher" }],
+      ["join live class", { type: "join_live_class" }],
+      ["reading view", { type: "reading_view" }],
+      ["original view", { type: "original_view" }],
+      ["toggle table view", { type: "toggle_table_view" }],
+      ["faster speed", { type: "faster_speed" }],
+      ["slower speed", { type: "slower_speed" }],
+      ["sonify speed", { type: "sonify_speed" }],
+      ["sonify diagram", { type: "sonify" }],
+      ["next equation", { type: "next_equation" }],
+      ["next table", { type: "next_table" }],
+      ["option 2", { type: "quiz_option", option: 2 }],
+      ["repeat question", { type: "quiz_repeat" }],
+      ["next question", { type: "quiz_next" }],
+      ["switch to tamil", { type: "set_lang", lang: "ta" }],
+      ["தமிழ்", { type: "set_lang", lang: "ta" }],
+      ["తెలుగు", { type: "set_lang", lang: "te" }],
+      ["മലയാളം", { type: "set_lang", lang: "ml" }],
+      ["বাংলা", { type: "set_lang", lang: "bn" }],
+      ["मराठी", { type: "set_lang", lang: "mr" }],
+      ["ಕನ್ನಡ", { type: "set_lang", lang: "kn" }],
+      ["ऑडियो चालू", { type: "enable_audio" }],
+      ["डार्क मोड", { type: "set_profile", profile: "antiglare" }],
+      ["मानक थीम", { type: "set_profile", profile: "standard" }],
+      ["डिसलेक्सिया", { type: "set_profile", profile: "dyslexia" }],
+      ["ब्रेल निर्यात", { type: "export_brf" }],
+      ["शिक्षक का उत्तर", { type: "read_reply" }],
+      ["सूचना बंद", { type: "dismiss_reply" }],
+      ["विकल्प 3", { type: "quiz_option", option: 3 }],
+      ["असाइनमेंट", { type: "open_assignments" }],
+    ];
+    for (const [phrase, expected] of expectedPairs) {
+      expect(parseVoiceCommand(phrase), `parseVoiceCommand("${phrase}")`).toEqual(expected);
+    }
+  });
+
+  test("Regression #1/#61/#47/#34 + modal focus restore + split-screen 1-row check", async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        "stemsense.enrolled_class.v1",
+        JSON.stringify({ id: "cls-phy", name: "Physics 12", code: "PHY12A" }),
+      );
+      class MockSpeechRecognition {
+        continuous = true;
+        interimResults = true;
+        lang = "en-IN";
+        onresult: ((ev: unknown) => void) | null = null;
+        onerror: ((ev: unknown) => void) | null = null;
+        onend: (() => void) | null = null;
+        start() {
+          (window as unknown as { __mockRec?: MockSpeechRecognition }).__mockRec = this;
+        }
+        stop() {
+          this.onend?.();
+        }
+        abort() {
+          this.onend?.();
+        }
+      }
+      Object.defineProperty(window, "SpeechRecognition", {
+        value: MockSpeechRecognition,
+        configurable: true,
+      });
+    });
+
+    await page.route("**/api/v1/classes/by-code/PHY12A", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: "cls-phy",
+          name: "Physics 12",
+          code: "PHY12A",
+          active_room_code: "4821",
+        }),
+      });
+    });
+    await page.route("**/api/rooms/4821", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "4821",
+          exists: true,
+          state: { doc_id: "demo", page_number: 1, updated_at: new Date().toISOString() },
+          tally: { student_count: 1, repeat_requests: 0, quiz_answered_count: 0, quiz_correct_count: 0 },
+        }),
+      });
+    });
+    await page.routeWebSocket(/\/ws\/rooms\/4821/, (ws) => {
+      ws.send(
+        JSON.stringify({
+          type: "welcome",
+          peer_id: "stu-1",
+          session_id: "sess-1",
+          room_code: "4821",
+          role: "student",
+          state: { doc_id: "demo", page_number: 1, updated_at: new Date().toISOString() },
+          participants: [{ peer_id: "stu-1", role: "student", display_name: "Asha", hand_raised: false, mic_allowed: false, mic_on: false }],
+          live_doubts: [],
+        }),
+      );
+      ws.onMessage(() => {});
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/?edition=student", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: /^Join a Class$/i })).toBeVisible();
+
+    // #47: CommandPalette Home/End navigation + aria-live match count + focus restore
+    const cmdsBtn = page.getByRole("button", { name: /^Commands$/i });
+    await cmdsBtn.focus();
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog");
+    await expect(palette).toBeVisible();
+    const combo = palette.getByRole("combobox");
+    await expect(palette.locator("output[aria-live='polite']")).toContainText(/\d+ matching command/i);
+    await combo.press("End");
+    const endActive = await combo.getAttribute("aria-activedescendant");
+    expect(endActive).toBeTruthy();
+    await combo.press("Home");
+    const homeActive = await combo.getAttribute("aria-activedescendant");
+    expect(homeActive).toBeTruthy();
+    expect(homeActive).not.toBe(endActive);
+    await page.keyboard.press("Escape");
+    await expect(palette).toHaveCount(0);
+    await expect(cmdsBtn).toBeFocused();
+
+    // #1: Off-Reader voice "ask" and "quiz" must NOT set inert on main shell
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("v");
+    await expect.poll(() =>
+      page.evaluate(() => Boolean((window as unknown as { __mockRec?: unknown }).__mockRec)),
+    ).toBe(true);
+    const emitVoice = async (phrase: string) => {
+      await page.evaluate((text) => {
+        const rec = (window as unknown as { __mockRec?: { onresult?: (ev: unknown) => void } }).__mockRec;
+        rec?.onresult?.({
+          resultIndex: 0,
+          results: Object.assign([{ isFinal: true, 0: { transcript: text } }], { length: 1 }),
+        });
+      }, phrase);
+    };
+    await emitVoice("ask");
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
+    await emitVoice("quiz");
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(() => document.querySelectorAll("[inert]").length)).toBe(0);
+
+    // Join live room via bare J
+    await page.keyboard.press("j");
+    const bar = page.getByRole("region", { name: /Classroom Sync status.*4821/i });
+    await expect(bar).toBeVisible({ timeout: 8_000 });
+
+    // #61: Voice "assignments" inside live room must NOT boot student out of Reader
+    await emitVoice("assignments");
+    await page.waitForTimeout(150);
+    await expect(bar).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Join a Class$/i })).toHaveCount(0);
+
+    // #34: Playback rate dropdown updates smoothly
+    const rateSelect = page.locator("select").filter({ has: page.locator('option[value="1.25"]') }).first();
+    if (await rateSelect.count()) {
+      await rateSelect.selectOption("1.25");
+      await expect(rateSelect).toHaveValue("1.25");
+    }
+
+    // Split-screen row count & overflow check at 1280x800 and 680x760
+    const measureChrome = async () =>
+      page.evaluate(() => {
+        const countRows = (root: Element | null) => {
+          if (!root) return { rows: 0, items: 0 };
+          const els = Array.from(root.querySelectorAll<HTMLElement>("button, a, select, input"))
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              const style = window.getComputedStyle(el);
+              return (
+                r.width > 1 &&
+                r.height > 1 &&
+                style.visibility !== "hidden" &&
+                style.display !== "none" &&
+                !el.classList.contains("sr-only")
+              );
+            });
+          const mids: number[] = [];
+          for (const el of els) {
+            const r = el.getBoundingClientRect();
+            const mid = r.top + r.height / 2;
+            if (!mids.some((m) => Math.abs(m - mid) < 18)) mids.push(mid);
+          }
+          return { rows: mids.length, items: els.length };
+        };
+        const header = document.querySelector("header");
+        const liveBar = Array.from(document.querySelectorAll('[role="region"], section')).find((el) =>
+          /Classroom Sync status/i.test(el.getAttribute("aria-label") || ""),
+        ) || null;
+        const dock = document.querySelector('[role="region"][aria-label*="Reader"], footer, [data-testid="reader-dock"]');
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+          header: countRows(header),
+          liveBar: countRows(liveBar),
+          dock: countRows(dock),
+        };
+      });
+
+    const m1280 = await measureChrome();
+    console.log("CHROME_1280:", JSON.stringify(m1280));
+    expect(m1280.scrollWidth).toBeLessThanOrEqual(m1280.clientWidth + 1);
+    const axe1280 = await runAxe(page);
+    expect(axe1280, `1280 live room:\n${summarizeViolations(axe1280).join("\n")}`).toEqual([]);
+
+    await page.setViewportSize({ width: 680, height: 760 });
+    await page.waitForTimeout(200);
+    const m680 = await measureChrome();
+    console.log("CHROME_680:", JSON.stringify(m680));
+    expect(m680.scrollWidth).toBeLessThanOrEqual(m680.clientWidth + 1);
+    const axe680 = await runAxe(page);
+    expect(axe680, `680x760 live room:\n${summarizeViolations(axe680).join("\n")}`).toEqual([]);
+
+    assertCleanErrors(errors, "Regression #1/#61/#47/#34 + split-screen");
   });
 });

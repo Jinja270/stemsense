@@ -290,6 +290,20 @@ export function ClassroomModal({
           if (e.key === "Escape") {
             e.preventDefault();
             onClose();
+            return;
+          }
+          if (role === "student" && roomCode && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+            const k = e.key.toLowerCase();
+            if (k === "f") {
+              e.preventDefault();
+              onToggleStudentFollowing();
+              return;
+            }
+            if (k === "l") {
+              e.preventDefault();
+              onLeaveRoom();
+              return;
+            }
           }
         }}
         className="w-full max-w-[600px] max-h-[90vh] overflow-y-auto border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] rounded-lg"
@@ -687,6 +701,7 @@ export function ClassroomModal({
                 <button
                   type="button"
                   onClick={onToggleStudentFollowing}
+                  aria-keyshortcuts="Alt+F"
                   className="min-h-9 px-3 py-1.5 rounded-lg border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold mono-data hover:opacity-90"
                 >
                   {studentFollowing
@@ -707,6 +722,7 @@ export function ClassroomModal({
                 <button
                   type="button"
                   onClick={onLeaveRoom}
+                  aria-keyshortcuts="Alt+L"
                   className="min-h-9 px-3 py-1.5 rounded-lg border-[1.5px] border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-bold mono-data hover:opacity-90"
                 >
                   {isHi ? "कमरा छोड़ें" : "Leave Room"}

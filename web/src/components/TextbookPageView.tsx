@@ -635,6 +635,7 @@ export function TextbookPageView({
                 <figure
                   key={block.block_id}
                   ref={setBlockRef(block.block_id)}
+                  data-block-id={block.block_id}
                   tabIndex={0}
                   onClick={() => {
                     onSelectBlock(block, 0);
@@ -779,6 +780,8 @@ export function TextbookPageView({
                       </span>
                       <button
                         type="button"
+                        data-block-trigger={block.block_id}
+                        aria-keyshortcuts="7"
                         onClick={(e) => {
                           e.stopPropagation();
                           onInspectBlock(block, true);
@@ -799,17 +802,68 @@ export function TextbookPageView({
               const tableCropUrl = getCropImageUrl(block.source_crop);
               const showInlineCrop =
                 Boolean(tableCropUrl) && /symbol|प्रतीक/i.test(`${headline} ${block.source_crop?.caption_text || ""}`);
+              const downloadTableCsv = () => {
+                if (!block.table || block.table.headers.length === 0) return;
+                const esc = (v: string) =>
+                  `"${String(v ?? "").replaceAll('"', '""')}"`;
+                const lines = [
+                  block.table.headers.map(esc).join(","),
+                  ...block.table.rows.map((r) => r.map(esc).join(",")),
+                ];
+                const blob = new Blob([lines.join("\r\n")], {
+                  type: "text/csv;charset=utf-8;",
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${block.block_id}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              };
               return (
                 <section
                   key={block.block_id}
                   ref={setBlockRef(block.block_id)}
+                  data-block-id={block.block_id}
                   tabIndex={0}
                   onClick={() => {
                     onSelectBlock(block, 0);
                     onInspectBlock(block, false);
                   }}
                   onContextMenu={(e) => openTeachContextMenu(e, block, headline)}
-                  onKeyDown={makeBlockKeyHandler(block, true, false)}
+                  onKeyDown={(e) => {
+                    const target = e.target as HTMLElement | null;
+                    const isTyping = Boolean(
+                      target?.closest("input, textarea, select, [contenteditable='true']")
+                    );
+                    if (!isTyping && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                      const k = e.key.toLowerCase();
+                      if (k === "v" && block.table && block.table.headers.length > 0) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setFlatTables((prev) => ({
+                          ...prev,
+                          [block.block_id]: !prev[block.block_id],
+                        }));
+                        return;
+                      }
+                      if (k === "c" && block.table && block.table.headers.length > 0) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        downloadTableCsv();
+                        return;
+                      }
+                      if (k === "x") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onInspectBlock(block, true);
+                        return;
+                      }
+                    }
+                    makeBlockKeyHandler(block, true, false)(e);
+                  }}
                   className={`border-2 p-4 cursor-pointer transition-colors ${
                     isActive || isInspected || activeSectionBlockId === block.block_id
                       ? "border-[var(--accent)] bg-[var(--accent-soft)]"
@@ -828,6 +882,8 @@ export function TextbookPageView({
                       />
                       <button
                         type="button"
+                        data-block-trigger={block.block_id}
+                        aria-keyshortcuts="Alt+X"
                         onClick={(e) => {
                           e.stopPropagation();
                           onInspectBlock(block, true);
@@ -842,6 +898,7 @@ export function TextbookPageView({
                           <button
                             type="button"
                             aria-pressed={Boolean(flatTables[block.block_id])}
+                            aria-keyshortcuts="Alt+V"
                             onClick={(e) => {
                               e.stopPropagation();
                               setFlatTables((prev) => ({
@@ -861,25 +918,10 @@ export function TextbookPageView({
                           </button>
                           <button
                             type="button"
+                            aria-keyshortcuts="Alt+C"
                             onClick={(e) => {
                               e.stopPropagation();
-                              const esc = (v: string) =>
-                                `"${String(v ?? "").replaceAll('"', '""')}"`;
-                              const lines = [
-                                block.table!.headers.map(esc).join(","),
-                                ...block.table!.rows.map((r) => r.map(esc).join(",")),
-                              ];
-                              const blob = new Blob([lines.join("\r\n")], {
-                                type: "text/csv;charset=utf-8;",
-                              });
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement("a");
-                              a.href = url;
-                              a.download = `${block.block_id}.csv`;
-                              document.body.appendChild(a);
-                              a.click();
-                              a.remove();
-                              URL.revokeObjectURL(url);
+                              downloadTableCsv();
                             }}
                             className="min-h-8 inline-flex items-center gap-1 px-2.5 py-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0"
                           >
@@ -995,6 +1037,7 @@ export function TextbookPageView({
                 <section
                   key={block.block_id}
                   ref={setBlockRef(block.block_id)}
+                  data-block-id={block.block_id}
                   tabIndex={0}
                   onClick={() => {
                     onSelectBlock(block, 0);
@@ -1008,6 +1051,20 @@ export function TextbookPageView({
                     )
                   }
                   onKeyDown={(e) => {
+                    if (
+                      onOpenMathBraille &&
+                      e.altKey &&
+                      !e.ctrlKey &&
+                      !e.metaKey &&
+                      !e.shiftKey &&
+                      e.key.toLowerCase() === "b" &&
+                      !(e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable='true']")
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenMathBraille(block);
+                      return;
+                    }
                     const isExploreShortcut = screenReaderMode
                       ? e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === "e" || e.key === "E")
                       : !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "e" || e.key === "E");
@@ -1038,6 +1095,7 @@ export function TextbookPageView({
                       {onOpenMathBraille && (
                         <button
                           type="button"
+                          aria-keyshortcuts="Alt+B"
                           onClick={(e) => {
                             e.stopPropagation();
                             onOpenMathBraille(block);
@@ -1077,6 +1135,7 @@ export function TextbookPageView({
                         else exploreTriggerRefs.current.delete(block.block_id);
                       }}
                       type="button"
+                      aria-keyshortcuts={screenReaderMode ? "Alt+Shift+E" : "E"}
                       aria-label={
                         lang === "hi"
                           ? screenReaderMode
@@ -1106,6 +1165,8 @@ export function TextbookPageView({
                     </button>
                     <button
                       type="button"
+                      data-block-trigger={block.block_id}
+                      aria-keyshortcuts="7"
                       onClick={(e) => {
                         e.stopPropagation();
                         onInspectBlock(block, true);

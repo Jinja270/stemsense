@@ -140,6 +140,8 @@ export function DiagramInspectorPanel({
   const stepRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const panelRef = useRef<HTMLElement | null>(null);
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  const prevRawOpenRef = useRef(false);
   const previewImgRef = useRef<HTMLImageElement | null>(null);
   const sonifyEngineRef = useRef<SonifyEngine | null>(null);
   const continueBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -378,6 +380,40 @@ export function DiagramInspectorPanel({
     }
   }, [tourComplete, tourSteps.length]);
 
+  const returnFocusToActiveBlock = useCallback(() => {
+    if (block) {
+      const escaped =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(block.block_id)
+          : block.block_id.replace(/"/g, '\\"');
+      const triggerEl =
+        document.querySelector<HTMLElement>(`[data-block-trigger="${escaped}"]`) ??
+        document.querySelector<HTMLElement>(`[data-block-id="${escaped}"]`);
+      if (triggerEl && typeof triggerEl.focus === "function") {
+        triggerEl.focus();
+        return;
+      }
+    }
+    onReturnToPage();
+  }, [block, onReturnToPage]);
+
+  // Focus first treeitem when Extracted Parts <details> opens
+  useEffect(() => {
+    const wasOpen = prevRawOpenRef.current;
+    prevRawOpenRef.current = rawOpen;
+    if (rawOpen && !wasOpen) {
+      const timer = window.setTimeout(() => {
+        const firstItem = treeRef.current?.querySelector<HTMLElement>('[role="treeitem"]');
+        if (firstItem) {
+          firstItem.focus();
+        } else {
+          treeRef.current?.focus();
+        }
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [rawOpen]);
+
   const moveRawFocus = (nextIdx: number, speakNow: boolean) => {
     if (!block || visibleRows.length === 0) return;
     const clamped = Math.max(0, Math.min(visibleRows.length - 1, nextIdx));
@@ -442,7 +478,7 @@ export function DiagramInspectorPanel({
       case "Escape":
         e.preventDefault();
         e.stopPropagation();
-        onReturnToPage();
+        returnFocusToActiveBlock();
         break;
       default:
         break;
@@ -505,10 +541,70 @@ export function DiagramInspectorPanel({
         : block.verification.warnings_en
       : [];
 
+  const handleInspectorKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (!block) return;
+    const target = e.target as HTMLElement | null;
+    const isTyping = Boolean(target?.closest("input, textarea, select, [contenteditable='true']"));
+    if (e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (isSonifying) return;
+      e.preventDefault();
+      e.stopPropagation();
+      returnFocusToActiveBlock();
+      return;
+    }
+    if (isTyping || e.ctrlKey || e.metaKey) return;
+
+    const k = e.key.toLowerCase();
+    if (!e.altKey && !e.shiftKey && (e.key === "+" || e.key === "=")) {
+      if (cropUrl) {
+        e.preventDefault();
+        e.stopPropagation();
+        setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))));
+      }
+      return;
+    }
+    if (!e.altKey && !e.shiftKey && e.key === "-") {
+      if (cropUrl) {
+        e.preventDefault();
+        e.stopPropagation();
+        setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))));
+      }
+      return;
+    }
+    if (e.altKey && !e.shiftKey) {
+      if (k === "0" && cropUrl && zoom > 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        setZoom(1);
+      } else if (k === "i" && cropUrl) {
+        e.preventDefault();
+        e.stopPropagation();
+        setInverted((v) => !v);
+      } else if (k === "p" && cropUrl) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleToggleSonifySpeed();
+      } else if (k === "t" && onOpenTactileSvg) {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenTactileSvg(block);
+      } else if (k === "b" && onOpenMathBraille && block.block_type === "equation") {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenMathBraille(block);
+      } else if (k === "e") {
+        e.preventDefault();
+        e.stopPropagation();
+        setRawOpen((prev) => !prev);
+      }
+    }
+  };
+
   return (
     <aside
       ref={panelRef}
       tabIndex={-1}
+      onKeyDown={handleInspectorKeyDown}
       onFocus={() => onExploreStateChange?.(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -625,6 +721,7 @@ export function DiagramInspectorPanel({
                   type="button"
                   onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
                   disabled={zoom <= 1}
+                  aria-keyshortcuts="-"
                   className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40"
                   aria-label={lang === "hi" ? "ज़ूम कम करें" : "Zoom out"}
                 >
@@ -637,6 +734,7 @@ export function DiagramInspectorPanel({
                   type="button"
                   onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
                   disabled={zoom >= 3}
+                  aria-keyshortcuts="+"
                   className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40"
                   aria-label={lang === "hi" ? "ज़ूम बढ़ाएँ" : "Zoom in"}
                 >
@@ -646,6 +744,7 @@ export function DiagramInspectorPanel({
                   type="button"
                   onClick={() => setInverted((v) => !v)}
                   aria-pressed={inverted}
+                  aria-keyshortcuts="Alt+I"
                   className={`min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] text-xs mono-data font-bold transition-colors ${
                     inverted
                       ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
@@ -660,6 +759,7 @@ export function DiagramInspectorPanel({
                   type="button"
                   onClick={handleToggleSonify}
                   aria-pressed={isSonifying}
+                  aria-keyshortcuts={isSonifying ? "Escape" : "s"}
                   aria-label={
                     isSonifying
                       ? lang === "hi"
@@ -694,6 +794,7 @@ export function DiagramInspectorPanel({
                   type="button"
                   onClick={handleToggleSonifySpeed}
                   aria-pressed={sonifySpeed === "slow"}
+                  aria-keyshortcuts="Alt+P"
                   aria-label={
                     sonifySpeed === "slow"
                       ? lang === "hi"
@@ -721,6 +822,7 @@ export function DiagramInspectorPanel({
                   <button
                     type="button"
                     onClick={() => onOpenTactileSvg(block)}
+                    aria-keyshortcuts="Alt+T"
                     className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] text-xs mono-data font-bold"
                   >
                     <span>{lang === "hi" ? "टैक्टाइल SVG" : "Tactile SVG"}</span>
@@ -730,6 +832,7 @@ export function DiagramInspectorPanel({
                   <button
                     type="button"
                     onClick={() => onOpenMathBraille(block)}
+                    aria-keyshortcuts="Alt+B"
                     className="min-h-8 h-8 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] text-xs mono-data font-bold"
                   >
                     <span>{lang === "hi" ? "नेमेथ ब्रेल" : "Nemeth & Math Tree"}</span>
@@ -739,6 +842,7 @@ export function DiagramInspectorPanel({
                   <button
                     type="button"
                     onClick={() => setZoom(1)}
+                    aria-keyshortcuts="Alt+0"
                     className="min-w-8 min-h-8 w-8 h-8 inline-flex items-center justify-center border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
                     aria-label={lang === "hi" ? "आकार रीसेट करें" : "Reset zoom"}
                   >
@@ -931,7 +1035,10 @@ export function DiagramInspectorPanel({
             onToggle={(e) => setRawOpen((e.currentTarget as HTMLDetailsElement).open)}
             className="mt-2 border-t border-[var(--border-muted)] pt-2"
           >
-            <summary className="cursor-pointer mono-data text-xs font-bold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] py-1.5 select-none">
+            <summary
+              aria-keyshortcuts="Alt+E"
+              className="cursor-pointer mono-data text-xs font-bold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] py-1.5 select-none"
+            >
               {lang === "hi"
                 ? `निकाले गए भाग देखें (${allRows.length})`
                 : `Inspect extracted parts (${allRows.length})`}
@@ -939,6 +1046,8 @@ export function DiagramInspectorPanel({
 
             {rawOpen && (
               <div
+                ref={treeRef}
+                tabIndex={-1}
                 role="tree"
                 aria-label={
                   lang === "hi"

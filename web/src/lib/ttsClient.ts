@@ -776,13 +776,15 @@ export function getFirstSpeechChunk(text: string): string {
   return chunks.length > 0 ? chunks[0].text : text.trim();
 }
 
+export type TtsErrorCode = "autoplay_blocked" | "unavailable" | "cancelled";
+
 export interface PlayCallbacks {
   onStart?: (meta: { mode: "neural" | "browser"; voice: string; durationMs: number; wordTimings: TtsWordTiming[] }) => void;
   onHighlight?: (hl: PlaybackHighlight) => void;
   onBuffering?: (chunkIndex: number, totalChunks: number) => void;
   onNearEnd?: () => void;
   onEnd?: () => void;
-  onError?: (err: string) => void;
+  onError?: (err: string, code?: TtsErrorCode) => void;
   onFallback?: () => void;
 }
 
@@ -944,9 +946,16 @@ export class UnifiedSpeechController {
     this.paused = false;
     if (this.mode === "neural" && this.audio) {
       const token = this.sessionToken;
-      void this.audio.play().catch(() => {
+      void this.audio.play().catch((err) => {
         if (token === this.sessionToken) {
-          this.activeCallbacks.onError?.("Could not resume audio playback.");
+          if (err instanceof DOMException && err.name === "NotAllowedError") {
+            this.activeCallbacks.onError?.(
+              "Audio autoplay blocked — press Read Page again to start playback.",
+              "autoplay_blocked"
+            );
+          } else {
+            this.activeCallbacks.onError?.("Could not resume audio playback.", "unavailable");
+          }
         }
       });
       this.startNeuralRaf(token);
@@ -1199,12 +1208,15 @@ export class UnifiedSpeechController {
             }
             this.destroyAudio();
             if (err instanceof DOMException && err.name === "AbortError") {
-              callbacks.onError?.("Playback cancelled.");
+              callbacks.onError?.("Playback cancelled.", "cancelled");
               resolve("cancelled");
               return;
             }
             if (err instanceof DOMException && err.name === "NotAllowedError") {
-              callbacks.onError?.("Neural audio is ready — click Read Page again to start playback.");
+              callbacks.onError?.(
+                "Neural audio is ready — click Read Page again to start playback.",
+                "autoplay_blocked"
+              );
               resolve("cancelled");
               return;
             }
@@ -1285,7 +1297,7 @@ export class UnifiedSpeechController {
     this.cancelBrowserSpeech();
 
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      callbacks.onError?.("Speech synthesis is unavailable in this browser.");
+      callbacks.onError?.("Speech synthesis is unavailable in this browser.", "unavailable");
       callbacks.onEnd?.();
       return;
     }
@@ -1377,13 +1389,19 @@ export class UnifiedSpeechController {
       callbacks.onEnd?.();
     };
 
-    utterance.onerror = () => {
+    utterance.onerror = (ev) => {
       if (token !== this.sessionToken) return;
       if (this.fallbackTimerId !== null) {
         window.clearInterval(this.fallbackTimerId);
         this.fallbackTimerId = null;
       }
       this.mode = "idle";
+      const errName = (ev as SpeechSynthesisErrorEvent | undefined)?.error;
+      if (errName === "not-allowed") {
+        callbacks.onError?.("Speech playback blocked by browser.", "autoplay_blocked");
+      } else if (errName !== "canceled" && errName !== "interrupted") {
+        callbacks.onError?.("Speech engine unavailable.", "unavailable");
+      }
       callbacks.onEnd?.();
     };
 

@@ -139,6 +139,21 @@ export function AnalysisProgressCard({
   const lastAnnouncedStageRef = useRef<string | null>(null);
   const lastAnnouncedCountAtRef = useRef<number>(0);
   const lastAnnouncedCountRef = useRef<number>(0);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+
+  // Bind Escape to cancel active analysis when no dialog/modal is open
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onCancelRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     const startedAt = performance.now();
@@ -290,6 +305,7 @@ export function AnalysisProgressCard({
             <button
               type="button"
               onClick={onCancel}
+              aria-keyshortcuts="Escape"
               className="h-8 px-3 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)] transition-colors shrink-0"
             >
               {isHi ? "रद्द करें" : "Cancel"}

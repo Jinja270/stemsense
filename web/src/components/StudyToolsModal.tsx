@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { MathView } from "@/components/MathView";
+import { useBackgroundInert } from "@/components/SrAnnouncer";
 import {
   type AccessibleFontId,
   type BookmarkEntry,
@@ -136,10 +137,14 @@ export function StudyToolsModal({
   const mathChunksRef = useRef<Blob[]>([]);
   const abortTranscriptionRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const titleId = useId();
   const baseId = useId();
+
+  useBackgroundInert(open);
 
   const stopMathMic = useCallback((cancelTranscription = false) => {
     if (cancelTranscription) {
@@ -163,10 +168,24 @@ export function StudyToolsModal({
 
   useEffect(() => {
     if (open) {
+      previouslyFocusedRef.current =
+        document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+          ? document.activeElement
+          : null;
       setTab(initialTab);
       setStatusMsg("");
       abortTranscriptionRef.current = false;
-      window.setTimeout(() => closeBtnRef.current?.focus(), 0);
+      const timer = window.setTimeout(() => headingRef.current?.focus(), 0);
+      return () => {
+        window.clearTimeout(timer);
+        const prev = previouslyFocusedRef.current;
+        previouslyFocusedRef.current = null;
+        if (prev && typeof prev.focus === "function" && prev !== document.body) {
+          window.setTimeout(() => {
+            if (document.body.contains(prev)) prev.focus();
+          }, 0);
+        }
+      };
     } else {
       stopMathMic(true);
     }
@@ -361,7 +380,12 @@ export function StudyToolsModal({
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3">
-          <h2 id={titleId} className="text-base font-bold">
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            id={titleId}
+            className="text-base font-bold outline-none focus-visible:outline-[2px] focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
+          >
             {lang === "hi" ? "अध्ययन उपकरण (Study Tools)" : "Study Tools"}
           </h2>
           <button

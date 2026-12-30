@@ -124,22 +124,57 @@ export function ReaderDock({
           ? "पृष्ठ पढ़ें (5)"
           : "Read Page (5)";
 
+  const playLabelCompact = pausedAtDiagram
+    ? lang === "hi"
+      ? "जारी"
+      : "Continue"
+    : isPlaying && !isPaused
+      ? lang === "hi"
+        ? "रोकें"
+        : "Pause"
+      : isPaused
+        ? lang === "hi"
+          ? "चलाएँ"
+          : "Resume"
+        : lang === "hi"
+          ? "पढ़ें"
+          : "Read";
+
+  const modeFullLabel =
+    narrationMode === "teach"
+      ? lang === "hi"
+        ? "AI ट्यूटर: चालू"
+        : "AI Tutor: ON"
+      : lang === "hi"
+        ? "मूल पाठ"
+        : "Verbatim";
+
+  const modeCompactLabel =
+    narrationMode === "teach"
+      ? lang === "hi"
+        ? "AI ट्यूटर"
+        : "AI Tutor"
+      : lang === "hi"
+        ? "मूल पाठ"
+        : "Verbatim";
+
   return (
     <footer
       aria-label={lang === "hi" ? "वाचन नियंत्रण" : "Read-aloud playback controls"}
-      className="relative sm:sticky sm:bottom-0 lg:relative lg:bottom-auto z-40 shrink-0 w-full border-t-2 border-[var(--border-strong)] bg-[var(--footer-bg)] text-[var(--footer-ink)] px-3 sm:px-5 py-2"
+      className="relative sm:sticky sm:bottom-0 lg:relative lg:bottom-auto z-40 shrink-0 w-full border-t-2 border-[var(--border-strong)] bg-[var(--footer-bg)] text-[var(--footer-ink)] px-2.5 sm:px-3 xl:px-5 py-2"
     >
       <div className="max-w-[1600px] mx-auto flex flex-col gap-2">
-        {/* Main controls row */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {/* Main controls row — stays on 1 single row down to 640px/680px split-screen */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 xl:gap-2.5">
           {/* Transport controls */}
-          <div className="flex flex-wrap items-center gap-1.5 max-w-full">
+          <div className="flex flex-nowrap items-center gap-1 xl:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onPrevBlock}
               disabled={isPrevDisabled}
-              className={`inline-flex items-center justify-center min-w-9 min-h-9 w-9 h-9 border-[1.5px] border-[var(--footer-border)] bg-transparent text-[var(--footer-ink)] hover:bg-[var(--footer-border)] disabled:opacity-40 transition-colors ${FOCUS_RING_CLS}`}
+              className={`inline-flex items-center justify-center min-w-8 min-h-9 w-8 xl:w-9 h-9 border-[1.5px] border-[var(--footer-border)] bg-transparent text-[var(--footer-ink)] hover:bg-[var(--footer-border)] disabled:opacity-40 transition-colors ${FOCUS_RING_CLS}`}
               aria-label={lang === "hi" ? "पिछला (1)" : "Previous (1)"}
+              aria-keyshortcuts="1"
               title={lang === "hi" ? "पिछला (1)" : "Previous (1)"}
             >
               <SkipBack className="w-4 h-4" aria-hidden="true" />
@@ -149,7 +184,8 @@ export function ReaderDock({
               type="button"
               onClick={pausedAtDiagram ? onContinueAfterDiagram : onTogglePlay}
               disabled={totalBlocks === 0}
-              className={`inline-flex items-center gap-1.5 min-h-9 h-auto sm:h-9 py-1 sm:py-0 px-3 sm:px-3.5 border-[1.5px] border-[var(--footer-ink)] bg-[var(--footer-btn-bg)] text-[var(--footer-btn-ink)] font-bold text-xs mono-data hover:opacity-90 disabled:opacity-40 transition-opacity max-w-full sm:whitespace-nowrap ${FOCUS_RING_CLS}`}
+              className={`inline-flex items-center gap-1 xl:gap-1.5 min-h-9 h-9 px-2 xl:px-3.5 border-[1.5px] border-[var(--footer-ink)] bg-[var(--footer-btn-bg)] text-[var(--footer-btn-ink)] font-bold text-xs mono-data hover:opacity-90 disabled:opacity-40 transition-opacity whitespace-nowrap shrink-0 ${FOCUS_RING_CLS}`}
+              aria-keyshortcuts={pausedAtDiagram ? "3" : "5 Space"}
               aria-label={
                 isGeneratingTutor
                   ? lang === "hi"
@@ -163,29 +199,29 @@ export function ReaderDock({
               }
             >
               {isPlaying && !isPaused && !pausedAtDiagram ? (
-                <Pause className="w-4 h-4" aria-hidden="true" />
+                <Pause className="w-4 h-4 shrink-0" aria-hidden="true" />
               ) : (
-                <Play className="w-4 h-4" aria-hidden="true" />
+                <Play className="w-4 h-4 shrink-0" aria-hidden="true" />
               )}
-              <span>
-                {isGeneratingTutor
-                  ? lang === "hi"
-                    ? "सोच…"
-                    : "Thinking…"
-                  : isSynthesizing
-                    ? lang === "hi"
-                      ? "लोड…"
-                      : "Loading…"
-                    : playLabel}
-              </span>
+              {isGeneratingTutor ? (
+                <span>{lang === "hi" ? "सोच…" : "Thinking…"}</span>
+              ) : isSynthesizing ? (
+                <span>{lang === "hi" ? "लोड…" : "Loading…"}</span>
+              ) : (
+                <>
+                  <span className="hidden xl:inline">{playLabel}</span>
+                  <span className="xl:hidden">{playLabelCompact}</span>
+                </>
+              )}
             </button>
 
             <button
               type="button"
               onClick={onNextBlock}
               disabled={isNextDisabled}
-              className={`inline-flex items-center justify-center min-w-9 min-h-9 w-9 h-9 border-[1.5px] border-[var(--footer-border)] bg-transparent text-[var(--footer-ink)] hover:bg-[var(--footer-border)] disabled:opacity-40 transition-colors ${FOCUS_RING_CLS}`}
+              className={`inline-flex items-center justify-center min-w-8 min-h-9 w-8 xl:w-9 h-9 border-[1.5px] border-[var(--footer-border)] bg-transparent text-[var(--footer-ink)] hover:bg-[var(--footer-border)] disabled:opacity-40 transition-colors ${FOCUS_RING_CLS}`}
               aria-label={lang === "hi" ? "अगला (3)" : "Next (3)"}
+              aria-keyshortcuts="3"
               title={lang === "hi" ? "अगला (3)" : "Next (3)"}
             >
               <SkipForward className="w-4 h-4" aria-hidden="true" />
@@ -195,8 +231,9 @@ export function ReaderDock({
               type="button"
               onClick={onRepeatBlock}
               disabled={totalBlocks === 0}
-              className={`inline-flex items-center justify-center min-w-9 min-h-9 w-9 h-9 border-[1.5px] border-[var(--footer-border)] bg-transparent text-[var(--footer-ink)] hover:bg-[var(--footer-border)] disabled:opacity-40 transition-colors ${FOCUS_RING_CLS}`}
+              className={`inline-flex items-center justify-center min-w-8 min-h-9 w-8 xl:w-9 h-9 border-[1.5px] border-[var(--footer-border)] bg-transparent text-[var(--footer-ink)] hover:bg-[var(--footer-border)] disabled:opacity-40 transition-colors ${FOCUS_RING_CLS}`}
               aria-label={lang === "hi" ? "दोहराएँ (2)" : "Repeat (2)"}
+              aria-keyshortcuts="2"
               title={lang === "hi" ? "दोहराएँ (2)" : "Repeat (2)"}
             >
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
@@ -206,8 +243,9 @@ export function ReaderDock({
               <button
                 type="button"
                 onClick={onStop}
-                className={`inline-flex items-center justify-center min-w-9 min-h-9 w-9 h-9 border-[1.5px] border-[var(--footer-border)] bg-transparent text-[var(--footer-ink)] hover:bg-[var(--footer-border)] transition-colors ${FOCUS_RING_CLS}`}
+                className={`inline-flex items-center justify-center min-w-8 min-h-9 w-8 xl:w-9 h-9 border-[1.5px] border-[var(--footer-border)] bg-transparent text-[var(--footer-ink)] hover:bg-[var(--footer-border)] transition-colors ${FOCUS_RING_CLS}`}
                 aria-label={lang === "hi" ? "वाचन बंद करें" : "Stop reading"}
+                aria-keyshortcuts="Escape"
                 title={lang === "hi" ? "वाचन बंद करें" : "Stop reading"}
               >
                 <VolumeX className="w-4 h-4" aria-hidden="true" />
@@ -216,7 +254,7 @@ export function ReaderDock({
           </div>
 
           {/* Progress scrubber */}
-          <div className="flex-1 min-w-0 basis-[140px] flex items-center gap-2.5 px-1">
+          <div className="flex-1 min-w-0 basis-[72px] xl:basis-[140px] flex items-center gap-1.5 xl:gap-2.5 px-0.5 xl:px-1">
             <span className="mono-data text-xs font-bold whitespace-nowrap text-[var(--footer-ink)]">
               {displayIndex}/{totalBlocks}
             </span>
@@ -240,14 +278,14 @@ export function ReaderDock({
                     ? "कोई अनुभाग लोड नहीं"
                     : "No sections loaded"
               }
-              className={`reader-progress flex-1 min-w-[90px] ${FOCUS_RING_CLS}`}
+              className={`reader-progress flex-1 min-w-[44px] xl:min-w-[90px] ${FOCUS_RING_CLS}`}
             />
           </div>
 
           {/* Voice, speed & AI tutor controls */}
-          <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 w-full lg:w-auto min-w-0">
-            <label className="inline-flex items-center gap-1.5 text-xs mono-data text-[var(--footer-muted)] min-w-0 max-w-full w-full sm:w-auto sm:flex-none">
-              <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <div className="flex flex-nowrap items-center gap-1 xl:gap-1.5 w-full sm:w-auto min-w-0 shrink-0">
+            <label className="inline-flex items-center gap-1 text-xs mono-data text-[var(--footer-muted)] min-w-0 flex-1 sm:flex-none">
+              <Volume2 className="w-3.5 h-3.5 shrink-0 hidden xl:block" aria-hidden="true" />
               <span className="sr-only">{lang === "hi" ? "आवाज़ चुनें" : "Select voice"}</span>
               <select
                 value={langVoices.length > 0 ? selectedVoice : ""}
@@ -256,7 +294,8 @@ export function ReaderDock({
                   e.currentTarget.blur();
                 }}
                 disabled={langVoices.length === 0}
-                className={`w-full min-w-0 max-w-full sm:w-auto sm:max-w-[200px] min-h-8 h-8 px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold truncate disabled:opacity-60 ${FOCUS_RING_CLS}`}
+                aria-keyshortcuts="Alt+V"
+                className={`w-full min-w-0 max-w-full sm:w-auto sm:max-w-[96px] xl:max-w-[200px] min-h-8 h-8 px-1.5 xl:px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold truncate disabled:opacity-60 ${FOCUS_RING_CLS}`}
               >
                 {langVoices.length === 0 ? (
                   <option value="">{lang === "hi" ? "डिफ़ॉल्ट आवाज़" : "Default voice"}</option>
@@ -278,7 +317,8 @@ export function ReaderDock({
                   onRateChange(Number(e.target.value) as SpeechRate);
                   e.currentTarget.blur();
                 }}
-                className={`min-h-8 h-8 px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold ${FOCUS_RING_CLS}`}
+                aria-keyshortcuts="Alt+P"
+                className={`min-h-8 h-8 px-1 xl:px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold ${FOCUS_RING_CLS}`}
               >
                 {SPEED_OPTIONS.map((sp) => (
                   <option key={sp} value={String(sp)}>
@@ -292,7 +332,9 @@ export function ReaderDock({
               type="button"
               onClick={onToggleNarrationMode}
               aria-pressed={narrationMode === "teach"}
-              className={`inline-flex items-center gap-1 min-h-8 h-8 px-2.5 border-[1.5px] text-xs mono-data font-bold transition-colors whitespace-nowrap shrink-0 ${FOCUS_RING_CLS} ${
+              aria-label={modeFullLabel}
+              aria-keyshortcuts="Alt+T"
+              className={`inline-flex items-center gap-1 min-h-8 h-8 px-1.5 xl:px-2.5 border-[1.5px] text-xs mono-data font-bold transition-colors whitespace-nowrap shrink-0 ${FOCUS_RING_CLS} ${
                 narrationMode === "teach"
                   ? "border-[var(--footer-ink)] bg-[var(--footer-btn-bg)] text-[var(--footer-btn-ink)]"
                   : "border-[var(--footer-border)] bg-transparent text-[var(--footer-muted)] hover:bg-[var(--footer-border)]"
@@ -304,22 +346,8 @@ export function ReaderDock({
               }
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">
-                {narrationMode === "teach"
-                  ? lang === "hi"
-                    ? "AI ट्यूटर: चालू"
-                    : "AI Tutor: ON"
-                  : lang === "hi"
-                    ? "मूल पाठ"
-                    : "Verbatim"}
-              </span>
-              <span className="sm:hidden">
-                {narrationMode === "teach"
-                  ? "AI"
-                  : lang === "hi"
-                    ? "मूल"
-                    : "Raw"}
-              </span>
+              <span className="hidden xl:inline">{modeFullLabel}</span>
+              <span className="xl:hidden">{modeCompactLabel}</span>
             </button>
           </div>
         </div>

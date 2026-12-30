@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useBackgroundInert } from "@/components/SrAnnouncer";
 import {
   type AnnotationRecord,
   type AuthUser,
@@ -139,11 +140,15 @@ export function ParitySuiteModal({
   const [tab, setTab] = useState<ParityTab>(initialTab);
   const [statusMsg, setStatusMsg] = useState("");
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const treeContainerRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
   const baseId = useId();
+
+  useBackgroundInert(open);
 
   // Math tree + Nemeth/UEB state
   const [latexInput, setLatexInput] = useState(activeLatex || "\\frac{\\sin i}{\\sin r} = \\frac{v_1}{v_2}");
@@ -190,9 +195,23 @@ export function ParitySuiteModal({
 
   useEffect(() => {
     if (open) {
+      previouslyFocusedRef.current =
+        document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+          ? document.activeElement
+          : null;
       setTab(initialTab);
       if (activeLatex) setLatexInput(activeLatex);
-      window.setTimeout(() => closeBtnRef.current?.focus(), 0);
+      const timer = window.setTimeout(() => headingRef.current?.focus(), 0);
+      return () => {
+        window.clearTimeout(timer);
+        const prev = previouslyFocusedRef.current;
+        previouslyFocusedRef.current = null;
+        if (prev && typeof prev.focus === "function" && prev !== document.body) {
+          window.setTimeout(() => {
+            if (document.body.contains(prev)) prev.focus();
+          }, 0);
+        }
+      };
     }
   }, [open, initialTab, activeLatex]);
 
@@ -537,7 +556,14 @@ export function ParitySuiteModal({
         <div className="flex items-center justify-between px-4 py-3 border-b-2 border-[var(--border-strong)] bg-[var(--bg-subtle)]">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-            <h2 id={titleId} className="font-bold text-sm tracking-tight">STEMSense Parity Suite</h2>
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              id={titleId}
+              className="font-bold text-sm tracking-tight outline-none focus-visible:outline-[2px] focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
+            >
+              STEMSense Parity Suite
+            </h2>
           </div>
           <button
             ref={closeBtnRef}

@@ -2,6 +2,7 @@
 
 import { Mic, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useBackgroundInert } from "@/components/SrAnnouncer";
 import type { LanguageCode } from "@/types/stemsense";
 
 export interface PaletteCommand {
@@ -169,6 +170,7 @@ export function CommandPalette({
   onAnnounce,
 }: CommandPaletteProps) {
   const titleId = useId();
+  const helpTabIdPrefix = useId();
   const [helpTab, setHelpTab] = useState<"shortcuts" | "settings">("shortcuts");
   const helpTabsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = useId();
@@ -176,9 +178,13 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const optionRefs = useRef<Map<number, HTMLLIElement>>(new Map());
+
+  useBackgroundInert(open);
 
   const fallbackGroupHeading = lang === "hi" ? "अन्य" : "Other";
 
@@ -219,18 +225,22 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!open) return;
+    previouslyFocusedRef.current =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
     setQuery("");
     setActiveIndex(0);
     if (mode === "commands") {
       inputRef.current?.focus();
     } else {
-      closeRef.current?.focus();
+      headingRef.current?.focus();
     }
     const t = window.setTimeout(() => {
       if (mode === "commands") {
         inputRef.current?.focus();
       } else {
-        closeRef.current?.focus();
+        headingRef.current?.focus();
       }
     }, 30);
     const onWinEscape = (e: KeyboardEvent) => {
@@ -244,6 +254,15 @@ export function CommandPalette({
     return () => {
       window.clearTimeout(t);
       window.removeEventListener("keydown", onWinEscape, true);
+      const prev = previouslyFocusedRef.current;
+      previouslyFocusedRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev !== document.body) {
+        window.setTimeout(() => {
+          if (document.body.contains(prev)) {
+            prev.focus();
+          }
+        }, 0);
+      }
     };
   }, [open, mode]);
 
@@ -268,11 +287,11 @@ export function CommandPalette({
 
   if (!open) return null;
 
-  const moveSelection = (delta: number) => {
+  const selectIndex = (next: number) => {
     if (orderedCommands.length === 0) return;
-    const next = (activeIndex + delta + orderedCommands.length) % orderedCommands.length;
-    setActiveIndex(next);
-    const item = orderedCommands[next];
+    const clamped = Math.max(0, Math.min(orderedCommands.length - 1, next));
+    setActiveIndex(clamped);
+    const item = orderedCommands[clamped];
     if (item && onAnnounce) {
       const displayShortcut = formatShortcutBadge(item.shortcut, screenReaderMode);
       const voicePart = item.voicePhrase
@@ -286,6 +305,12 @@ export function CommandPalette({
           : `${item.label}. Shortcut ${displayShortcut}.${voicePart}`
       );
     }
+  };
+
+  const moveSelection = (delta: number) => {
+    if (orderedCommands.length === 0) return;
+    const next = (activeIndex + delta + orderedCommands.length) % orderedCommands.length;
+    selectIndex(next);
   };
 
   const activeOptionId =
@@ -384,6 +409,12 @@ export function CommandPalette({
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               moveSelection(-1);
+            } else if (e.key === "Home" && orderedCommands.length > 0) {
+              e.preventDefault();
+              selectIndex(0);
+            } else if (e.key === "End" && orderedCommands.length > 0) {
+              e.preventDefault();
+              selectIndex(orderedCommands.length - 1);
             } else if (e.key === "Enter" && orderedCommands[activeIndex]) {
               e.preventDefault();
               const cmd = orderedCommands[activeIndex];
@@ -395,7 +426,12 @@ export function CommandPalette({
         className="w-full max-w-[600px] border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] max-h-[78vh] flex flex-col overflow-hidden"
       >
         <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
-          <h2 id={titleId} className="text-base font-bold break-words min-w-0">
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            id={titleId}
+            className="text-base font-bold break-words min-w-0 outline-none focus-visible:outline-[2px] focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
+          >
             {mode === "help"
               ? lang === "hi"
                 ? "नंबर की गाइड (0–9, Space, Esc)"
@@ -426,6 +462,14 @@ export function CommandPalette({
                 const next = helpTab === "shortcuts" ? "settings" : "shortcuts";
                 setHelpTab(next);
                 helpTabsRef.current[next === "shortcuts" ? 0 : 1]?.focus();
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                setHelpTab("shortcuts");
+                helpTabsRef.current[0]?.focus();
+              } else if (e.key === "End") {
+                e.preventDefault();
+                setHelpTab("settings");
+                helpTabsRef.current[1]?.focus();
               }
             }}
           >
@@ -433,9 +477,11 @@ export function CommandPalette({
               ref={(el) => {
                 helpTabsRef.current[0] = el;
               }}
+              id={`${helpTabIdPrefix}-tab-shortcuts`}
               type="button"
               role="tab"
               aria-selected={helpTab === "shortcuts"}
+              aria-controls={`${helpTabIdPrefix}-panel-shortcuts`}
               tabIndex={helpTab === "shortcuts" ? 0 : -1}
               onClick={() => setHelpTab("shortcuts")}
               className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
@@ -450,9 +496,11 @@ export function CommandPalette({
               ref={(el) => {
                 helpTabsRef.current[1] = el;
               }}
+              id={`${helpTabIdPrefix}-tab-settings`}
               type="button"
               role="tab"
               aria-selected={helpTab === "settings"}
+              aria-controls={`${helpTabIdPrefix}-panel-settings`}
               tabIndex={helpTab === "settings" ? 0 : -1}
               onClick={() => setHelpTab("settings")}
               className={`px-3 py-1.5 text-xs font-bold mono-data border-t border-l border-r transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)] ${
@@ -502,11 +550,18 @@ export function CommandPalette({
           </>
         )}
 
+        <output aria-live="polite" aria-atomic="true" className="sr-only">
+          {mode === "commands"
+            ? lang === "hi"
+              ? `${orderedCommands.length} कमांड उपलब्ध`
+              : `${orderedCommands.length} matching command${orderedCommands.length === 1 ? "" : "s"}`
+            : lang === "hi"
+              ? `${groupedHelp.ordered.length} आइटम`
+              : `${groupedHelp.ordered.length} item${groupedHelp.ordered.length === 1 ? "" : "s"} in ${helpTab === "shortcuts" ? "Shortcuts" : "Settings and Profiles"}`}
+        </output>
+
         {orderedCommands.length === 0 ? (
-          <p
-            aria-live="polite"
-            className="px-4 py-6 text-sm text-[var(--ink-secondary)] text-center"
-          >
+          <p className="px-4 py-6 text-sm text-[var(--ink-secondary)] text-center">
             {lang === "hi" ? "कोई कमांड नहीं मिला।" : "No matching commands."}
           </p>
         ) : mode === "commands" ? (
@@ -549,16 +604,9 @@ export function CommandPalette({
           </ul>
         ) : (
           <div
+            id={`${helpTabIdPrefix}-panel-${helpTab}`}
             role="tabpanel"
-            aria-label={
-              helpTab === "shortcuts"
-                ? lang === "hi"
-                  ? "शॉर्टकट (0–9)"
-                  : "Shortcuts (0–9)"
-                : lang === "hi"
-                  ? "सेटिंग्स और प्रोफ़ाइल"
-                  : "Settings & Profiles"
-            }
+            aria-labelledby={`${helpTabIdPrefix}-tab-${helpTab}`}
             className="overflow-y-auto"
           >
             <p className="px-3 sm:px-4 py-2 text-xs border-b border-[var(--border-muted)] bg-[var(--bg-plate)] text-[var(--ink-secondary)] break-words">

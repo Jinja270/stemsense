@@ -13,6 +13,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useBackgroundInert } from "@/components/SrAnnouncer";
+import { playAlertClip } from "@/lib/alertAudio";
 import { playEarcon } from "@/lib/audioCues";
 import type { LanguageCode, StudyLanguageCode } from "@/types/stemsense";
 
@@ -190,7 +192,28 @@ export function AskPageDialog({
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const historyListRef = useRef<HTMLDivElement | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+
+  useBackgroundInert(open);
+
+  useEffect(() => {
+    if (!open) return;
+    previouslyFocusedRef.current =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+    return () => {
+      const prev = previouslyFocusedRef.current;
+      previouslyFocusedRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev !== document.body) {
+        window.setTimeout(() => {
+          if (document.body.contains(prev)) prev.focus();
+        }, 0);
+      }
+    };
+  }, [open]);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const skipUploadRef = useRef(false);
@@ -679,6 +702,60 @@ export function AskPageDialog({
             return;
           }
           const isInInput = e.target === inputRef.current;
+          // Alt+1..4 work even inside the text input (#59)
+          if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+            if (e.code === "Digit1" || e.code === "Numpad1") {
+              e.preventDefault();
+              setShowHistory((v) => !v);
+              return;
+            }
+            if (e.code === "Digit2" || e.code === "Numpad2") {
+              e.preventDefault();
+              if (!isLoading && !isTranscribing) void toggleRecording();
+              return;
+            }
+            if ((e.code === "Digit3" || e.code === "Numpad3") && answer) {
+              e.preventDefault();
+              onSpeakText(answer);
+              return;
+            }
+            if (
+              (e.code === "Digit4" || e.code === "Numpad4") &&
+              canEscalateToTeacher &&
+              onEscalateDoubt &&
+              lastQuestion &&
+              answer &&
+              !escalating &&
+              !escalated
+            ) {
+              e.preventDefault();
+              triggerEscalateDoubt();
+              return;
+            }
+          }
+          // ArrowUp/ArrowDown navigation across History cards when History is open
+          if (
+            showHistory &&
+            !isInInput &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.altKey &&
+            (e.key === "ArrowDown" || e.key === "ArrowUp")
+          ) {
+            const btns = Array.from(
+              historyListRef.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])") ?? []
+            );
+            if (btns.length > 0) {
+              const idx = btns.findIndex((b) => b === document.activeElement);
+              const next =
+                e.key === "ArrowDown"
+                  ? idx < 0 ? 0 : (idx + 1) % btns.length
+                  : idx <= 0 ? btns.length - 1 : idx - 1;
+              e.preventDefault();
+              btns[next]?.focus();
+              return;
+            }
+          }
           if (!e.ctrlKey && !e.metaKey && !e.altKey && !isInInput) {
             if (e.code === "Digit1" || e.code === "Numpad1") {
               e.preventDefault();
@@ -968,6 +1045,7 @@ interface QuizDialogProps {
   open: boolean;
   lang: LanguageCode;
   studyLang?: StudyLanguageCode;
+  screenReaderMode?: boolean;
   pageContext: string;
   pushedQuestions?: QuizQuestionItem[] | null;
   pushedQuizId?: string | null;
@@ -1031,6 +1109,7 @@ export function QuizDialog({
   open,
   lang,
   studyLang,
+  screenReaderMode = false,
   pageContext,
   pushedQuestions,
   pushedQuizId,
@@ -1048,12 +1127,33 @@ export function QuizDialog({
   const [qIdx, setQIdx] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [score, setScore] = useState(0);
-  const [isLoading, setIsLoading] = useState(false);
+          const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
   const [timerNotice, setTimerNotice] = useState<string>("");
   const [timedOut, setTimedOut] = useState(false);
+  const quizHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const quizPrevFocusRef = useRef<HTMLElement | null>(null);
+
+  useBackgroundInert(open);
+
+  useEffect(() => {
+    if (!open) return;
+    quizPrevFocusRef.current =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+    return () => {
+      const prev = quizPrevFocusRef.current;
+      quizPrevFocusRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev !== document.body) {
+        window.setTimeout(() => {
+          if (document.body.contains(prev)) prev.focus();
+        }, 0);
+      }
+    };
+  }, [open]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const scoreRef = useRef(0);
@@ -1132,8 +1232,10 @@ export function QuizDialog({
     setError(null);
     setIsLoading(true);
     playEarcon("askOpen");
-    dialogRef.current?.focus();
-    const focusTimer = window.setTimeout(() => dialogRef.current?.focus(), 30);
+    const focusTimer = window.setTimeout(() => {
+      if (quizHeadingRef.current) quizHeadingRef.current.focus();
+      else dialogRef.current?.focus();
+    }, 30);
 
     const snapshotPushed = pushedQuestionsRef.current;
     if (snapshotPushed && snapshotPushed.length > 0) {
@@ -1241,7 +1343,11 @@ export function QuizDialog({
             announcedMilestonesRef.current.add("done");
             const msg = lang === "hi" ? "समय समाप्त हो गया। उत्तर जमा किए गए।" : "Time is up. Submitting your answers.";
             setTimerNotice(msg);
-            onSpeakTextRef.current(msg);
+            playAlertClip("quiz_time_up", lang, {
+              earcon: "pageEnd",
+              srText: msg,
+              screenReaderMode,
+            });
           }
           setTimedOut(true);
           setQIdx(questions.length);
@@ -1253,17 +1359,29 @@ export function QuizDialog({
           setTimerNotice(lang === "hi" ? "आधा समय बचा है।" : "Halfway through the quiz timer.");
         } else if (total > 60 && next === 60 && !announcedMilestonesRef.current.has("60s")) {
           announcedMilestonesRef.current.add("60s");
-          setTimerNotice(lang === "hi" ? "एक मिनट शेष है।" : "1 minute remaining.");
+          const msg = lang === "hi" ? "एक मिनट शेष है।" : "1 minute remaining.";
+          setTimerNotice(msg);
+          playAlertClip("quiz_1m_left", lang, {
+            earcon: "tick",
+            srText: msg,
+            screenReaderMode,
+          });
         } else if (next === 15 && !announcedMilestonesRef.current.has("15s")) {
           announcedMilestonesRef.current.add("15s");
-          setTimerNotice(lang === "hi" ? "15 सेकंड शेष हैं।" : "15 seconds remaining.");
+          const msg = lang === "hi" ? "15 सेकंड शेष हैं।" : "15 seconds remaining.";
+          setTimerNotice(msg);
+          playAlertClip("quiz_15s_left", lang, {
+            earcon: "tick",
+            srText: msg,
+            screenReaderMode,
+          });
         }
         return next;
       });
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [open, timeLimitSec, questions, isFinished, timedOut, lang]);
+  }, [open, timeLimitSec, questions, isFinished, timedOut, lang, screenReaderMode]);
 
   if (!open) return null;
 
@@ -1367,7 +1485,12 @@ export function QuizDialog({
       >
         <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 id={titleId} className="text-base font-bold">
+            <h2
+              ref={quizHeadingRef}
+              tabIndex={-1}
+              id={titleId}
+              className="text-base font-bold outline-none focus-visible:outline-[2px] focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+            >
               {quizTitle || (lang === "hi" ? "त्वरित जाँच (6)" : "Quick Check Quiz (6)")}
             </h2>
             {isTeacherPushed && (
@@ -1553,12 +1676,21 @@ export function JumpPageDialog({
   const titleId = useId();
   const inputId = useId();
   const [val, setVal] = useState(String(currentPage));
+  const [jumpError, setJumpError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLFormElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
+  useBackgroundInert(open);
 
   useEffect(() => {
     if (!open) return;
+    previouslyFocusedRef.current =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
     setVal(String(currentPage));
+    setJumpError(null);
     inputRef.current?.focus();
     inputRef.current?.select();
     const timer = window.setTimeout(() => {
@@ -1576,6 +1708,13 @@ export function JumpPageDialog({
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onWinEscape, true);
+      const prev = previouslyFocusedRef.current;
+      previouslyFocusedRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev !== document.body) {
+        window.setTimeout(() => {
+          if (document.body.contains(prev)) prev.focus();
+        }, 0);
+      }
     };
   }, [open, currentPage, onClose]);
 
@@ -1598,8 +1737,17 @@ export function JumpPageDialog({
           e.preventDefault();
           const n = Number.parseInt(val, 10);
           if (Number.isFinite(n) && n >= 1 && n <= totalPages) {
+            setJumpError(null);
             onJump(n);
             onClose();
+          } else {
+            setJumpError(
+              lang === "hi"
+                ? `कृपया 1 से ${totalPages} के बीच पृष्ठ संख्या दर्ज करें।`
+                : `Enter a valid page number between 1 and ${totalPages}.`
+            );
+            inputRef.current?.focus();
+            inputRef.current?.select();
           }
         }}
         onKeyDown={(e) => {
@@ -1639,9 +1787,18 @@ export function JumpPageDialog({
             min={1}
             max={totalPages}
             value={val}
-            onChange={(e) => setVal(e.target.value)}
+            onChange={(e) => {
+              setVal(e.target.value);
+              if (jumpError) setJumpError(null);
+            }}
+            aria-invalid={Boolean(jumpError)}
             className="h-10 px-3 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-plate)] mono-data text-sm font-bold"
           />
+          {jumpError && (
+            <p role="alert" className="text-xs font-bold text-[var(--danger-ink)]">
+              {jumpError}
+            </p>
+          )}
         </div>
         <button
           type="submit"

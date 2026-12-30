@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { playAlertClip } from "@/lib/alertAudio";
 import type {
   ClientWsMessage,
   ParticipantInfo,
@@ -21,6 +22,7 @@ interface UseClassroomAudioOptions {
   myPeerId: string | null;
   participants: ParticipantInfo[];
   lang: LanguageCode;
+  screenReaderMode?: boolean;
   sendSignal: (msg: ClientWsMessage) => boolean;
   subscribeSignal: (fn: ((msg: ServerWsMessage) => void) | null) => void;
 }
@@ -74,10 +76,17 @@ export function useClassroomAudio({
   myPeerId,
   participants,
   lang,
+  screenReaderMode = false,
   sendSignal,
   subscribeSignal,
 }: UseClassroomAudioOptions): UseClassroomAudioResult {
   const isHi = lang === "hi";
+  const langRef = useRef(lang);
+  const screenReaderModeRef = useRef(screenReaderMode);
+  langRef.current = lang;
+  screenReaderModeRef.current = screenReaderMode;
+  const prevMicAllowedRef = useRef<boolean | null>(null);
+  const prevAudioBlockedRef = useRef(false);
   const [micOn, setMicOn] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
   const [teacherMutedLocally, setTeacherMutedLocally] = useState(false);
@@ -839,11 +848,15 @@ export function useClassroomAudio({
           signalChainRef.current.delete(peerId);
           removePeerRemoteAudio(peerId);
           if (state === "failed") {
-            setLastAudioError(
-              isHiRef.current
-                ? "ऑडियो कनेक्शन टूट गया।"
-                : "WebRTC audio connection failed."
-            );
+            const msg = isHiRef.current
+              ? "ऑडियो कनेक्शन टूट गया।"
+              : "WebRTC audio connection failed.";
+            setLastAudioError(msg);
+            playAlertClip("audio_failed", langRef.current, {
+              earcon: "error",
+              srText: msg,
+              screenReaderMode: screenReaderModeRef.current,
+            });
           }
         }
         syncConnectionState();
@@ -1012,12 +1025,36 @@ export function useClassroomAudio({
     enqueueForPeer,
   ]);
 
-  // Revoke student mic cleanly if teacher revokes permission
+  // #2: Revoke student mic cleanly if teacher revokes permission & alert student
   useEffect(() => {
-    if (role === "student" && !micAllowed && micOnRef.current) {
+    if (role !== "student" || !roomCode) {
+      prevMicAllowedRef.current = null;
+      return;
+    }
+    const prev = prevMicAllowedRef.current;
+    prevMicAllowedRef.current = micAllowed;
+    if (prev === true && !micAllowed) {
+      playAlertClip("mic_revoked", langRef.current, {
+        earcon: "error",
+        screenReaderMode: screenReaderModeRef.current,
+      });
+    }
+    if (!micAllowed && micOnRef.current) {
       stopLocalMic(true);
     }
-  }, [role, micAllowed, stopLocalMic]);
+  }, [role, roomCode, micAllowed, stopLocalMic]);
+
+  // #3: Alert student when browser autoplay blocks incoming teacher audio
+  useEffect(() => {
+    const prev = prevAudioBlockedRef.current;
+    prevAudioBlockedRef.current = audioBlocked;
+    if (!prev && audioBlocked) {
+      playAlertClip("audio_blocked", langRef.current, {
+        earcon: "error",
+        screenReaderMode: screenReaderModeRef.current,
+      });
+    }
+  }, [audioBlocked]);
 
   // Cleanup on room change / exit / unmount
   useEffect(() => {
@@ -1060,6 +1097,11 @@ export function useClassroomAudio({
         : "Microphone access is unavailable in this browser.";
       setAudioError(msg);
       setLastAudioError(msg);
+      playAlertClip("mic_blocked", langRef.current, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode: screenReaderModeRef.current,
+      });
       return;
     }
     try {
@@ -1102,6 +1144,11 @@ export function useClassroomAudio({
         : "Microphone permission was denied or no microphone was found.";
       setAudioError(msg);
       setLastAudioError(err instanceof Error ? `${msg} (${err.name})` : msg);
+      playAlertClip("mic_blocked", langRef.current, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode: screenReaderModeRef.current,
+      });
     }
   }, [
     micAllowed,

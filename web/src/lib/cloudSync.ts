@@ -1,6 +1,15 @@
 "use client";
 
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabaseClient";
+import { playAlertClip } from "@/lib/alertAudio";
+
+let syncAlertContextGetter: (() => { lang: string; screenReaderMode: boolean }) | null = null;
+
+export function registerCloudSyncAlertContext(
+  getter: (() => { lang: string; screenReaderMode: boolean }) | null
+): void {
+  syncAlertContextGetter = getter;
+}
 
 export type CloudSyncOpType =
   | "upsert_class"
@@ -393,6 +402,7 @@ export async function flushCloudSyncQueue(): Promise<{
     const failedAttempts = new Map<string, number>();
     let flushed = 0;
     let firstError: string | null = null;
+    let droppedCount = 0;
 
     for (const item of initial) {
       try {
@@ -420,14 +430,23 @@ export async function flushCloudSyncQueue(): Promise<{
       if (nextAttempts !== undefined) {
         if (nextAttempts < 5) {
           remaining.push({ ...item, attempts: nextAttempts });
+        } else {
+          // Exhausted (>= 5) items are dropped cleanly.
+          droppedCount += 1;
         }
-        // Exhausted (>= 5) items are dropped cleanly.
         continue;
       }
       remaining.push(item);
     }
 
     writeQueue(remaining);
+    if (droppedCount > 0) {
+      const ctx = syncAlertContextGetter?.() ?? { lang: "en", screenReaderMode: false };
+      playAlertClip("sync_dropped", ctx.lang, {
+        earcon: "error",
+        screenReaderMode: ctx.screenReaderMode,
+      });
+    }
     return { flushed, remaining: remaining.length, error: firstError };
   })().finally(() => {
     activeFlush = null;

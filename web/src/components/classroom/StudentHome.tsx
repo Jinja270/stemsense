@@ -37,6 +37,7 @@ import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmen
 import { StudentDoubtsPanel } from "@/components/classroom/StudentDoubtsPanel";
 import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
 import { isValidRoomCode, normalizeServerBaseUrl, sanitizeRoomCode } from "@/lib/classroomSync";
+import { playAlertClip } from "@/lib/alertAudio";
 import { playEarcon } from "@/lib/audioCues";
 import {
   type ClassRecord,
@@ -326,17 +327,17 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         if (announcedLiveRoomsRef.current.has(dedupeKey)) return;
         announcedLiveRoomsRef.current.add(dedupeKey);
       }
-      playEarcon("classLive");
       const mod = screenReaderMode ? "Alt+Shift+" : "";
       const msg = isHi
         ? `${clsName} लाइव है। ${mod}J दबाएँ।`
         : `${clsName} live. Press ${mod}J.`;
-      announceToScreenReader(msg, "assertive");
-      if (!screenReaderMode) {
-        handleSpeakText(msg);
-      }
+      playAlertClip("class_live_home", lang, {
+        earcon: "classLive",
+        srText: msg,
+        screenReaderMode,
+      });
     },
-    [handleSpeakText, isHi, screenReaderMode]
+    [isHi, lang, screenReaderMode]
   );
 
   const handleJoinLiveClass = useCallback(
@@ -365,13 +366,17 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             ? `लाइव रूम ${cleanRoom} नहीं मिला या समाप्त हो चुका है।`
             : `Live room ${cleanRoom} was not found or has ended.`;
           setErrorMsg(msg);
-          announceToScreenReader(msg, "assertive");
+          playAlertClip("join_failed", lang, {
+            earcon: "error",
+            srText: msg,
+            screenReaderMode,
+          });
         }
       } finally {
         setJoiningRoomCode(null);
       }
     },
-    [cloudProfile?.full_name, isHi, joiningRoomCode, onJoinLiveRoom, onTeacherServerUrlChange, serverAddress, studentName]
+    [cloudProfile?.full_name, isHi, joiningRoomCode, lang, onJoinLiveRoom, onTeacherServerUrlChange, screenReaderMode, serverAddress, studentName]
   );
 
   const syncStudentClasses = useCallback(
@@ -439,7 +444,12 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             ? `आपको कक्षा में जोड़ा गया: ${newlyJoined.join(", ")}`
             : `Added to class automatically: ${newlyJoined.join(", ")}`;
           setStatusMsg(msg);
-          announceToScreenReader(msg, "polite");
+          playAlertClip("class_enrolled", lang, {
+            earcon: "success",
+            srText: msg,
+            screenReaderMode,
+            politeness: "polite",
+          });
           if (!classSetChanged) {
             setCloudRefreshTick((n) => n + 1);
           }
@@ -448,7 +458,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         setCheckingClasses(false);
       }
     },
-    [announceClassLive, isHi]
+    [announceClassLive, isHi, lang, screenReaderMode]
   );
 
   const handleCloudAuthChange = useCallback(
@@ -499,6 +509,21 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             const deletedId = oldRow?.id;
             const deletedCode = oldRow?.code;
             if (deletedId || deletedCode) {
+              const wasJoined = joinedClassesRef.current.some(
+                (cls) =>
+                  (deletedId && cls.id === deletedId) ||
+                  (deletedCode && cls.code === deletedCode)
+              );
+              const curEnrolledMatch =
+                enrolledClassRef.current &&
+                ((deletedId && enrolledClassRef.current.id === deletedId) ||
+                  (deletedCode && enrolledClassRef.current.code === deletedCode));
+              if (wasJoined || curEnrolledMatch) {
+                playAlertClip("class_deleted", lang, {
+                  earcon: "error",
+                  screenReaderMode,
+                });
+              }
               setJoinedClasses((prev) => {
                 const next = prev.filter(
                   (cls) =>
@@ -613,21 +638,52 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "custom_quizzes" },
-        () => {
+        (payload) => {
+          const newRow = payload.new as { is_published?: boolean } | null;
+          const oldRow = payload.old as { is_published?: boolean } | null;
+          if (
+            (payload.eventType === "INSERT" && newRow?.is_published !== false) ||
+            (payload.eventType === "UPDATE" && newRow?.is_published === true && oldRow?.is_published !== true)
+          ) {
+            playAlertClip("new_quiz", lang, {
+              earcon: "tick",
+              screenReaderMode,
+              politeness: "polite",
+            });
+          }
           setCloudRefreshTick((n) => n + 1);
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "assignments" },
-        () => {
+        (payload) => {
+          if (payload.eventType === "INSERT") {
+            playAlertClip("new_assignment", lang, {
+              earcon: "tick",
+              screenReaderMode,
+              politeness: "polite",
+            });
+          }
           setCloudRefreshTick((n) => n + 1);
         }
       )
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "doubts" },
-        () => {
+        (payload) => {
+          const newRow = payload.new as { status?: string; student_id?: string } | null;
+          const oldRow = payload.old as { status?: string } | null;
+          if (
+            newRow?.status === "answered" &&
+            oldRow?.status !== "answered" &&
+            (!newRow.student_id || newRow.student_id === cloudProfile.id)
+          ) {
+            playAlertClip("doubt_reply_home", lang, {
+              earcon: "teacherReply",
+              screenReaderMode,
+            });
+          }
           setCloudRefreshTick((n) => n + 1);
         }
       )
@@ -636,7 +692,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     return () => {
       void client.removeChannel(channel);
     };
-  }, [announceClassLive, cloudProfile, syncStudentClasses]);
+  }, [announceClassLive, cloudProfile, lang, screenReaderMode, syncStudentClasses]);
 
   // Localhost / offline-LAN 3s live class detection fallback (works unsigned).
   useEffect(() => {
@@ -761,6 +817,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     try {
       await navigator.clipboard.writeText(cloudProfile.email);
       setCopiedAccountEmail(true);
+      playEarcon("success");
       announceToScreenReader(
         isHi
           ? `ईमेल ${cloudProfile.email} कॉपी हो गया।`
@@ -769,6 +826,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       );
       window.setTimeout(() => setCopiedAccountEmail(false), 1800);
     } catch {
+      playEarcon("error");
       setStatusMsg(cloudProfile.email);
     }
   };
@@ -814,7 +872,21 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       // ignore scroll errors
     }
     classEndedNoticeRef.current?.focus();
-  }, [resolvedClassEndedNotice]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')) return;
+      e.preventDefault();
+      setStoredClassEndedNotice(null);
+      try {
+        window.sessionStorage.removeItem(CLASS_ENDED_NOTICE_STORAGE_KEY);
+      } catch {
+        // ignore sessionStorage errors
+      }
+      onDismissClassEndedNotice?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [resolvedClassEndedNotice, onDismissClassEndedNotice]);
 
   useEffect(() => {
     try {
@@ -895,7 +967,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         ? "कृपया 6-अक्षर का कक्षा कोड या 4-अंक का लाइव रूम कोड दर्ज करें।"
         : "Please enter a 6-character Class Code or 4-digit Live Room Code.";
       setErrorMsg(msg);
-      announceToScreenReader(msg, "assertive");
+      playAlertClip("join_failed", lang, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode,
+      });
       return;
     }
 
@@ -925,7 +1001,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             ? `लाइव रूम ${numericOnly} नहीं मिला या समाप्त हो चुका है।`
             : `Live room ${numericOnly} was not found or has ended.`;
           setErrorMsg(msg);
-          announceToScreenReader(msg, "assertive");
+          playAlertClip("join_failed", lang, {
+            earcon: "error",
+            srText: msg,
+            screenReaderMode,
+          });
         }
         return;
       }
@@ -937,7 +1017,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           ? "कृपया 6-अक्षर का कक्षा कोड या 4-अंक का लाइव रूम कोड दर्ज करें।"
           : "Enter a valid 6-character Class Code or 4-digit Live Room Code.";
         setErrorMsg(msg);
-        announceToScreenReader(msg, "assertive");
+        playAlertClip("join_failed", lang, {
+          earcon: "error",
+          srText: msg,
+          screenReaderMode,
+        });
         return;
       }
 
@@ -1079,7 +1163,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             ? "कक्षा से जुड़ नहीं सके। कोड या शिक्षक सर्वर पता जाँचें।"
             : "Could not join class. Check the code or teacher server address.";
       setErrorMsg(msg);
-      announceToScreenReader(msg, "assertive");
+      playAlertClip("join_failed", lang, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode,
+      });
     } finally {
       setBusy(false);
     }
@@ -1262,6 +1350,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         setCloudRefreshTick((n) => n + 1);
         const msg = isHi ? "कक्षाएँ और कार्य रीफ्रेश हो रहे हैं।" : "Refreshing classes and assignments.";
         setStatusMsg(msg);
+        playEarcon("tick");
         announceToScreenReader(msg, "polite");
         if (!screenReaderMode) handleSpeakText(msg);
       },
@@ -1490,7 +1579,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             <button
               type="button"
               onClick={dismissClassEndedNotice}
-              aria-label={isHi ? "सूचना बंद करें" : "Dismiss class ended notice"}
+              aria-keyshortcuts="Escape"
+              aria-label={isHi ? "सूचना बंद करें (Escape)" : "Dismiss class ended notice (Escape)"}
               className="min-w-8 min-h-8 w-8 h-8 lms-control border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center justify-center shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
@@ -1570,7 +1660,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             )
           ) && (
             <section
-              aria-live="polite"
               aria-label={isHi ? "लाइव कक्षा उपलब्ध" : "Live class available"}
               className="w-full p-4 lms-card border-[1.5px] border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] flex flex-wrap items-center justify-between gap-3"
             >
@@ -1801,7 +1890,10 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 <div className="pt-0.5">
                   <button
                     type="button"
-                    onClick={() => setShowServerOptions((prev) => !prev)}
+                    onClick={() => {
+                      setShowServerOptions((prev) => !prev);
+                      playEarcon("tick");
+                    }}
                     aria-expanded={showServerOptions}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] py-1"
                   >

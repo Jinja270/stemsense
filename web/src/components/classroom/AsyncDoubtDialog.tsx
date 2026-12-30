@@ -14,6 +14,47 @@ import {
 } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const selector = [
+    "a[href]",
+    "button:not([disabled])",
+    "textarea:not([disabled])",
+    "input:not([disabled])",
+    "select:not([disabled])",
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(",");
+
+  return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+    if (el.hasAttribute("disabled") || el.getAttribute("aria-hidden") === "true") {
+      return false;
+    }
+    return el.getClientRects().length > 0;
+  });
+}
+
+function trapTabKey(e: React.KeyboardEvent, container: HTMLElement | null): void {
+  if (e.key !== "Tab" || !container) return;
+  const focusable = getFocusableElements(container);
+  if (focusable.length === 0) {
+    e.preventDefault();
+    container.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+
+  if (e.shiftKey) {
+    if (!active || active === first || !container.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (!active || active === last || !container.contains(active)) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 interface AsyncDoubtDialogProps {
   open: boolean;
   lang: LanguageCode;
@@ -48,6 +89,11 @@ export function AsyncDoubtDialog({
   const isHi = lang === "hi";
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
@@ -64,6 +110,26 @@ export function AsyncDoubtDialog({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useBackgroundInert(open);
+
+  // Save opener focus on open and restore it on close or dynamic unmount
+  useEffect(() => {
+    if (!open) return;
+    previouslyFocusedRef.current =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+    return () => {
+      const prev = previouslyFocusedRef.current;
+      previouslyFocusedRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev !== document.body) {
+        window.setTimeout(() => {
+          if (document.body.contains(prev)) {
+            prev.focus();
+          }
+        }, 0);
+      }
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -146,12 +212,15 @@ export function AsyncDoubtDialog({
 
     void loadEnrolled();
 
-    const timer = window.setTimeout(() => dialogRef.current?.focus(), 20);
+    const timer = window.setTimeout(() => {
+      if (textareaRef.current) textareaRef.current.focus();
+      else dialogRef.current?.focus();
+    }, 20);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -160,7 +229,7 @@ export function AsyncDoubtDialog({
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [open, initialQuestion, initialClassId, serverBaseUrl, onClose]);
+  }, [open, initialQuestion, initialClassId, serverBaseUrl]);
 
   useEffect(() => {
     return () => {
@@ -316,6 +385,17 @@ export function AsyncDoubtDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Tab") {
+            trapTabKey(e, dialogRef.current);
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          }
+        }}
         className="w-full max-w-[560px] lms-modal border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] overflow-hidden"
       >
         <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] px-4 py-3 flex items-center justify-between gap-2">
@@ -326,13 +406,24 @@ export function AsyncDoubtDialog({
             type="button"
             onClick={onClose}
             aria-label={isHi ? "बंद करें" : "Close doubt dialog"}
+            aria-keyshortcuts="Escape"
             className="p-1.5 lms-control border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-4 sm:p-5 space-y-4">
+        <form
+          ref={formRef}
+          onSubmit={(e) => void handleSubmit(e)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !submitting) {
+              e.preventDefault();
+              formRef.current?.requestSubmit();
+            }
+          }}
+          className="p-4 sm:p-5 space-y-4"
+        >
           {classes.length > 0 && (
             <div className="space-y-1">
               <label htmlFor="doubt-class-select" className="block text-xs font-bold mono-data">
@@ -367,6 +458,7 @@ export function AsyncDoubtDialog({
               {isHi ? "अपना प्रश्न लिखें" : "Type Your Doubt"}
             </label>
             <textarea
+              ref={textareaRef}
               id="async-doubt-text"
               rows={3}
               value={questionText}
@@ -447,6 +539,7 @@ export function AsyncDoubtDialog({
             <button
               type="submit"
               disabled={submitting}
+              aria-keyshortcuts="Control+Enter"
               className="min-h-10 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               <Send className="w-3.5 h-3.5" aria-hidden="true" />
