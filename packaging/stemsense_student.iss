@@ -34,6 +34,9 @@ OutputDir=..\dist
 OutputBaseFilename=STEMSense-Student-Setup
 SetupIconFile=..\assets\stemsense.ico
 UninstallDisplayIcon={app}\assets\stemsense.ico
+WizardImageFile=..\assets\installer\wizard_student.bmp
+WizardSmallImageFile=..\assets\installer\wizard_student_small.bmp
+WizardImageStretch=yes
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -43,7 +46,7 @@ UninstallDisplayName={#MyAppName} Edition
 CloseApplications=yes
 
 [Messages]
-WelcomeLabel1=Welcome to the STEMSense Student Edition Setup Wizard
-WelcomeLabel2=This wizard installs STEMSense Student Edition, a keyboard-first and screen-reader accessible STEM textbook reader for students joining live classrooms or studying offline.%n%nUse Tab, Shift+Tab, Arrow keys, Space, and Enter to navigate every step.%n%nStudent Edition uses ports 8001 (API) and 3001 (Web) on localhost so it can run side-by-side with STEMSense Teacher Edition without port conflicts.%n%nAfter copying files, the accessible bootstrapper will configure Python, Node.js, a dedicated Chromium browser, and optional offline Kokoro TTS based on your hardware.
+WelcomeLabel1=Install STEMSense Student
+WelcomeLabel2=Sets up the keyboard-first, screen-reader accessible STEM textbook reader for live classes and offline study.%n%nRuns on ports 8001 and 3001 on localhost so it works side-by-side with STEMSense Teacher Edition.%n%nNavigate with Tab, Shift+Tab, Arrow keys, Space, and Enter. After copying files, Setup configures Python, Node.js, Chromium, and offline neural speech inside this window.
 
 #include "stemsense_common.inc.iss"

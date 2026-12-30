@@ -84,18 +84,63 @@ Type: dirifempty; Name: "{app}"
 [Code]
 var
   BootstrapLogMemo: TNewMemo;
+  BootstrapDetailsBtn: TNewButton;
+  BootstrapLogNote: TNewStaticText;
   BootstrapLogPath: String;
+  BootstrapDetailsOpen: Boolean;
+
+procedure UpdateDetailsVisibility(const ShowLog: Boolean);
+begin
+  BootstrapDetailsOpen := ShowLog;
+  if Assigned(BootstrapLogMemo) then
+    BootstrapLogMemo.Visible := ShowLog;
+  if Assigned(BootstrapDetailsBtn) then
+  begin
+    if ShowLog then
+      BootstrapDetailsBtn.Caption := 'Hide &details'
+    else
+      BootstrapDetailsBtn.Caption := 'Show &details';
+  end;
+end;
+
+procedure OnDetailsButtonClick(Sender: TObject);
+begin
+  UpdateDetailsVisibility(not BootstrapDetailsOpen);
+  if BootstrapDetailsOpen and Assigned(BootstrapLogMemo) and BootstrapLogMemo.CanFocus then
+    WizardForm.ActiveControl := BootstrapLogMemo;
+end;
 
 procedure InitializeWizard();
 begin
-  { Native read-only log box embedded directly inside the Installing page so
-    setup runs with zero popup cmd.exe windows while staying keyboard/NVDA readable. }
+  { Native collapsible read-only log box embedded directly inside the Installing page so
+    setup stays calm by default, opens on Alt+D / Show details, and stays keyboard/NVDA readable. }
+  BootstrapDetailsOpen := False;
+
+  BootstrapDetailsBtn := TNewButton.Create(WizardForm);
+  BootstrapDetailsBtn.Parent := WizardForm.InstallingPage;
+  BootstrapDetailsBtn.Left := WizardForm.ProgressGauge.Left;
+  BootstrapDetailsBtn.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(12);
+  BootstrapDetailsBtn.Width := ScaleX(126);
+  BootstrapDetailsBtn.Height := ScaleY(24);
+  BootstrapDetailsBtn.Caption := 'Show &details';
+  BootstrapDetailsBtn.OnClick := @OnDetailsButtonClick;
+  BootstrapDetailsBtn.Visible := False;
+
+  BootstrapLogNote := TNewStaticText.Create(WizardForm);
+  BootstrapLogNote.Parent := WizardForm.InstallingPage;
+  BootstrapLogNote.Left := BootstrapDetailsBtn.Left + BootstrapDetailsBtn.Width + ScaleX(10);
+  BootstrapLogNote.Top := BootstrapDetailsBtn.Top + ScaleY(5);
+  BootstrapLogNote.Caption := 'Full log saved to data\install.log';
+  BootstrapLogNote.Visible := False;
+
   BootstrapLogMemo := TNewMemo.Create(WizardForm);
   BootstrapLogMemo.Parent := WizardForm.InstallingPage;
   BootstrapLogMemo.Left := WizardForm.ProgressGauge.Left;
-  BootstrapLogMemo.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(12);
+  BootstrapLogMemo.Top := BootstrapDetailsBtn.Top + BootstrapDetailsBtn.Height + ScaleY(10);
   BootstrapLogMemo.Width := WizardForm.ProgressGauge.Width;
   BootstrapLogMemo.Height := WizardForm.InstallingPage.ClientHeight - BootstrapLogMemo.Top - ScaleY(8);
+  BootstrapLogMemo.Font.Name := 'Consolas';
+  BootstrapLogMemo.Font.Size := 8;
   BootstrapLogMemo.ReadOnly := True;
   BootstrapLogMemo.ScrollBars := ssVertical;
   BootstrapLogMemo.WordWrap := True;
@@ -169,10 +214,12 @@ begin
   SaveStringToFile(BootstrapLogPath, '{#MyAppName} embedded installer log' + #13#10, False);
 
   if Assigned(BootstrapLogMemo) then
-  begin
     BootstrapLogMemo.Lines.Clear;
-    BootstrapLogMemo.Visible := True;
-  end;
+  if Assigned(BootstrapDetailsBtn) then
+    BootstrapDetailsBtn.Visible := True;
+  if Assigned(BootstrapLogNote) then
+    BootstrapLogNote.Visible := True;
+  UpdateDetailsVisibility(False);
 
   WizardForm.ProgressGauge.Min := 0;
   WizardForm.ProgressGauge.Max := 100;
@@ -192,6 +239,7 @@ begin
   Ok := ExecAndLogOutput(PsExe, Params, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode, @OnBootstrapLog);
   if (not Ok) or (ResultCode <> 0) then
   begin
+    UpdateDetailsVisibility(True);
     MsgBox(
       '{#MyAppName} setup encountered an error (exit code ' + IntToStr(ResultCode) + ').' + #13#10 + #13#10 +
       'Please check the log inside this window or open:' + #13#10 + BootstrapLogPath,
