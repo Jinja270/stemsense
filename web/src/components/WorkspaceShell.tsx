@@ -1306,26 +1306,47 @@ export function WorkspaceShell() {
     const targetBlock = blocks[activeBlockIndex] ?? blocks[0];
     if (!targetBlock || isDecorativeBlock(targetBlock)) return;
 
-    const note = narrationMode === "teach" ? tutorNotesRef.current[targetBlock.block_id] : undefined;
-    const rawText =
-      note && !note.skipped && note.narration
+    const getBlockSpeech = (blk: PageBlock): string => {
+      const note = narrationMode === "teach" ? tutorNotesRef.current[blk.block_id] : undefined;
+      return note && !note.skipped && note.narration
         ? note.narration.trim()
-        : buildSpeechTextForBlock(targetBlock, lang, 0).trim();
-    const firstChunk = getFirstSpeechChunk(rawText);
-    if (!firstChunk) return;
+        : buildSpeechTextForBlock(blk, lang, 0).trim();
+    };
+    const jobs: string[] = [];
+    const seen = new Set<string>();
+    const addJob = (txt: string) => {
+      const clean = txt.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      jobs.push(clean);
+    };
+    const activeChunks = splitIntoSpeechChunks(getBlockSpeech(targetBlock));
+    if (activeChunks[0]?.text) addJob(activeChunks[0].text);
+    if (activeChunks[1]?.text) addJob(activeChunks[1].text);
+    for (let offset = 1; offset <= 2; offset += 1) {
+      const nextBlk = blocks[activeBlockIndex + offset];
+      if (!nextBlk || isDecorativeBlock(nextBlk)) continue;
+      addJob(getFirstSpeechChunk(getBlockSpeech(nextBlk)));
+    }
+    if (jobs.length === 0) return;
 
     const abort = new AbortController();
     const timer = window.setTimeout(() => {
       if (abort.signal.aborted || screenReaderModeRef.current || isPlayingRef.current) return;
-      void prefetchSpeech({
-        text: firstChunk,
-        lang,
-        voice: selectedVoice,
-        rate,
-        skipTimestamps: false,
-        signal: abort.signal,
-      });
-    }, 300);
+      void (async () => {
+        for (const chunkText of jobs) {
+          if (abort.signal.aborted || screenReaderModeRef.current || isPlayingRef.current) break;
+          await prefetchSpeech({
+            text: chunkText,
+            lang,
+            voice: selectedVoice,
+            rate,
+            skipTimestamps: false,
+            signal: abort.signal,
+          });
+        }
+      })();
+    }, 200);
 
     return () => {
       window.clearTimeout(timer);
@@ -6475,6 +6496,27 @@ export function WorkspaceShell() {
     />
   );
 
+  const classroomMeetBarBottomEl =
+    classroom.role === "teacher" && classroom.roomCode ? (
+      <ClassroomMeetBar
+        placement="bottom"
+        roomCode={classroom.roomCode}
+        lang={lang}
+        micOn={classroomAudio.micOn}
+        audioLevel={classroomAudio.audioLevel}
+        audioError={classroomAudio.audioError}
+        activeSectionTitle={classroom.activeSectionTitle}
+        participants={classroom.participants}
+        liveDoubts={classroom.liveDoubts}
+        onToggleMic={() => void classroomAudio.toggleMic()}
+        onClearAudioError={classroomAudio.clearAudioError}
+        onGrantMic={classroom.grantStudentMic}
+        onRevokeMic={classroom.revokeStudentMic}
+        onResolveDoubt={classroom.resolveLiveDoubt}
+        onEndRoom={handleEndRoomAndReturn}
+      />
+    ) : null;
+
   const classroomMeetBarEl =
     classroom.role === "teacher" && classroom.roomCode ? (
       <ClassroomMeetBar
@@ -7029,6 +7071,7 @@ export function WorkspaceShell() {
         className="relative z-40 shrink-0 min-h-14 lg:min-h-16 border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-3 sm:px-5 py-2"
       >
         {/* Persistent Screen-Reader First toggle reachable immediately after the Skip Link */}
+        {!isTeacherEdition && (
         <div className="max-w-[1600px] mx-auto mb-1.5 flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border-muted)]">
           <button
             type="button"
@@ -7076,6 +7119,7 @@ export function WorkspaceShell() {
                 : "Enable for zero NVDA / JAWS Browse Mode collisions"}
           </span>
         </div>
+        )}
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
           {/* Brand Wordmark + Back to Library Escape Hatch + File Context (xl+ only) */}
           <div className="flex items-center gap-2.5 min-w-0">
@@ -7147,6 +7191,7 @@ export function WorkspaceShell() {
 
           {/* Primary Top-Bar Controls (<=5) + Secondary Utilities at 2xl+ */}
           <div className="flex flex-wrap items-center gap-1.5">
+            {!isTeacherEdition && (
             <button
               type="button"
               onClick={openAskDialog}
@@ -7165,6 +7210,7 @@ export function WorkspaceShell() {
                   : ": ask this page by voice or text"}
               </span>
             </button>
+            )}
 
             {!isTeacherLiveClass && !isStudentLiveClass && (
               <>
@@ -7414,7 +7460,7 @@ export function WorkspaceShell() {
           </div>
         </div>
       </header>
-      {classroomMeetBarEl}
+      {!isTeacherEdition && classroomMeetBarEl}
       {classroomStudentBarEl}
 
       {/* Hidden file input always mounted so Menu -> Upload works on all screen sizes */}
@@ -8051,6 +8097,7 @@ export function WorkspaceShell() {
               >
                 {lang === "hi" ? "दोहराएँ (2)" : "Re-explain (2)"}
               </button>
+              {!isTeacherEdition && (
               <button
                 type="button"
                 onClick={openAskDialog}
@@ -8058,12 +8105,14 @@ export function WorkspaceShell() {
               >
                 {lang === "hi" ? "पूछें (4)" : "Ask (4)"}
               </button>
+              )}
             </div>
           </div>
         </div>
       )}
 
       {/* Live Speech & Audio-Cue Caption Bar (visual dual-sensory support; aria-live="off" avoids double-speak) */}
+      {!isTeacherEdition && (
       <div
         aria-live="off"
         data-caption-bar="true"
@@ -8092,8 +8141,13 @@ export function WorkspaceShell() {
             : `Voice (V): ${voiceCmdsOn ? "ON" : "OFF"}`}
         </button>
       </div>
+      )}
+
+      {/* Teacher Bottom Classroom Dock (replaces AI reader controls on Teacher Edition) */}
+      {isTeacherEdition && classroomMeetBarBottomEl}
 
       {/* Bottom Sticky Synchronized Playback Dock */}
+      {!isTeacherEdition && (
       <ReaderDock
         lang={lang}
         studyLang={studyLang}
@@ -8162,6 +8216,7 @@ export function WorkspaceShell() {
         onToggleAutoPause={() => setAutoPauseDiagrams((v) => !v)}
         onContinueAfterDiagram={handleContinueAfterDiagram}
       />
+      )}
 
       {/* Menu & Number-Key Guide (0) */}
       {commandPaletteEl}
