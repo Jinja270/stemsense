@@ -75,13 +75,6 @@
       ]
     },
     {
-      "title": "Chrome Stemsense",
-      "desc": "",
-      "include": [
-        "extensions/chrome-stemsense/*"
-      ]
-    },
-    {
       "title": "Scripts",
       "desc": "",
       "include": [
