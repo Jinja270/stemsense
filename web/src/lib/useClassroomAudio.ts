@@ -101,6 +101,8 @@ export function useClassroomAudio({
   const remoteStreamsByPeerRef = useRef<Map<string, MediaStream>>(new Map());
   const remoteTracksByPeerRef = useRef<Map<string, MediaStreamTrack>>(new Map());
   const mixerCtxRef = useRef<AudioContext | null>(null);
+  const mixerGainRef = useRef<GainNode | null>(null);
+  const mixerCompressorRef = useRef<DynamicsCompressorNode | null>(null);
   const mixerDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mixerSourcesRef = useRef<Map<string, MediaStreamAudioSourceNode>>(new Map());
   const mixerSinkElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -239,6 +241,22 @@ export function useClassroomAudio({
       }
     });
     mixerSinkElsRef.current.clear();
+    if (mixerGainRef.current) {
+      try {
+        mixerGainRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      mixerGainRef.current = null;
+    }
+    if (mixerCompressorRef.current) {
+      try {
+        mixerCompressorRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      mixerCompressorRef.current = null;
+    }
     if (mixerDestRef.current) {
       try {
         mixerDestRef.current.disconnect();
@@ -314,13 +332,41 @@ export function useClassroomAudio({
 
       try {
         if (!mixerCtxRef.current || mixerCtxRef.current.state === "closed") {
-          mixerCtxRef.current = new AudioCtx();
-          mixerDestRef.current = mixerCtxRef.current.createMediaStreamDestination();
+          const newCtx = new AudioCtx();
+          const newGain = newCtx.createGain();
+          const newComp = newCtx.createDynamicsCompressor();
+          newComp.threshold.value = -12;
+          newComp.knee.value = 6;
+          newComp.ratio.value = 20;
+          newComp.attack.value = 0.001;
+          newComp.release.value = 0.15;
+          const newDest = newCtx.createMediaStreamDestination();
+          newGain.connect(newComp);
+          newComp.connect(newDest);
+          mixerCtxRef.current = newCtx;
+          mixerGainRef.current = newGain;
+          mixerCompressorRef.current = newComp;
+          mixerDestRef.current = newDest;
           mixerSourcesRef.current.clear();
         }
         const ctx = mixerCtxRef.current;
         const dest = mixerDestRef.current ?? ctx.createMediaStreamDestination();
         mixerDestRef.current = dest;
+        if (!mixerGainRef.current || !mixerCompressorRef.current) {
+          const newGain = ctx.createGain();
+          const newComp = ctx.createDynamicsCompressor();
+          newComp.threshold.value = -12;
+          newComp.knee.value = 6;
+          newComp.ratio.value = 20;
+          newComp.attack.value = 0.001;
+          newComp.release.value = 0.15;
+          newGain.connect(newComp);
+          newComp.connect(dest);
+          mixerGainRef.current = newGain;
+          mixerCompressorRef.current = newComp;
+        }
+        const mixGain = mixerGainRef.current;
+        mixGain.gain.value = 0.85 / Math.sqrt(Math.max(1, entries.length));
 
         if (ctx.state === "suspended") {
           void ctx.resume().catch(() => {
@@ -394,7 +440,7 @@ export function useClassroomAudio({
             mixerSourcesRef.current.delete(peerId);
           }
           const src = ctx.createMediaStreamSource(peerStream);
-          src.connect(dest);
+          src.connect(mixGain);
           mixerSourcesRef.current.set(peerId, src);
         }
 

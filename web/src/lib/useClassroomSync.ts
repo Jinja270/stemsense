@@ -1088,6 +1088,7 @@ export function useClassroomSync({
         roleRef.current = "student";
         setRoomCode(status.code);
         roomCodeRef.current = status.code;
+        activeRoomServerRef.current = normalizeServerBaseUrl(serverBaseUrl) ?? null;
         setJoinUrl(null);
         setLanEnabled(false);
         setStudentFollowing(true);
@@ -1298,7 +1299,11 @@ export function useClassroomSync({
     autoJoinedParamRef.current = true;
     setInitialJoinCode(code);
     setModalOpen(true);
-    void joinRoomAsStudent(code);
+    const fallbackServer =
+      window.location.port === "3001"
+        ? `${window.location.protocol}//${window.location.hostname}:8000`
+        : null;
+    void joinRoomAsStudent(code, fallbackServer);
   }, [joinRoomAsStudent]);
 
   // Debounced + deduplicated teacher state broadcast

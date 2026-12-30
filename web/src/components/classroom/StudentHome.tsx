@@ -839,7 +839,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
 
     const trimmedRaw = codeInput.trim();
     const numericOnly = sanitizeRoomCode(trimmedRaw);
-    const serverBaseUrl = normalizeServerBaseUrl(serverAddress);
+    const defaultTeacherServerUrl =
+      typeof window !== "undefined" && window.location.port === "3001"
+        ? `${window.location.protocol}//${window.location.hostname}:8000`
+        : "";
+    const serverBaseUrl = normalizeServerBaseUrl(serverAddress || defaultTeacherServerUrl);
     if (serverBaseUrl) {
       onTeacherServerUrlChange?.(serverBaseUrl);
     }
