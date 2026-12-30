@@ -1177,7 +1177,7 @@ export function WorkspaceShell() {
   // avoids ONNX contention, and prioritizes the first chunks of upcoming blocks).
   useEffect(() => {
     if (!editionInfo.isResolved || isTeacherEdition || isStudentInLiveRoom || appScreen !== "reader") return;
-    if (visionSettings.screenReaderMode) return;
+    if (visionSettings.screenReaderMode || askOpen || quizOpen) return;
     if (isAnalyzing || blocks.length === 0) return;
     if (narrationMode === "teach" && isPreparingTutorPage) return;
 
@@ -1292,6 +1292,8 @@ export function WorkspaceShell() {
     isAnalyzing,
     blocks,
     visionSettings.screenReaderMode,
+    askOpen,
+    quizOpen,
   ]);
 
   // Debounced silent Chunk-0 prefetch for live-class students when a page or Teacher's
@@ -1299,7 +1301,7 @@ export function WorkspaceShell() {
   // Screen-Reader First mode, and never touches Voice (V) state (`shouldPauseVoice`).
   useEffect(() => {
     if (!editionInfo.isResolved || isTeacherEdition || !isStudentInLiveRoom || appScreen !== "reader") return;
-    if (visionSettings.screenReaderMode) return;
+    if (visionSettings.screenReaderMode || askOpen || quizOpen) return;
     if (isAnalyzing || blocks.length === 0) return;
     if (isPlayingRef.current) return;
 
@@ -1367,6 +1369,8 @@ export function WorkspaceShell() {
     selectedVoice,
     rate,
     narrationMode,
+    askOpen,
+    quizOpen,
   ]);
 
   // Focus inside Upload / Samples popovers when opened, and dismiss on Escape or outside click
@@ -2596,6 +2600,7 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     if (!editionInfo.isResolved || isTeacherEdition || isStudentInLiveRoom || appScreen !== "reader") return;
+    if (visionSettings.screenReaderMode || askOpen || quizOpen) return;
     const activeVoice = selectedVoice;
     if (!isLocalOfflineVoice(activeVoice)) return;
     if (!bookSession || bookSession.totalPages < 1) return;
@@ -2726,7 +2731,7 @@ export function WorkspaceShell() {
       cancelled = true;
       abort.abort();
     };
-  }, [editionInfo.isResolved, isTeacherEdition, isStudentInLiveRoom, appScreen, bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
+  }, [editionInfo.isResolved, isTeacherEdition, isStudentInLiveRoom, appScreen, visionSettings.screenReaderMode, askOpen, quizOpen, bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
 
   const speakAnnouncement = useCallback((text: string, preserveStatus = false, forceSpeak = false) => {
     const clean = text.trim();
@@ -2753,92 +2758,38 @@ export function WorkspaceShell() {
     setIsGeneratingTutor(false);
     setIsPaused(false);
     setIsSynthesizing(true);
-    const chunks = splitIntoSpeechChunks(clean).map((c) => c.text).filter(Boolean);
-    if (chunks.length <= 1) {
-      void controller.play(
-        {
-          text: clean,
-          lang: curLang,
-          voice: voiceRef.current,
-          rate: rateRef.current,
-          skipTimestamps: true,
+    void controller.play(
+      {
+        text: clean,
+        lang: curLang,
+        voice: voiceRef.current,
+        rate: rateRef.current,
+        skipTimestamps: true,
+      },
+      {
+        onStart: ({ mode }) => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(true);
+          setAudioMode(mode);
         },
-        {
-          onStart: ({ mode }) => {
-            if (requestId !== playRequestIdRef.current) return;
-            setIsSynthesizing(false);
-            setIsPlaying(true);
-            setAudioMode(mode);
-          },
-          onFallback: () => {
-            if (requestId !== playRequestIdRef.current) return;
-            setAudioMode("browser");
-            setStatusMessage(buildFallbackStatusMessage(curLang));
-          },
-          onEnd: () => {
-            if (requestId !== playRequestIdRef.current) return;
-            setIsSynthesizing(false);
-            setIsPlaying(false);
-          },
-          onError: () => {
-            if (requestId !== playRequestIdRef.current) return;
-            setIsSynthesizing(false);
-            setIsPlaying(false);
-          },
-        }
-      );
-      return;
-    }
-
-    const playChunk = (idx: number) => {
-      if (requestId !== playRequestIdRef.current) return;
-      if (idx >= chunks.length) {
-        setIsSynthesizing(false);
-        setIsPlaying(false);
-        return;
-      }
-      if (idx + 1 < chunks.length) {
-        void prefetchSpeech({
-          text: chunks[idx + 1],
-          lang: curLang,
-          voice: voiceRef.current,
-          rate: rateRef.current,
-          skipTimestamps: true,
-        });
-      }
-      void controller.play(
-        {
-          text: chunks[idx],
-          lang: curLang,
-          voice: voiceRef.current,
-          rate: rateRef.current,
-          skipTimestamps: true,
+        onFallback: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setAudioMode("browser");
+          setStatusMessage(buildFallbackStatusMessage(curLang));
         },
-        {
-          onStart: ({ mode }) => {
-            if (requestId !== playRequestIdRef.current) return;
-            setIsSynthesizing(false);
-            setIsPlaying(true);
-            setAudioMode(mode);
-          },
-          onFallback: () => {
-            if (requestId !== playRequestIdRef.current) return;
-            setAudioMode("browser");
-            setStatusMessage(buildFallbackStatusMessage(curLang));
-          },
-          onEnd: () => {
-            if (requestId !== playRequestIdRef.current) return;
-            playChunk(idx + 1);
-          },
-          onError: () => {
-            if (requestId !== playRequestIdRef.current) return;
-            setIsSynthesizing(false);
-            setIsPlaying(false);
-          },
-        }
-      );
-    };
-    playChunk(0);
+        onEnd: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(false);
+        },
+        onError: () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsSynthesizing(false);
+          setIsPlaying(false);
+        },
+      }
+    );
   }, []);
 
   const whereAmIToggleRef = useRef(false);
