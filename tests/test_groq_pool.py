@@ -117,3 +117,36 @@ def test_proxy_fallback_guards_and_client_factory(monkeypatch, tmp_path) -> None
         assert "api.groq.com" in str(direct_client.base_url)
         assert direct_client.api_key == "gsk_local_direct_key_0001"
 
+
+def test_placeholder_groq_key_triggers_proxy_fallback(monkeypatch, tmp_path) -> None:
+    import json
+    from api.app.groq_pool import create_async_groq_client, filter_real_groq_keys, is_placeholder_groq_key
+
+    assert is_placeholder_groq_key("your_groq_api_key_here") is True
+    assert is_placeholder_groq_key("   ") is True
+    assert is_placeholder_groq_key("gsk_real_looking_key_012345") is False
+    assert filter_real_groq_keys("your_groq_api_key_here", "replace_me, gsk_valid_0001") == ["gsk_valid_0001"]
+
+    cfg_file = tmp_path / "cloud_public_config.json"
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "supabase_url": "https://demo-proj.supabase.co",
+                "supabase_publishable_key": "sb_publishable_TESTKEY12345",
+            }
+        ),
+        encoding="utf-8",
+    )
+    fake_placeholder_cfg = Settings(GROQ_API_KEY="your_groq_api_key_here", GROQ_API_KEYS="")
+    monkeypatch.setattr("api.app.groq_pool._CLOUD_PUBLIC_CONFIG_PATH", cfg_file)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("STEMSENSE_DISABLE_GROQ_PROXY", raising=False)
+
+    with patch("api.app.groq_pool.get_settings", return_value=fake_placeholder_cfg):
+        assert get_configured_keys() == []
+        client = create_async_groq_client(api_key="your_groq_api_key_here", timeout=15.0)
+        assert client is not None
+        assert str(client.base_url).rstrip("/") == "https://demo-proj.supabase.co/functions/v1/groq-proxy"
+        assert client.api_key == "sb_publishable_TESTKEY12345"
+
+

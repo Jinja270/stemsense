@@ -22,6 +22,7 @@ from api.app.config import get_settings
 from api.app.groq_pool import (
     available_keys,
     create_async_groq_client,
+    filter_real_groq_keys,
     get_configured_keys,
     is_pool_rotation_error,
     mark_key_error,
@@ -1402,10 +1403,11 @@ async def _save_validated_audio(upload: UploadFile) -> tuple[str, Path]:
 async def _transcribe_audio_safe(audio_path: Path, lang: str = "en", fallback_text: str = "") -> str:
     """Transcribe saved audio via Groq Whisper with key-pool rotation or cloud proxy; fall back cleanly offline."""
     cfg = get_settings()
-    explicit_key = cfg.GROQ_API_KEY.strip()
+    real_cfg_keys = filter_real_groq_keys(cfg.GROQ_API_KEY, cfg.GROQ_API_KEYS)
+    explicit_key = filter_real_groq_keys(cfg.GROQ_API_KEY)[0] if filter_real_groq_keys(cfg.GROQ_API_KEY) else ""
     stt_model = "whisper-large-v3-turbo"
     clients_to_try: list[tuple[str | None, Any]] = []
-    if explicit_key or cfg.GROQ_API_KEYS.strip():
+    if real_cfg_keys:
         pool_keys = available_keys(stt_model, explicit_key=explicit_key or None) or get_configured_keys(
             explicit_key=explicit_key or None
         )
