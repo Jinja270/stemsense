@@ -667,7 +667,7 @@ export const ClassroomStudentBar = forwardRef<
       {latestReplyToast && !doubtsOpen && (
         <section
           aria-label={isHi ? "शिक्षक का नया उत्तर" : "New teacher reply"}
-          className="max-w-[1600px] mx-auto mt-1.5 px-3 py-2 lms-surface border-[1.5px] border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs flex flex-wrap items-center justify-between gap-2"
+          className="max-w-[1600px] mx-auto mt-1.5 px-3 py-2 lms-surface border-2 border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs flex flex-wrap items-center justify-between gap-2 shadow-md"
         >
           <div className="flex items-start gap-2 min-w-0 flex-1">
             <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />

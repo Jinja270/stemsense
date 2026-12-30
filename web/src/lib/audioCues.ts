@@ -20,6 +20,43 @@ export type EarconKind =
 
 let sharedCtx: AudioContext | null = null;
 let cuesEnabled = true;
+let unlockBound = false;
+
+function bindAudioUnlock(): void {
+  if (unlockBound || typeof window === "undefined") return;
+  unlockBound = true;
+  const unlock = () => {
+    const ctx = ensureRawAudioContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    if (ctx.state === "running") {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+      window.removeEventListener("touchstart", unlock, true);
+    }
+  };
+  window.addEventListener("pointerdown", unlock, true);
+  window.addEventListener("keydown", unlock, true);
+  window.addEventListener("touchstart", unlock, true);
+}
+
+function ensureRawAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sharedCtx) {
+    sharedCtx = new Ctx();
+  }
+  return sharedCtx;
+}
+
+if (typeof window !== "undefined") {
+  bindAudioUnlock();
+}
 
 export function setEarconsEnabled(enabled: boolean): void {
   cuesEnabled = enabled;
@@ -30,18 +67,13 @@ export function areEarconsEnabled(): boolean {
 }
 
 function getAudioContext(): AudioContext | null {
-  if (typeof window === "undefined") return null;
-  const Ctx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return null;
-  if (!sharedCtx) {
-    sharedCtx = new Ctx();
+  bindAudioUnlock();
+  const ctx = ensureRawAudioContext();
+  if (!ctx) return null;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
   }
-  if (sharedCtx.state === "suspended") {
-    void sharedCtx.resume().catch(() => {});
-  }
-  return sharedCtx;
+  return ctx;
 }
 
 function playTone(
@@ -86,78 +118,86 @@ export function playEarcon(kind: EarconKind, pan = 0): void {
   const ctx = getAudioContext();
   if (!ctx) return;
 
-  try {
-    switch (kind) {
-      case "start":
-        playTone(ctx, 440, 0, 0.09, 0.06, "triangle");
-        playTone(ctx, 554.37, 0.07, 0.12, 0.06, "triangle");
-        break;
-      case "diagram":
-        playTone(ctx, 392, 0, 0.16, 0.07, "triangle");
-        playTone(ctx, 493.88, 0.08, 0.18, 0.06, "triangle");
-        playTone(ctx, 587.33, 0.16, 0.24, 0.07, "sine");
-        break;
-      case "equation":
-        playTone(ctx, 659.25, 0, 0.12, 0.055, "sine");
-        playTone(ctx, 987.77, 0.08, 0.2, 0.05, "sine");
-        break;
-      case "table":
-        playTone(ctx, 329.63, 0, 0.1, 0.06, "triangle");
-        playTone(ctx, 440, 0.08, 0.12, 0.06, "triangle");
-        break;
-      case "nodeTick":
-        playTone(ctx, 520 + pan * 90, 0, 0.055, 0.05, "triangle", pan);
-        break;
-      case "pageLoaded":
-        playTone(ctx, 392, 0, 0.12, 0.06, "sine");
-        playTone(ctx, 523.25, 0.09, 0.2, 0.065, "sine");
-        break;
-      case "pageEnd":
-        playTone(ctx, 523.25, 0, 0.16, 0.06, "sine");
-        playTone(ctx, 392, 0.14, 0.26, 0.06, "sine");
-        break;
-      case "askOpen":
-        playTone(ctx, 523.25, 0, 0.08, 0.065, "sine");
-        playTone(ctx, 659.25, 0.06, 0.12, 0.07, "sine");
-        break;
-      case "askClose":
-        playTone(ctx, 659.25, 0, 0.08, 0.055, "sine");
-        playTone(ctx, 440, 0.06, 0.11, 0.055, "sine");
-        break;
-      case "correct":
-        playTone(ctx, 523.25, 0, 0.1, 0.08, "triangle");
-        playTone(ctx, 659.25, 0.09, 0.12, 0.08, "triangle");
-        playTone(ctx, 783.99, 0.18, 0.24, 0.09, "sine");
-        break;
-      case "wrong":
-        playTone(ctx, 293.66, 0, 0.16, 0.07, "sawtooth");
-        playTone(ctx, 246.94, 0.14, 0.24, 0.065, "triangle");
-        break;
-      case "toggleOn":
-        playTone(ctx, 523.25, 0, 0.055, 0.055, "sine");
-        playTone(ctx, 659.25, 0.05, 0.075, 0.06, "sine");
-        break;
-      case "toggleOff":
-        playTone(ctx, 587.33, 0, 0.055, 0.055, "sine");
-        playTone(ctx, 415.3, 0.05, 0.075, 0.055, "sine");
-        break;
-      case "classLive":
-        playTone(ctx, 523.25, 0, 0.06, 0.06, "triangle");
-        playTone(ctx, 659.25, 0.055, 0.06, 0.065, "triangle");
-        playTone(ctx, 783.99, 0.11, 0.1, 0.07, "sine");
-        break;
-      case "teacherReply":
-        playTone(ctx, 587.33, 0, 0.08, 0.055, "sine");
-        playTone(ctx, 880, 0.075, 0.13, 0.055, "sine");
-        break;
-      case "quizAlert":
-        playTone(ctx, 659.25, 0, 0.06, 0.065, "triangle");
-        playTone(ctx, 783.99, 0.065, 0.11, 0.07, "triangle");
-        break;
+  const run = () => {
+    try {
+      switch (kind) {
+        case "start":
+          playTone(ctx, 440, 0, 0.09, 0.08, "triangle");
+          playTone(ctx, 554.37, 0.07, 0.12, 0.08, "triangle");
+          break;
+        case "diagram":
+          playTone(ctx, 392, 0, 0.16, 0.08, "triangle");
+          playTone(ctx, 493.88, 0.08, 0.18, 0.07, "triangle");
+          playTone(ctx, 587.33, 0.16, 0.24, 0.08, "sine");
+          break;
+        case "equation":
+          playTone(ctx, 659.25, 0, 0.12, 0.07, "sine");
+          playTone(ctx, 987.77, 0.08, 0.2, 0.06, "sine");
+          break;
+        case "table":
+          playTone(ctx, 329.63, 0, 0.1, 0.075, "triangle");
+          playTone(ctx, 440, 0.08, 0.12, 0.075, "triangle");
+          break;
+        case "nodeTick":
+          playTone(ctx, 520 + pan * 90, 0, 0.055, 0.06, "triangle", pan);
+          break;
+        case "pageLoaded":
+          playTone(ctx, 392, 0, 0.12, 0.075, "sine");
+          playTone(ctx, 523.25, 0.09, 0.2, 0.08, "sine");
+          break;
+        case "pageEnd":
+          playTone(ctx, 523.25, 0, 0.16, 0.075, "sine");
+          playTone(ctx, 392, 0.14, 0.26, 0.075, "sine");
+          break;
+        case "askOpen":
+          playTone(ctx, 523.25, 0, 0.08, 0.08, "sine");
+          playTone(ctx, 659.25, 0.06, 0.12, 0.085, "sine");
+          break;
+        case "askClose":
+          playTone(ctx, 659.25, 0, 0.08, 0.07, "sine");
+          playTone(ctx, 440, 0.06, 0.11, 0.07, "sine");
+          break;
+        case "correct":
+          playTone(ctx, 523.25, 0, 0.1, 0.1, "triangle");
+          playTone(ctx, 659.25, 0.09, 0.12, 0.1, "triangle");
+          playTone(ctx, 783.99, 0.18, 0.24, 0.11, "sine");
+          break;
+        case "wrong":
+          playTone(ctx, 293.66, 0, 0.16, 0.08, "sawtooth");
+          playTone(ctx, 246.94, 0.14, 0.24, 0.075, "triangle");
+          break;
+        case "toggleOn":
+          playTone(ctx, 523.25, 0, 0.055, 0.11, "triangle");
+          playTone(ctx, 659.25, 0.05, 0.075, 0.12, "sine");
+          break;
+        case "toggleOff":
+          playTone(ctx, 587.33, 0, 0.055, 0.11, "triangle");
+          playTone(ctx, 415.3, 0.05, 0.075, 0.1, "sine");
+          break;
+        case "classLive":
+          playTone(ctx, 523.25, 0, 0.06, 0.18, "triangle");
+          playTone(ctx, 659.25, 0.055, 0.06, 0.2, "triangle");
+          playTone(ctx, 783.99, 0.11, 0.1, 0.22, "triangle");
+          break;
+        case "teacherReply":
+          playTone(ctx, 587.33, 0, 0.075, 0.18, "triangle");
+          playTone(ctx, 880, 0.075, 0.14, 0.22, "sine");
+          break;
+        case "quizAlert":
+          playTone(ctx, 659.25, 0, 0.06, 0.19, "triangle");
+          playTone(ctx, 880, 0.065, 0.11, 0.22, "triangle");
+          break;
+      }
+    } catch {
+      // Web Audio errors must never disrupt reading
     }
-  } catch {
-    // Web Audio errors must never disrupt reading
+  };
+
+  if (ctx.state === "suspended") {
+    void ctx.resume().then(run).catch(() => {});
+    return;
   }
+  run();
 }
 
 /**

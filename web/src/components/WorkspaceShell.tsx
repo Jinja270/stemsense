@@ -5915,6 +5915,38 @@ export function WorkspaceShell() {
     [speakAnnouncement]
   );
 
+  // Pre-warm the 3 short live-room alert clips so teacher reply / quiz / mic alerts speak instantaneously.
+  useEffect(() => {
+    if (!isAnyStudentLiveRoom || visionSettings.screenReaderMode) return;
+    const isHi = lang === "hi";
+    const clips = isHi
+      ? [
+          "शिक्षक का उत्तर आया। Alt+R दबाएँ।",
+          "क्विज़ शुरू हुआ। Alt+Q दबाएँ।",
+          "माइक तैयार है। Alt+M दबाएँ।",
+        ]
+      : [
+          "Teacher replied. Press Alt+R.",
+          "Quiz started. Press Alt+Q.",
+          "Mic ready. Press Alt+M.",
+        ];
+    const abort = new AbortController();
+    void (async () => {
+      for (const text of clips) {
+        if (abort.signal.aborted || screenReaderModeRef.current || isPlayingRef.current) return;
+        await prefetchSpeech({
+          text,
+          lang,
+          voice: selectedVoice,
+          rate,
+          skipTimestamps: true,
+          signal: abort.signal,
+        });
+      }
+    })();
+    return () => abort.abort();
+  }, [isAnyStudentLiveRoom, lang, rate, selectedVoice, visionSettings.screenReaderMode]);
+
   // Async Teacher Event #3: Live quiz pushed (chime + <= 5 words max)
   useEffect(() => {
     if (!isAnyStudentLiveRoom) {
