@@ -43,6 +43,8 @@ export type VoiceCommandAction =
   | { type: "save_note_now" }
   | { type: "request_repeat" }
   | { type: "open_pushed_quiz" }
+  | { type: "read_reply" }
+  | { type: "dismiss_reply" }
   | { type: "leave_class" }
   // Accessibility & appearance
   | { type: "toggle_sr_mode" }
@@ -82,6 +84,12 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   // Live Classroom Bar (specific multi-word phrases before shorter reader verbs).
   if (hasTerm("open live quiz|pushed quiz|लाइव क्विज़|लाइव क्विज")) {
     return { type: "open_pushed_quiz" };
+  }
+  if (hasTerm("dismiss reply|close reply|सूचना बंद")) {
+    return { type: "dismiss_reply" };
+  }
+  if (hasTerm("read reply|teacher reply|what did the teacher say|शिक्षक का उत्तर")) {
+    return { type: "read_reply" };
   }
   if (hasTerm("say again teacher|repeat please|फिर से बताएं|फिर से बतायें")) {
     return { type: "request_repeat" };

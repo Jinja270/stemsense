@@ -37,6 +37,7 @@ import { StudentAssignmentsPanel } from "@/components/classroom/StudentAssignmen
 import { StudentDoubtsPanel } from "@/components/classroom/StudentDoubtsPanel";
 import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
 import { isValidRoomCode, normalizeServerBaseUrl, sanitizeRoomCode } from "@/lib/classroomSync";
+import { playEarcon } from "@/lib/audioCues";
 import {
   type ClassRecord,
   LmsApiError,
@@ -106,6 +107,23 @@ interface StudentHomeProps {
 
 const ENROLLED_CLASS_STORAGE_KEY = "stemsense.enrolled_class.v1";
 const CLASS_ENDED_NOTICE_STORAGE_KEY = "stemsense.class_ended_notice.v1";
+const AUTO_JOIN_LIVE_STORAGE_KEY = "stemsense_auto_join_live";
+const MANUALLY_LEFT_ROOMS_SESSION_KEY = "stemsense.manually_left_rooms.v1";
+
+function readManuallyLeftRooms(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.sessionStorage.getItem(MANUALLY_LEFT_ROOMS_SESSION_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((v): v is string => typeof v === "string"));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return new Set();
+}
 
 interface EnrolledClassSummary {
   id: string;
@@ -169,8 +187,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
   const [cloudProfile, setCloudProfile] = useState<CloudUserProfile | null>(null);
   const [copiedAccountEmail, setCopiedAccountEmail] = useState(false);
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
+  const [autoJoinLive, setAutoJoinLive] = useState(false);
   const lastCloudUserRef = useRef<string | null>(null);
   const knownLiveRoomsRef = useRef<Map<string, string>>(new Map());
+  const announcedLiveRoomsRef = useRef<Set<string>>(new Set());
+  const autoJoinedRoomsRef = useRef<Set<string>>(new Set());
   const lastLocalLiveKeyRef = useRef<string | null>(null);
   const enrolledClassRef = useRef<EnrolledClassSummary | null>(null);
   const joinedClassesRef = useRef<JoinedCloudClass[]>([]);
@@ -299,15 +320,23 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
   }, [joinedClasses]);
 
   const announceClassLive = useCallback(
-    (clsName: string) => {
-      announceToScreenReader(
-        isHi
-          ? `${clsName} अभी लाइव है! लाइव कक्षा से जुड़ें दबाएँ।`
-          : `${clsName} is live now! Press Join Live Class.`,
-        "polite"
-      );
+    (clsName: string, roomCode?: string) => {
+      const dedupeKey = roomCode ? sanitizeRoomCode(roomCode) || roomCode.trim() : "";
+      if (dedupeKey) {
+        if (announcedLiveRoomsRef.current.has(dedupeKey)) return;
+        announcedLiveRoomsRef.current.add(dedupeKey);
+      }
+      playEarcon("classLive");
+      const mod = screenReaderMode ? "Alt+Shift+" : "";
+      const msg = isHi
+        ? `${clsName} लाइव है। ${mod}J दबाएँ।`
+        : `${clsName} live. Press ${mod}J.`;
+      announceToScreenReader(msg, "assertive");
+      if (!screenReaderMode) {
+        handleSpeakText(msg);
+      }
     },
-    [isHi]
+    [handleSpeakText, isHi, screenReaderMode]
   );
 
   const handleJoinLiveClass = useCallback(
@@ -366,7 +395,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             nextLiveMap.set(cls.id, code);
             const prevCode = knownLiveRoomsRef.current.get(cls.id);
             if (prevCode !== code) {
-              announceClassLive(cls.name);
+              announceClassLive(cls.name, code);
             }
           }
         }
@@ -541,7 +570,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
               if (nextRoom) {
                 knownLiveRoomsRef.current.set(cls.id, nextRoom);
                 if (prevRoom !== nextRoom) {
-                  announceClassLive(row.name || cls.name);
+                  announceClassLive(row.name || cls.name, nextRoom);
                 }
               } else {
                 knownLiveRoomsRef.current.delete(cls.id);
@@ -695,7 +724,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             lastLocalLiveKeyRef.current = liveKey;
             const knownCloudRoom = knownLiveRoomsRef.current.get(resolvedId);
             if (knownCloudRoom !== roomCode) {
-              announceClassLive(resolvedName);
+              announceClassLive(resolvedName, roomCode);
             }
           }
         } else {
@@ -788,6 +817,14 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
   }, [resolvedClassEndedNotice]);
 
   useEffect(() => {
+    try {
+      const savedAutoJoin = window.localStorage.getItem(AUTO_JOIN_LIVE_STORAGE_KEY);
+      if (savedAutoJoin === "true") {
+        setAutoJoinLive(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
     try {
       const raw = window.localStorage.getItem(ENROLLED_CLASS_STORAGE_KEY);
       if (raw) {
@@ -1090,6 +1127,23 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     }
     return null;
   }, [localLiveRoom, serverAddress]);
+
+  // Optional opt-in Auto-Join Live Class (default false).
+  useEffect(() => {
+    if (!autoJoinLive || busy || joiningRoomCode) return;
+    const live = findFirstLiveRoom();
+    if (!live) return;
+    const cleanRoom = sanitizeRoomCode(live.roomCode);
+    if (!cleanRoom) return;
+    if (autoJoinedRoomsRef.current.has(cleanRoom)) return;
+    if (readManuallyLeftRooms().has(cleanRoom)) return;
+    autoJoinedRoomsRef.current.add(cleanRoom);
+    if (!announcedLiveRoomsRef.current.has(cleanRoom)) {
+      announcedLiveRoomsRef.current.add(cleanRoom);
+      playEarcon("classLive");
+    }
+    void handleJoinLiveClass(cleanRoom, live.serverUrl);
+  }, [autoJoinLive, busy, findFirstLiveRoom, handleJoinLiveClass, joinedClasses, joiningRoomCode, localLiveRoom]);
 
   useImperativeHandle(
     ref,
@@ -1805,6 +1859,41 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                     {statusMsg}
                   </output>
                 )}
+
+                <label
+                  htmlFor="student-auto-join-live"
+                  className="flex items-center gap-2.5 min-h-9 px-3 py-1.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer select-none"
+                >
+                  <input
+                    id="student-auto-join-live"
+                    type="checkbox"
+                    checked={autoJoinLive}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setAutoJoinLive(next);
+                      playEarcon(next ? "toggleOn" : "toggleOff");
+                      try {
+                        window.localStorage.setItem(AUTO_JOIN_LIVE_STORAGE_KEY, String(next));
+                      } catch {
+                        // ignore storage errors
+                      }
+                      announceToScreenReader(
+                        next
+                          ? isHi
+                            ? "लाइव कक्षा में स्वतः जुड़ना चालू।"
+                            : "Auto-join live classes enabled."
+                          : isHi
+                            ? "लाइव कक्षा में स्वतः जुड़ना बंद।"
+                            : "Auto-join live classes disabled.",
+                        "polite"
+                      );
+                    }}
+                    className="h-4 w-4 accent-[var(--accent)] shrink-0 cursor-pointer"
+                  />
+                  <span>
+                    {isHi ? "लाइव कक्षा में स्वतः जुड़ें" : "Auto-join live classes"}
+                  </span>
+                </label>
 
                 <button
                   type="submit"
