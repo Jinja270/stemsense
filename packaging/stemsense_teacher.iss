@@ -34,6 +34,9 @@ OutputDir=..\dist
 OutputBaseFilename=STEMSense-Teacher-Setup
 SetupIconFile=..\assets\stemsense.ico
 UninstallDisplayIcon={app}\assets\stemsense.ico
+WizardImageFile=..\assets\installer\wizard_teacher.bmp
+WizardSmallImageFile=..\assets\installer\wizard_teacher_small.bmp
+WizardImageStretch=yes
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -43,7 +46,7 @@ UninstallDisplayName={#MyAppName} Edition
 CloseApplications=yes
 
 [Messages]
-WelcomeLabel1=Welcome to the STEMSense Teacher Edition Setup Wizard
-WelcomeLabel2=This wizard installs STEMSense Teacher Edition for classroom hosting, live sync rooms, chapter management, and student doubt triage.%n%nUse Tab, Shift+Tab, Arrow keys, Space, and Enter to navigate every step.%n%nTeacher Edition uses ports 8000 (API) and 3000 (Web) with LAN hosting enabled by default so it can run side-by-side with STEMSense Student Edition without conflicts.%n%nAfter copying files, the accessible bootstrapper will configure Python, Node.js, a dedicated Chromium browser, and optional offline Kokoro TTS based on your hardware.
+WelcomeLabel1=Install STEMSense Teacher
+WelcomeLabel2=Sets up classroom hosting, live sync rooms, chapter management, and student doubt triage.%n%nRuns on ports 8000 and 3000 with LAN hosting enabled so it works side-by-side with STEMSense Student Edition.%n%nNavigate with Tab, Shift+Tab, Arrow keys, Space, and Enter. After copying files, Setup configures Python, Node.js, Chromium, and offline neural speech inside this window.
 
 #include "stemsense_common.inc.iss"
