@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { playEarcon } from "@/lib/audioCues";
 import { createPortal } from "react-dom";
 import { MathView } from "@/components/MathView";
 import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
@@ -319,11 +320,20 @@ export function MathTreeExplorer({
     try {
       await navigator.clipboard.writeText(activeNode.nemeth);
       setCopiedBraille(true);
+      playEarcon("success");
+      announceToScreenReader(
+        lang === "hi" ? "नेमेथ ब्रेल क्लिपबोर्ड पर कॉपी हो गया।" : "Copied Nemeth Braille to clipboard.",
+        "polite"
+      );
       setTimeout(() => setCopiedBraille(false), 1800);
     } catch {
-      // clipboard unavailable
+      playEarcon("error");
+      announceToScreenReader(
+        lang === "hi" ? "नेमेथ ब्रेल कॉपी नहीं हो सका।" : "Could not copy Nemeth Braille to clipboard.",
+        "polite"
+      );
     }
-  }, [activeNode.nemeth]);
+  }, [activeNode.nemeth, lang]);
 
   const modalContent = (
     <div

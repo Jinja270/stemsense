@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { playAlertClip } from "@/lib/alertAudio";
+import { playEarcon } from "@/lib/audioCues";
 import {
   type LibraryCatalogItem,
   type SearchResultItem,
@@ -489,12 +491,18 @@ export function LibraryHub({
               : `No results found for ${q}.`;
         reportStatus(msg, "polite", true);
       } catch {
-        reportStatus(isHi ? "खोज विफल रही।" : "Search failed.", "assertive", false);
+        const msg = isHi ? "खोज विफल रही।" : "Search failed.";
+        setStatusMsg(msg);
+        playAlertClip("search_failed", lang, {
+          earcon: "error",
+          srText: msg,
+          screenReaderMode,
+        });
       } finally {
         setSearching(false);
       }
     },
-    [isHi, reportStatus, searchQuery],
+    [isHi, lang, reportStatus, screenReaderMode, searchQuery],
   );
 
   const toggleVoiceSearch = useCallback(async () => {
@@ -514,6 +522,7 @@ export function LibraryHub({
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: "audio/webm" });
         setStatusMsg(isHi ? "आवाज़ समझ रहा हूँ..." : "Transcribing voice search...");
+        playEarcon("tick");
         try {
           const text = await transcribeVoiceQuery(blob, lang);
           if (text) {
@@ -525,7 +534,12 @@ export function LibraryHub({
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Voice search failed.";
-          reportStatus(msg, "assertive", true);
+          setStatusMsg(msg);
+          playAlertClip("search_failed", lang, {
+            earcon: "error",
+            srText: msg,
+            screenReaderMode,
+          });
         }
       };
       recorderRef.current = rec;
@@ -537,9 +551,14 @@ export function LibraryHub({
       reportStatus(msg, "polite", true);
     } catch {
       const msg = isHi ? "माइक्रोफ़ोन अनुमति नहीं मिली।" : "Microphone access denied.";
-      reportStatus(msg, "assertive", true);
+      setStatusMsg(msg);
+      playAlertClip("mic_blocked", lang, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode,
+      });
     }
-  }, [isHi, isRecording, lang, reportStatus, runSearch]);
+  }, [isHi, isRecording, lang, reportStatus, runSearch, screenReaderMode]);
 
   const handleGlobalKey = useCallback(
     (e: KeyboardEvent) => {
@@ -707,7 +726,11 @@ export function LibraryHub({
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not import file.";
       setStatusMsg(msg);
-      onSpeak(msg);
+      playAlertClip("file_import_failed", lang, {
+        earcon: "error",
+        srText: msg,
+        screenReaderMode,
+      });
     }
   };
 
@@ -849,8 +872,7 @@ export function LibraryHub({
               </span>
               <span>STEMSense Library</span>
             </h1>
-            <output
-              aria-live="polite"
+            <div
               className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-muted)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-bold mono-data text-[var(--ink-primary)] whitespace-nowrap shrink-0"
             >
               <span
@@ -861,7 +883,7 @@ export function LibraryHub({
                 }}
               />
               <span>{isHi ? ttsHealth.labelHi : ttsHealth.label}</span>
-            </output>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between sm:justify-start lg:justify-end gap-x-3 gap-y-2 min-w-0">
@@ -1048,6 +1070,7 @@ export function LibraryHub({
                     : "Mic (M) — Voice search by microphone"
               }
               title={isRecording ? "Stop & Search (M)" : "Voice Search (M)"}
+              aria-keyshortcuts="M"
               className={`h-11 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 border-[1.5px] text-xs font-bold mono-data shrink-0 transition-colors ${
                 isRecording
                   ? "bg-[var(--danger-bg)] text-[var(--danger-ink)] border-[var(--danger-border)]"
@@ -1089,6 +1112,7 @@ export function LibraryHub({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
+            aria-keyshortcuts="U"
             className="h-auto min-h-11 py-2 sm:py-0 px-4 rounded-lg inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--ink-primary)] text-[var(--bg-surface)] text-xs font-bold mono-data hover:opacity-90 transition-opacity sm:whitespace-nowrap max-w-full shrink-0"
           >
             <FileUp className="w-4 h-4" aria-hidden="true" />
@@ -1173,6 +1197,7 @@ export function LibraryHub({
               <button
                 type="button"
                 onClick={() => setSearchHits([])}
+                aria-keyshortcuts="Escape"
                 className="text-xs underline text-[var(--ink-secondary)]"
               >
                 {isHi ? "साफ़ करें" : "Clear"}
@@ -1433,6 +1458,7 @@ export function LibraryHub({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
+                aria-keyshortcuts="U"
                 className="px-3 py-1.5 rounded-lg text-xs font-bold mono-data border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90 transition-opacity"
               >
                 {isHi ? "अपलोड (U)" : "Upload PDF (U)"}
@@ -1487,8 +1513,18 @@ export function LibraryHub({
           )}
         </footer>
 
-        {/* Status snapshot (announced exclusively via global SrAnnouncer) */}
-        {statusMsg ? <span className="sr-only" data-library-status="true" aria-hidden="true">{statusMsg}</span> : null}
+        {/* Visible error alert / polite status snapshot */}
+        {statusMsg && /fail|error|denied|could not|विफल|नहीं मिली|त्रुटि/i.test(statusMsg) ? (
+          <div
+            role="alert"
+            data-library-status="true"
+            className="mt-4 p-3 rounded-lg border-[1.5px] border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-bold"
+          >
+            {statusMsg}
+          </div>
+        ) : statusMsg ? (
+          <span className="sr-only" data-library-status="true">{statusMsg}</span>
+        ) : null}
       </main>
     </div>
   );

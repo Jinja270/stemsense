@@ -232,9 +232,11 @@ test.describe("NVDA & JAWS Screen-Reader Contract Suite", () => {
 
     // 6. Screen-Reader First toggle blocks bare single-key shortcuts while Alt+Shift equivalents still work
     const srToggle = page.getByRole("button", { name: /Screen-Reader First/i }).first();
+    // SR First: OFF uses sr-only focus:not-sr-only on Student UI; focus reveals it cleanly
+    await srToggle.focus();
     await expect(srToggle).toBeVisible();
     if ((await srToggle.getAttribute("aria-pressed")) !== "true") {
-      await srToggle.click();
+      await page.keyboard.press("Enter");
     }
     await expect(srToggle).toHaveAttribute("aria-pressed", "true");
 

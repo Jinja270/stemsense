@@ -20,6 +20,7 @@ import {
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import type { ClassroomConnectionStatus } from "@/components/ClassroomModal";
+import { playAlertClip } from "@/lib/alertAudio";
 import { playEarcon } from "@/lib/audioCues";
 import type { LiveDoubtItem } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
@@ -49,10 +50,12 @@ interface ClassroomStudentBarProps {
   teacherMutedLocally?: boolean;
   activeSectionTitle?: string | null;
   audioError?: string | null;
+  syncError?: string | null;
   onToggleRaiseHand?: () => void;
   onToggleMic?: () => void;
   onToggleTeacherMute?: () => void;
   onClearAudioError?: () => void;
+  onClearSyncError?: () => void;
   audioBlocked?: boolean;
   onUnlockAudio?: () => void;
   remoteAudioActive?: boolean;
@@ -100,10 +103,12 @@ export const ClassroomStudentBar = forwardRef<
     teacherMutedLocally = false,
     activeSectionTitle = null,
     audioError = null,
+    syncError = null,
     onToggleRaiseHand,
     onToggleMic,
     onToggleTeacherMute,
     onClearAudioError,
+    onClearSyncError,
     audioBlocked = false,
     onUnlockAudio,
     remoteAudioActive = false,
@@ -136,6 +141,25 @@ export const ClassroomStudentBar = forwardRef<
 
   const answeredDoubtsCount = liveDoubts.filter((d) => d.status === "answered").length;
 
+  // Auto-collapse reply toast into the highlighted Doubts (N) pill after 12s
+  useEffect(() => {
+    if (!latestReplyToast) return;
+    const t = window.setTimeout(() => {
+      setLatestReplyToast((cur) => (cur?.id === latestReplyToast.id ? null : cur));
+    }, 12_000);
+    return () => window.clearTimeout(t);
+  }, [latestReplyToast]);
+
+  const restoreFocusAfterDismiss = useCallback(() => {
+    window.setTimeout(() => {
+      const target =
+        doubtsTriggerBtnRef.current && document.body.contains(doubtsTriggerBtnRef.current)
+          ? doubtsTriggerBtnRef.current
+          : document.getElementById("reader-main");
+      (target as HTMLElement | null)?.focus({ preventScroll: true });
+    }, 0);
+  }, []);
+
   useEffect(() => {
     let newestAnswered: LiveDoubtItem | null = null;
     for (const d of liveDoubts) {
@@ -149,16 +173,20 @@ export const ClassroomStudentBar = forwardRef<
     }
     if (newestAnswered) {
       setLatestReplyToast(newestAnswered);
-      playEarcon("teacherReply");
-      const alertMsg = isHi
-        ? "शिक्षक का उत्तर आया। Alt+R दबाएँ।"
-        : "Teacher replied. Press Alt+R.";
-      announceToScreenReader(alertMsg, "assertive");
-      if (!screenReaderMode && onSpeakText) {
-        onSpeakText(alertMsg);
-      }
+      playAlertClip("live_doubt_reply", lang, {
+        earcon: "teacherReply",
+        screenReaderMode,
+      });
     }
-  }, [isHi, liveDoubts, onSpeakText, screenReaderMode]);
+  }, [lang, liveDoubts, screenReaderMode]);
+
+  const lastNoteSuccessAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (notesSaveResult?.ok && notesSaveResult.at !== lastNoteSuccessAtRef.current) {
+      lastNoteSuccessAtRef.current = notesSaveResult.at;
+      playEarcon("success");
+    }
+  }, [notesSaveResult]);
 
   useEffect(() => {
     const wasOpen = prevDoubtsOpenRef.current;
@@ -279,6 +307,7 @@ export const ClassroomStudentBar = forwardRef<
 
   const handleRepeat = () => {
     onRequestRepeat();
+    playEarcon("success");
     setRepeatSent(true);
     window.setTimeout(() => setRepeatSent(false), 2400);
   };
@@ -357,21 +386,25 @@ export const ClassroomStudentBar = forwardRef<
             <span>{audioStatusLabel}</span>
           </span>
           {activeSectionTitle && (
-            <span className="lms-pill px-2 py-0.5 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] truncate max-w-[190px]">
+            <span className="hidden lg:inline-flex lms-pill px-2 py-0.5 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] truncate max-w-[190px]">
               {activeSectionTitle}
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1 xl:gap-1.5 min-w-0">
           {audioBlocked && onUnlockAudio && (
             <button
               type="button"
               onClick={onUnlockAudio}
-              className="min-h-8 px-3 py-1 rounded border-[1.5px] border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              aria-keyshortcuts="Alt+U"
+              aria-label={isHi ? "शिक्षक ऑडियो चालू करें (Alt+U)" : "Enable Teacher Audio (Alt+U)"}
+              title={isHi ? "शिक्षक ऑडियो चालू करें (Alt+U)" : "Enable Teacher Audio (Alt+U)"}
+              className="min-h-8 px-2 xl:px-3 py-1 rounded border-[1.5px] border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)] text-xs font-bold mono-data hover:opacity-90 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{isHi ? "शिक्षक ऑडियो चालू करें" : "Enable Teacher Audio"}</span>
+              <span className="hidden xl:inline">{isHi ? "शिक्षक ऑडियो चालू करें" : "Enable Teacher Audio"}</span>
+              <span className="xl:hidden">{isHi ? "ऑडियो चालू" : "Enable Audio"}</span>
             </button>
           )}
 
@@ -403,19 +436,21 @@ export const ClassroomStudentBar = forwardRef<
               onClick={onToggleRaiseHand}
               aria-pressed={handRaised}
               aria-keyshortcuts="Alt+H"
+              aria-label={handRaised ? (isHi ? "हाथ नीचे" : "Lower Hand") : isHi ? "हाथ उठाएँ" : "Raise Hand"}
               title={
                 isHi
                   ? "हाथ उठाएँ या नीचे करें (Alt+H)"
                   : "Raise or lower hand (Alt+H)"
               }
-              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              className={`min-h-8 px-2 xl:px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 handRaised
                   ? "border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn-ink)]"
                   : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
               }`}
             >
               <Hand className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{handRaised ? (isHi ? "हाथ नीचे" : "Lower Hand") : isHi ? "हाथ उठाएँ" : "Raise Hand"}</span>
+              <span className="hidden xl:inline">{handRaised ? (isHi ? "हाथ नीचे" : "Lower Hand") : isHi ? "हाथ उठाएँ" : "Raise Hand"}</span>
+              <span className="xl:hidden">{handRaised ? (isHi ? "नीचे" : "Lower") : isHi ? "हाथ" : "Hand"}</span>
             </button>
           )}
 
@@ -520,14 +555,15 @@ export const ClassroomStudentBar = forwardRef<
             <button
               type="button"
               onClick={handleRepeat}
+              aria-keyshortcuts="Alt+P"
               aria-label={
                 repeatSent
                   ? isHi
                     ? "अनुरोध भेजा गया"
                     : "Sent repeat request to teacher"
                   : isHi
-                    ? "दोहराने का अनुरोध शिक्षक को भेजें"
-                    : "Request Repeat from teacher"
+                    ? "दोहराने का अनुरोध शिक्षक को भेजें (Alt+P)"
+                    : "Request Repeat from teacher (Alt+P)"
               }
               className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
@@ -554,12 +590,25 @@ export const ClassroomStudentBar = forwardRef<
               onClick={onToggleAutoRecordNotes}
               aria-pressed={autoRecordNotes}
               aria-keyshortcuts="Alt+N"
+              aria-label={
+                autoRecordNotes
+                  ? isRecordingNotes
+                    ? isHi
+                      ? `रिकॉर्डिंग ${formatRecordingDuration(recordingElapsedSec)} (Alt+N)`
+                      : `REC ${formatRecordingDuration(recordingElapsedSec)} (Alt+N)`
+                    : isHi
+                      ? "रिकॉर्डिंग प्रतीक्षा (Alt+N)"
+                      : "Recording Armed (Alt+N)"
+                  : isHi
+                    ? "ऑटो-रिकॉर्ड नोट्स (Alt+N)"
+                    : "Auto-Record Notes (Alt+N)"
+              }
               title={
                 isHi
                   ? "ऑटो-रिकॉर्ड कक्षा नोट्स चालू/बंद करें (Alt+N)"
                   : "Toggle auto-record class notes (Alt+N)"
               }
-              className={`min-h-8 px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              className={`min-h-8 px-2 xl:px-2.5 py-1 rounded border-[1.5px] text-xs font-bold mono-data inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 autoRecordNotes
                   ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
                   : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
@@ -571,7 +620,7 @@ export const ClassroomStudentBar = forwardRef<
                   className="inline-block w-2 h-2 rounded-full bg-current motion-safe:animate-pulse shrink-0"
                 />
               )}
-              <span>
+              <span className="hidden xl:inline">
                 {autoRecordNotes
                   ? isRecordingNotes
                     ? isHi
@@ -584,6 +633,17 @@ export const ClassroomStudentBar = forwardRef<
                     ? "ऑटो-रिकॉर्ड नोट्स"
                     : "Auto-Record Notes"}
               </span>
+              <span className="xl:hidden">
+                {autoRecordNotes
+                  ? isRecordingNotes
+                    ? formatRecordingDuration(recordingElapsedSec)
+                    : isHi
+                      ? "प्रतीक्षा"
+                      : "Armed"
+                  : isHi
+                    ? "रिकॉर्ड"
+                    : "Record"}
+              </span>
             </button>
           )}
 
@@ -593,14 +653,16 @@ export const ClassroomStudentBar = forwardRef<
               disabled={notesSaving}
               onClick={onSaveNoteNow}
               aria-keyshortcuts="Alt+S"
+              aria-label={notesSaving ? (isHi ? "नोट सहेज रहे हैं" : "Saving note") : isHi ? "नोट सहेजें (Alt+S)" : "Save Note (Alt+S)"}
               title={
                 isHi
                   ? "वर्तमान कक्षा नोट तुरंत सहेजें (Alt+S)"
                   : "Save current class note now (Alt+S)"
               }
-              className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="min-h-8 px-2 xl:px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--bg-subtle)] disabled:opacity-60 whitespace-nowrap shrink-0"
             >
-              {notesSaving ? (isHi ? "सहेज रहे..." : "Saving...") : isHi ? "नोट सहेजें" : "Save Note"}
+              <span className="hidden xl:inline">{notesSaving ? (isHi ? "सहेज रहे..." : "Saving...") : isHi ? "नोट सहेजें" : "Save Note"}</span>
+              <span className="xl:hidden">{notesSaving ? (isHi ? "..." : "...") : isHi ? "सहेजें" : "Save"}</span>
             </button>
           )}
 
@@ -651,15 +713,17 @@ export const ClassroomStudentBar = forwardRef<
             type="button"
             onClick={onLeaveRoom}
             aria-keyshortcuts="Alt+L"
+            aria-label={isHi ? "लाइव कक्षा छोड़ें (Alt+L)" : "Leave Room (Alt+L)"}
             title={
               isHi
                 ? "लाइव कक्षा छोड़ें (Alt+L)"
                 : "Leave live class (Alt+L)"
             }
-            className="min-h-8 px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--danger-bg)] hover:text-[var(--danger-ink)] hover:border-[var(--danger-border)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="min-h-8 px-2 xl:px-2.5 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data hover:bg-[var(--danger-bg)] hover:text-[var(--danger-ink)] hover:border-[var(--danger-border)] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{isHi ? "छोड़ें" : "Leave Room"}</span>
+            <span className="hidden xl:inline">{isHi ? "छोड़ें" : "Leave Room"}</span>
+            <span className="xl:hidden">{isHi ? "छोड़ें" : "Leave"}</span>
           </button>
         </div>
       </div>
@@ -667,23 +731,22 @@ export const ClassroomStudentBar = forwardRef<
       {latestReplyToast && !doubtsOpen && (
         <section
           aria-label={isHi ? "शिक्षक का नया उत्तर" : "New teacher reply"}
-          className="max-w-[1600px] mx-auto mt-1.5 px-3 py-2 lms-surface border-2 border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs flex flex-wrap items-center justify-between gap-2 shadow-md"
+          className="max-w-[1600px] mx-auto mt-1.5 px-3 py-1.5 lms-surface border-2 border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs flex items-center justify-between gap-2 shadow-md"
         >
-          <div className="flex items-start gap-2 min-w-0 flex-1">
-            <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="min-w-0 space-y-0.5">
-              <p className="font-bold text-[var(--accent)]">
-                {isHi ? "शिक्षक ने आपके प्रश्न का उत्तर दिया:" : "Teacher replied to your doubt:"}
-              </p>
-              <p className="text-[var(--ink-secondary)] truncate">{latestReplyToast.question_text}</p>
-              <p className="font-semibold text-[var(--ink-primary)] break-words">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <p className="min-w-0 truncate">
+              <strong className="text-[var(--accent)]">
+                {isHi ? "शिक्षक उत्तर: " : "Reply: "}
+              </strong>
+              <span className="font-semibold text-[var(--ink-primary)]">
                 {latestReplyToast.reply_text?.trim()
                   ? latestReplyToast.reply_text
                   : isHi
                     ? "उत्तरित चिह्नित किया गया।"
                     : "Marked as answered."}
-              </p>
-            </div>
+              </span>
+            </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {latestReplyToast.reply_text?.trim() && onSpeakText && (
@@ -728,8 +791,17 @@ export const ClassroomStudentBar = forwardRef<
       )}
 
       {doubtsOpen && (
-        <div
-          ref={doubtsPanelRef}
+        <section
+          ref={doubtsPanelRef as unknown as React.RefObject<HTMLElement>}
+          aria-label={isHi ? "लाइव प्रश्न व शिक्षक के उत्तर" : "Live Doubts & Teacher Replies"}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setDoubtsOpen(false);
+              playEarcon("toggleOff");
+            }
+          }}
           className="max-w-[1600px] mx-auto mt-2 p-3 lms-card bg-[var(--bg-surface)] space-y-2"
         >
           <div className="flex items-center justify-between gap-2">
@@ -746,7 +818,7 @@ export const ClassroomStudentBar = forwardRef<
                 playEarcon("toggleOff");
               }}
               aria-label={isHi ? "प्रश्न पैनल बंद करें" : "Close live doubts drawer"}
-              className="p-0.5"
+              className="min-w-7 min-h-7 inline-flex items-center justify-center lms-control border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -812,10 +884,31 @@ export const ClassroomStudentBar = forwardRef<
               ))}
             </ul>
           )}
-        </div>
+        </section>
       )}
 
       {/* Dedicated polite live region: announces sync updates ONLY while following */}
+      {syncError && (
+        <div
+          role="alert"
+          className="max-w-[1600px] mx-auto mt-1.5 px-2.5 py-1 lms-surface border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-semibold flex items-center justify-between gap-2"
+        >
+          <span>{syncError}</span>
+          {onClearSyncError && (
+            <button
+              type="button"
+              onClick={() => {
+                onClearSyncError();
+                restoreFocusAfterDismiss();
+              }}
+              aria-label={isHi ? "सिंक त्रुटि बंद करें" : "Dismiss sync error"}
+              className="min-w-7 min-h-7 inline-flex items-center justify-center lms-control border border-[var(--danger-border)] hover:opacity-80 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
       {audioError && (
         <div
           role="alert"
@@ -823,14 +916,22 @@ export const ClassroomStudentBar = forwardRef<
         >
           <span>{audioError}</span>
           {onClearAudioError && (
-            <button type="button" onClick={onClearAudioError} aria-label="Dismiss audio alert" className="p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                onClearAudioError();
+                restoreFocusAfterDismiss();
+              }}
+              aria-label={isHi ? "ऑडियो सूचना बंद करें" : "Dismiss audio alert"}
+              className="min-w-7 min-h-7 inline-flex items-center justify-center lms-control border border-[var(--warn-border)] hover:opacity-80 shrink-0"
+            >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
         </div>
       )}
       <output aria-live="polite" className="sr-only">
-        {notesStatus || (following ? liveAnnouncement : "")}
+        {notesSaveResult ? "" : notesStatus || (following ? liveAnnouncement : "")}
       </output>
     </section>
   );

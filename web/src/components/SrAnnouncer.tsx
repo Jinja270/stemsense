@@ -132,6 +132,11 @@ export function SrAnnouncerProvider({ children }: { children: ReactNode }) {
     priority: "polite",
     at: 0,
   });
+  const recentAnnouncementsRef = useRef<
+    Map<string, { priority: AnnouncePriority; at: number }>
+  >(new Map());
+  const pendingPoliteTextRef = useRef<string>("");
+  const lastPoliteTextRef = useRef<string>("");
 
   const clear = useCallback(() => {
     if (politeTimerRef.current !== null) {
@@ -142,6 +147,8 @@ export function SrAnnouncerProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(assertiveTimerRef.current);
       assertiveTimerRef.current = null;
     }
+    pendingPoliteTextRef.current = "";
+    lastPoliteTextRef.current = "";
     setPoliteText("");
     setAssertiveText("");
   }, []);
@@ -151,15 +158,49 @@ export function SrAnnouncerProvider({ children }: { children: ReactNode }) {
       const cleaned = message.trim();
       if (!cleaned) return;
       const now = Date.now();
-      // Deduplicate identical messages fired within 120ms to avoid double-speaking
+      const DEDUPE_WINDOW_MS = 400;
+
+      // Prune stale entries so the dedupe map stays tiny
+      const recentMap = recentAnnouncementsRef.current;
+      recentMap.forEach((entry, key) => {
+        if (now - entry.at >= 1000) {
+          recentMap.delete(key);
+        }
+      });
+
+      const prev = recentMap.get(cleaned);
+      if (prev && now - prev.at < DEDUPE_WINDOW_MS) {
+        if (priority === "polite") {
+          // Suppress identical polite duplicates after either polite or assertive within 400ms
+          return;
+        }
+        if (prev.priority === "assertive") {
+          // Suppress identical assertive duplicates within 400ms
+          return;
+        }
+        // Assertive superseding an identical polite call within 400ms:
+        // suppress the polite duplicate and keep assertive.
+        if (pendingPoliteTextRef.current === cleaned && politeTimerRef.current !== null) {
+          window.clearTimeout(politeTimerRef.current);
+          politeTimerRef.current = null;
+          pendingPoliteTextRef.current = "";
+        }
+        if (lastPoliteTextRef.current === cleaned) {
+          lastPoliteTextRef.current = "";
+          setPoliteText("");
+        }
+      }
+
       if (
         lastSpokenRef.current.text === cleaned &&
-        lastSpokenRef.current.priority === priority &&
-        now - lastSpokenRef.current.at < 120
+        now - lastSpokenRef.current.at < DEDUPE_WINDOW_MS &&
+        (priority === "polite" || lastSpokenRef.current.priority === "assertive")
       ) {
         return;
       }
+
       lastSpokenRef.current = { text: cleaned, priority, at: now };
+      recentMap.set(cleaned, { priority, at: now });
 
       if (priority === "assertive") {
         if (assertiveTimerRef.current !== null) {
@@ -177,9 +218,12 @@ export function SrAnnouncerProvider({ children }: { children: ReactNode }) {
           window.clearTimeout(politeTimerRef.current);
           politeTimerRef.current = null;
         }
+        pendingPoliteTextRef.current = cleaned;
         setPoliteText("");
         politeTimerRef.current = window.setTimeout(() => {
           politeTimerRef.current = null;
+          pendingPoliteTextRef.current = "";
+          lastPoliteTextRef.current = cleaned;
           setPoliteText(cleaned);
         }, 40);
       }

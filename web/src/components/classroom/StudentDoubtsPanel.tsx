@@ -3,6 +3,7 @@
 import { MessageSquare, Plus, RefreshCw, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { playEarcon } from "@/lib/audioCues";
 import {
   type DoubtRecord,
   LmsApiError,
@@ -40,6 +41,30 @@ export function StudentDoubtsPanel({
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const spokenReplyKeysRef = useRef<Set<string>>(new Set());
+  const listRef = useRef<HTMLUListElement | null>(null);
+
+  const handleListKeyDown = useCallback((e: React.KeyboardEvent<HTMLUListElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    const list = listRef.current;
+    if (!list) return;
+    const items = Array.from(list.querySelectorAll<HTMLLIElement>(":scope > li"));
+    if (items.length === 0) return;
+    const curLi = target?.closest("li");
+    const curIdx = curLi ? items.indexOf(curLi) : -1;
+    let nextIdx = curIdx;
+    if (e.key === "ArrowDown") nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % items.length;
+    else if (e.key === "ArrowUp") nextIdx = curIdx <= 0 ? items.length - 1 : curIdx - 1;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = items.length - 1;
+    const targetEl = items[nextIdx]?.querySelector<HTMLElement>("button:not([disabled]), audio, a[href]");
+    if (targetEl) {
+      e.preventDefault();
+      targetEl.focus();
+    }
+  }, []);
   const studentId = getOrCreateClientUuid();
 
   const loadDoubts = useCallback(async (silent = false) => {
@@ -109,6 +134,7 @@ export function StudentDoubtsPanel({
           : `Synced ${res.syncedCount} pending doubt${res.syncedCount === 1 ? "" : "s"}.`,
         "polite"
       );
+      playEarcon("success");
     } finally {
       setSyncing(false);
     }
@@ -151,7 +177,10 @@ export function StudentDoubtsPanel({
             <input
               type="checkbox"
               checked={autoSpeakReplies}
-              onChange={(e) => setAutoSpeakReplies(e.target.checked)}
+              onChange={(e) => {
+                setAutoSpeakReplies(e.target.checked);
+                playEarcon("tick");
+              }}
               className="w-3.5 h-3.5 accent-[var(--accent)]"
             />
             <span>{isHi ? "नए उत्तर स्वतः सुनें" : "Auto-Speak New Replies"}</span>
@@ -220,7 +249,12 @@ export function StudentDoubtsPanel({
             : "No doubts submitted yet. Ask a typed or voice question anytime."}
         </p>
       ) : (
-        <ul className="space-y-3">
+        <ul
+          ref={listRef}
+          onKeyDown={handleListKeyDown}
+          aria-label={isHi ? "प्रश्नों की सूची" : "Doubts list"}
+          className="space-y-3"
+        >
           {doubts.map((d) => {
             const qAudio = resolveDoubtAudioUrl(d.question_audio_url, serverBaseUrl, studentId);
             const rAudio = resolveDoubtAudioUrl(d.reply_audio_url, serverBaseUrl, studentId);
@@ -235,7 +269,14 @@ export function StudentDoubtsPanel({
                     {d.status === "answered" ? (isHi ? "उत्तरित" : "Answered") : isHi ? "खुला" : "Open"}
                   </span>
                 </div>
-                {qAudio && <audio controls src={qAudio} className="w-full h-9" />}
+                {qAudio && (
+                  <audio
+                    controls
+                    src={qAudio}
+                    aria-label={isHi ? "आपके प्रश्न की ऑडियो रिकॉर्डिंग" : "Audio recording of your question"}
+                    className="w-full h-9"
+                  />
+                )}
                 {d.status === "answered" && (d.reply_text || rAudio) && (
                   <div className="p-3 lms-surface border border-[var(--accent)] bg-[var(--accent-soft)] space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -254,7 +295,14 @@ export function StudentDoubtsPanel({
                       )}
                     </div>
                     {d.reply_text && <p className="text-xs leading-relaxed">{d.reply_text}</p>}
-                    {rAudio && <audio controls src={rAudio} className="w-full h-9" />}
+                    {rAudio && (
+                      <audio
+                        controls
+                        src={rAudio}
+                        aria-label={isHi ? "शिक्षक के उत्तर की ऑडियो रिकॉर्डिंग" : "Audio recording of teacher's reply"}
+                        className="w-full h-9"
+                      />
+                    )}
                   </div>
                 )}
               </li>

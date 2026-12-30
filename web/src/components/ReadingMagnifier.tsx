@@ -3,6 +3,7 @@
 import { Minus, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MathView } from "@/components/MathView";
+import { playEarcon } from "@/lib/audioCues";
 import { tokenizeForHighlight } from "@/lib/readingOrder";
 import type { LensStyle } from "@/lib/visionProfiles";
 import type { LanguageCode } from "@/types/stemsense";
@@ -180,6 +181,10 @@ export function ReadingMagnifier({
 }: ReadingMagnifierProps) {
   const [zoomIdx, setZoomIdx] = useState(1); // default 2.0x HD
   const [mode, setMode] = useState<"text" | "image" | "parked">("parked");
+  const [magStatus, setMagStatus] = useState("");
+  const prevZoomIdxRef = useRef(zoomIdx);
+  const prevLensStyleRef = useRef(lensStyle);
+  const panAnnounceAtRef = useRef(0);
   const [positioned, setPositioned] = useState(false);
 
   const glassRef = useRef<HTMLDivElement | null>(null);
@@ -191,6 +196,38 @@ export function ReadingMagnifier({
   const lastPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const zoom: MagLevel = MAG_LEVELS[zoomIdx];
+
+  useEffect(() => {
+    if (!open) return;
+    if (prevZoomIdxRef.current !== zoomIdx) {
+      prevZoomIdxRef.current = zoomIdx;
+      playEarcon("tick");
+      setMagStatus(
+        lang === "hi"
+          ? `मैग्निफायर ज़ूम ${zoom.toFixed(1)} गुना`
+          : `Magnifier zoom ${zoom.toFixed(1)}x`
+      );
+    }
+  }, [open, zoomIdx, zoom, lang]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (prevLensStyleRef.current !== lensStyle) {
+      prevLensStyleRef.current = lensStyle;
+      if (lensStyle !== "off") {
+        playEarcon("tick");
+        setMagStatus(
+          lensStyle === "band"
+            ? lang === "hi"
+              ? "स्थिर पठन पट्टी चालू"
+              : "Steady reading band mode"
+            : lang === "hi"
+              ? "मैग्निफाइंग ग्लास चालू"
+              : "Magnifying glass mode"
+        );
+      }
+    }
+  }, [open, lensStyle, lang]);
 
   const moveGlassTo = (centerX: number, centerY: number, clampFullFrame = false) => {
     const el = glassRef.current;
@@ -397,6 +434,17 @@ export function ReadingMagnifier({
         Math.max(GLASS_HALF, Math.min(window.innerWidth - GLASS_HALF, curX + dx)),
         Math.max(GLASS_HALF, Math.min(window.innerHeight - GLASS_HALF, curY + dy))
       );
+      const now = performance.now();
+      if (now - panAnnounceAtRef.current >= 350) {
+        panAnnounceAtRef.current = now;
+        playEarcon("tick");
+        const dir =
+          dx < 0 ? (lang === "hi" ? "बाएँ" : "left")
+          : dx > 0 ? (lang === "hi" ? "दाएँ" : "right")
+          : dy < 0 ? (lang === "hi" ? "ऊपर" : "up")
+          : lang === "hi" ? "नीचे" : "down";
+        setMagStatus(lang === "hi" ? `लेंस ${dir} सरकाया` : `Lens panned ${dir}`);
+      }
     };
 
     window.addEventListener("mousemove", onMove, { passive: true });
@@ -442,6 +490,9 @@ export function ReadingMagnifier({
         aria-label={lang === "hi" ? "स्थिर बड़ा प्रिंट पठन पट्टी" : "Stationary large-print reading band"}
         className="shrink-0 w-full border-t-[3px] border-[var(--accent)] bg-[var(--bg-surface)] px-4 sm:px-6 py-2.5 z-40"
       >
+        <output aria-live="polite" aria-atomic="true" className="sr-only">
+          {magStatus}
+        </output>
         <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1 overflow-hidden">
             {lensSlice.active ? (
@@ -521,6 +572,9 @@ export function ReadingMagnifier({
         aria-label={lang === "hi" ? "मैग्निफायर नियंत्रण" : "Magnifying glass controls"}
         className="fixed top-[68px] right-4 z-[95] flex items-center gap-1 border-2 border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 py-1 text-[var(--ink-primary)]"
       >
+        <output aria-live="polite" aria-atomic="true" className="sr-only">
+          {magStatus}
+        </output>
         {onChangeLensStyle && (
           <button
             type="button"

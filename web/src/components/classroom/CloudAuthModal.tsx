@@ -16,6 +16,47 @@ import {
 import { isSupabaseConfigured, subscribeSupabaseConfig } from "@/lib/supabaseClient";
 import type { LanguageCode } from "@/types/stemsense";
 
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const selector = [
+    "a[href]",
+    "button:not([disabled])",
+    "textarea:not([disabled])",
+    "input:not([disabled])",
+    "select:not([disabled])",
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(",");
+
+  return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+    if (el.hasAttribute("disabled") || el.getAttribute("aria-hidden") === "true") {
+      return false;
+    }
+    return el.getClientRects().length > 0;
+  });
+}
+
+function trapTabKey(e: React.KeyboardEvent, container: HTMLElement | null): void {
+  if (e.key !== "Tab" || !container) return;
+  const focusable = getFocusableElements(container);
+  if (focusable.length === 0) {
+    e.preventDefault();
+    container.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+
+  if (e.shiftKey) {
+    if (!active || active === first || !container.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (!active || active === last || !container.contains(active)) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 interface CloudAuthButtonProps {
   defaultRole: "teacher" | "student";
   lang: LanguageCode;
@@ -51,7 +92,11 @@ export function CloudAuthButton({
   }, [defaultRole]);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   const refreshState = useCallback(async () => {
     setPendingCount(getPendingCloudSyncCount());
@@ -97,16 +142,65 @@ export function CloudAuthButton({
     };
   }, [configured, refreshState]);
 
+  const restoreOpenerFocus = useCallback(() => {
+    const prev = previousFocusRef.current || triggerBtnRef.current;
+    previousFocusRef.current = null;
+    if (prev && typeof prev.focus === "function" && prev !== document.body) {
+      window.setTimeout(() => {
+        if (document.body.contains(prev)) {
+          prev.focus();
+        } else if (triggerBtnRef.current && document.body.contains(triggerBtnRef.current)) {
+          triggerBtnRef.current.focus();
+        }
+      }, 0);
+    }
+  }, []);
+
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
     if (modalOpen) {
+      if (!wasOpenRef.current) {
+        previousFocusRef.current =
+          document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? document.activeElement
+            : triggerBtnRef.current;
+        wasOpenRef.current = true;
+      }
       if (!dlg.open) dlg.showModal();
-      window.setTimeout(() => emailInputRef.current?.focus(), 20);
-    } else if (dlg.open) {
+      const timer = window.setTimeout(() => {
+        if (!profile && emailInputRef.current) {
+          emailInputRef.current.focus();
+        } else {
+          headingRef.current?.focus();
+        }
+      }, 20);
+      return () => window.clearTimeout(timer);
+    }
+    if (dlg.open) {
       dlg.close();
     }
-  }, [modalOpen]);
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      restoreOpenerFocus();
+    }
+  }, [modalOpen, profile, restoreOpenerFocus]);
+
+  // Ensure focus is restored if unmounted while open (e.g. view switch after sign-in/out)
+  useEffect(() => {
+    return () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        const prev = previousFocusRef.current;
+        previousFocusRef.current = null;
+        if (prev && typeof prev.focus === "function" && prev !== document.body) {
+          window.setTimeout(() => {
+            if (document.body.contains(prev)) prev.focus();
+          }, 0);
+        }
+      }
+    };
+  }, []);
 
   const handleSyncNow = async () => {
     setSyncing(true);
@@ -278,6 +372,7 @@ export function CloudAuthButton({
   return (
     <>
       <button
+        ref={triggerBtnRef}
         type="button"
         title={
           profile
@@ -346,12 +441,28 @@ export function CloudAuthButton({
           e.preventDefault();
           setModalOpen(false);
         }}
+        onKeyDown={(e) => {
+          if (e.key === "Tab") {
+            trapTabKey(e, dialogRef.current);
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setModalOpen(false);
+          }
+        }}
         className="m-auto w-[min(94vw,440px)] p-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xl backdrop:bg-black/60"
       >
         <div className="p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 id="cloud-auth-title" className="text-lg font-extrabold">
+              <h2
+                ref={headingRef}
+                tabIndex={-1}
+                id="cloud-auth-title"
+                className="text-lg font-extrabold outline-none focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+              >
                 {profile
                   ? isHi
                     ? "आपका खाता"

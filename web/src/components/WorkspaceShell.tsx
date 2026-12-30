@@ -75,6 +75,8 @@ import { useEdition } from "@/lib/useEdition";
 import { openLibraryPdfSession } from "@/lib/parityClient";
 import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
 import { TextbookPageView } from "@/components/TextbookPageView";
+import { playAlertClip } from "@/lib/alertAudio";
+import { registerCloudSyncAlertContext } from "@/lib/cloudSync";
 import {
   playEarcon,
   playTourStepSpatialCue,
@@ -1526,6 +1528,7 @@ export function WorkspaceShell() {
         onFallback: () => {
           if (requestId !== playRequestIdRef.current) return;
           setAudioMode("browser");
+          playEarcon("tick");
           setStatusMessage(buildFallbackStatusMessage(curLang));
         },
         onEnd: () => {
@@ -1779,6 +1782,7 @@ export function WorkspaceShell() {
                 if (requestId !== playRequestIdRef.current) return;
                 activeMode = "browser";
                 setAudioMode("browser");
+                playEarcon("tick");
                 setStatusMessage(buildFallbackStatusMessage(curLang));
               },
               onHighlight: (hl) => {
@@ -1842,18 +1846,30 @@ export function WorkspaceShell() {
 
                 triggerPageComplete(requestId);
               },
-              onError: (err) => {
+              onError: (err, code) => {
                 if (requestId !== playRequestIdRef.current) return;
                 setIsSynthesizing(false);
                 setIsPlaying(false);
-                setStatusMessage(
-                  friendlyErrorText(
-                    err,
-                    "Audio playback failed. Press 2 to try again.",
-                    "ऑडियो चलाने में समस्या हुई। पुनः प्रयास के लिए 2 दबाएँ।",
-                    curLang
-                  )
+                const msg = friendlyErrorText(
+                  err,
+                  "Audio playback failed. Press 2 to try again.",
+                  "ऑडियो चलाने में समस्या हुई। पुनः प्रयास के लिए 2 दबाएँ।",
+                  curLang
                 );
+                setStatusMessage(msg);
+                if (code === "autoplay_blocked") {
+                  playAlertClip("tts_autoplay_blocked", curLang, {
+                    earcon: "error",
+                    srText: msg,
+                    screenReaderMode: screenReaderModeRef.current,
+                  });
+                } else if (code === "unavailable") {
+                  playAlertClip("tts_unavailable", curLang, {
+                    earcon: "error",
+                    srText: msg,
+                    screenReaderMode: screenReaderModeRef.current,
+                  });
+                }
               },
             }
           );
@@ -1885,6 +1901,7 @@ export function WorkspaceShell() {
               onFallback: () => {
                 if (requestId !== playRequestIdRef.current) return;
                 setAudioMode("browser");
+                playEarcon("tick");
                 setStatusMessage(buildFallbackStatusMessage(curLang));
               },
               onEnd: () => {
@@ -2036,6 +2053,7 @@ export function WorkspaceShell() {
           onFallback: () => {
             if (requestId !== playRequestIdRef.current) return;
             setAudioMode("browser");
+            playEarcon("tick");
             setStatusMessage(buildFallbackStatusMessage(curLang));
           },
           onHighlight: (hl) => {
@@ -2091,6 +2109,7 @@ export function WorkspaceShell() {
                   onFallback: () => {
                     if (requestId !== playRequestIdRef.current) return;
                     setAudioMode("browser");
+                    playEarcon("tick");
                     setStatusMessage(buildFallbackStatusMessage(curLang));
                   },
                   onEnd: () => {
@@ -2113,21 +2132,33 @@ export function WorkspaceShell() {
             setActiveWordIndex(-1);
             setActiveSentenceIndex(-1);
           },
-          onError: (err) => {
+          onError: (err, code) => {
             if (requestId !== playRequestIdRef.current) return;
             setIsSynthesizing(false);
             setIsPlaying(false);
             setIsSpeakingNode(false);
             setActiveWordIndex(-1);
             setActiveSentenceIndex(-1);
-            setStatusMessage(
-              friendlyErrorText(
-                err,
-                "Could not play this step. Press 2 to try again.",
-                "यह चरण नहीं चल सका। पुनः प्रयास के लिए 2 दबाएँ।",
-                curLang
-              )
+            const msg = friendlyErrorText(
+              err,
+              "Could not play this step. Press 2 to try again.",
+              "यह चरण नहीं चल सका। पुनः प्रयास के लिए 2 दबाएँ।",
+              curLang
             );
+            setStatusMessage(msg);
+            if (code === "autoplay_blocked") {
+              playAlertClip("tts_autoplay_blocked", curLang, {
+                earcon: "error",
+                srText: msg,
+                screenReaderMode: screenReaderModeRef.current,
+              });
+            } else if (code === "unavailable") {
+              playAlertClip("tts_unavailable", curLang, {
+                earcon: "error",
+                srText: msg,
+                screenReaderMode: screenReaderModeRef.current,
+              });
+            }
           },
         }
       );
@@ -2214,6 +2245,7 @@ export function WorkspaceShell() {
         onFallback: () => {
           if (requestId !== playRequestIdRef.current) return;
           setAudioMode("browser");
+          playEarcon("tick");
           setStatusMessage(buildFallbackStatusMessage(curLang));
         },
         onEnd: () => {
@@ -2798,6 +2830,7 @@ export function WorkspaceShell() {
         onFallback: () => {
           if (requestId !== playRequestIdRef.current) return;
           setAudioMode("browser");
+          playEarcon("tick");
           setStatusMessage(buildFallbackStatusMessage(curLang));
         },
         onEnd: () => {
@@ -3041,10 +3074,261 @@ export function WorkspaceShell() {
       case "toggle_sr_mode":
         acts.toggleScreenReaderMode();
         break;
+      case "set_profile":
+        applyVisionProfile(cmd.profile);
+        playEarcon("toggleOn");
+        break;
       case "cycle_profile":
         acts.cycleQuickVisionProfile();
         break;
+      case "enable_audio":
+        if (acts.isInLiveRoom()) {
+          void classroomAudio.unlockAudio();
+          playEarcon("success");
+        } else {
+          playAlertClip("not_in_live_class", langRef.current, {
+            earcon: "error",
+            screenReaderMode: screenReaderModeRef.current,
+          });
+        }
+        break;
+      case "open_auth": {
+        const authBtn = document.querySelector<HTMLButtonElement>("[data-cloud-auth-btn], button[aria-label*='Sign in' i], button[aria-label*='Account' i]");
+        if (authBtn) {
+          authBtn.click();
+        } else {
+          acts.goToStudentHome();
+        }
+        break;
+      }
+      case "dismiss_notice":
+        if (acts.isInLiveRoom()) {
+          classroomBarRef.current?.dismissReplyBanner();
+        }
+        break;
+      case "sonify":
+        handleSonifyActive();
+        break;
+      case "sonify_speed":
+        handleCycleRate();
+        break;
+      case "math_tree":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+        } else {
+          jumpToBlockType("equation");
+          setInspectorFocusTrigger((v) => v + 1);
+        }
+        break;
+      case "dictionary":
+        void handleDictionaryLookup();
+        break;
+      case "toggle_ruler":
+        setReadingRuler((v) => !v);
+        playEarcon("tick");
+        break;
+      case "study_tools":
+        handleOpenStudyTools("bookmarks");
+        break;
+      case "open_parity":
+        captureFocus();
+        setParityTab("search");
+        setParityOpen(true);
+        break;
+      case "next_equation":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+        } else {
+          jumpToBlockType("equation");
+        }
+        break;
+      case "next_table":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+        } else {
+          jumpToBlockType("table");
+        }
+        break;
+      case "toggle_tutor_mode":
+        handleToggleNarrationMode();
+        break;
+      case "faster_speed": {
+        const rates: SpeechRate[] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+        const idx = rates.indexOf(rateRef.current);
+        const next = rates[Math.min(rates.length - 1, idx + 1)];
+        rateRef.current = next;
+        setRate(next);
+        controllerRef.current?.setPlaybackRate(next);
+        playEarcon("tick");
+        setStatusMessage(langRef.current === "hi" ? `वाचन गति: ${next} गुना।` : `Speech speed: ${next}x.`);
+        break;
+      }
+      case "slower_speed": {
+        const rates: SpeechRate[] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+        const idx = rates.indexOf(rateRef.current);
+        const next = rates[Math.max(0, idx - 1)];
+        rateRef.current = next;
+        setRate(next);
+        controllerRef.current?.setPlaybackRate(next);
+        playEarcon("tick");
+        setStatusMessage(langRef.current === "hi" ? `वाचन गति: ${next} गुना।` : `Speech speed: ${next}x.`);
+        break;
+      }
+      case "cycle_rate":
+        handleCycleRate();
+        break;
+      case "cycle_voice":
+        handleCycleVoice();
+        break;
+      case "toggle_magnifier":
+        handleToggleMagnifier();
+        break;
+      case "reading_view":
+        setViewMode("reading");
+        playEarcon("tick");
+        break;
+      case "original_view":
+        setViewMode("original");
+        playEarcon("tick");
+        break;
+      case "toggle_earcons":
+        handleToggleEarcons();
+        break;
+      case "toggle_number_shortcuts":
+        handleToggleNumberShortcuts();
+        break;
+      case "invert_colors":
+        updateVisionSetting({ invertDiagrams: !visionSettingsRef.current.invertDiagrams });
+        playEarcon("tick");
+        break;
+      case "toggle_table_view": {
+        const tblBtn = document.querySelector<HTMLButtonElement>("button[aria-label*='table view' i], button[aria-label*='grid view' i], button[aria-label*='तालिका दृश्य' i]");
+        if (tblBtn) {
+          tblBtn.click();
+          playEarcon("tick");
+        } else if (appScreenRef.current === "reader") {
+          jumpToBlockType("table");
+        } else {
+          playEarcon("error");
+        }
+        break;
+      }
+      case "start_tour": {
+        const blk = inspectedBlock ?? blocksRef.current[activeBlockIndexRef.current];
+        if (blk && appScreenRef.current === "reader") {
+          playTourStepRef.current(blk, 0, true);
+        } else {
+          playEarcon("error");
+        }
+        break;
+      }
+      case "export_brf":
+        if (currentPage) {
+          downloadBrailleBrf(docRef.current, currentPage, langRef.current, tutorNotesRef.current);
+          playEarcon("success");
+        } else {
+          playEarcon("error");
+        }
+        break;
+      case "export_svg": {
+        const target =
+          inspectedBlock && inspectedBlock.block_type === "diagram"
+            ? inspectedBlock
+            : blocksRef.current.find((b) => b.block_type === "diagram") ?? null;
+        if (target) {
+          downloadTactileDiagramSvg(target, langRef.current);
+          playEarcon("success");
+        } else {
+          playEarcon("error");
+        }
+        break;
+      }
+      case "export_mp3":
+        void handleExportPageMp3();
+        break;
+      case "export_pack":
+        if (currentPage) {
+          downloadOfflineStudyPackHtml(docRef.current, currentPage, langRef.current, tutorNotesRef.current);
+          playEarcon("success");
+        } else {
+          playEarcon("error");
+        }
+        break;
+      case "toggle_auto_join": {
+        const cb = document.getElementById("student-auto-join-live") as HTMLInputElement | null;
+        if (cb) cb.click();
+        break;
+      }
+      case "sync_doubts":
+        acts.toggleDoubts();
+        break;
+      case "toggle_auto_speak": {
+        const cb = document.querySelector<HTMLInputElement>("input[type='checkbox']");
+        if (cb && acts.isStudentHome()) cb.click();
+        break;
+      }
+      case "upload_file": {
+        const fileBtn = document.querySelector<HTMLButtonElement>("[aria-label*='Upload' i], [aria-label*='Import' i]");
+        if (fileBtn) fileBtn.click();
+        break;
+      }
+      case "voice_search": {
+        const micBtn = document.querySelector<HTMLButtonElement>("[aria-label*='Voice search' i], [aria-label*='Mic (M)' i]");
+        if (micBtn) micBtn.click();
+        break;
+      }
+      case "quiz_option": {
+        const dialog = document.querySelector("[role='dialog']");
+        const k = String(cmd.option);
+        if (dialog) {
+          dialog.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: `Digit${k}`, bubbles: true }));
+        }
+        break;
+      }
+      case "quiz_repeat": {
+        const dialog = document.querySelector("[role='dialog']");
+        if (dialog) {
+          dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR", bubbles: true }));
+        }
+        break;
+      }
+      case "quiz_next": {
+        const dialog = document.querySelector("[role='dialog']");
+        if (dialog) {
+          dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }));
+        }
+        break;
+      }
+      case "set_lang":
+        setStudyLang(cmd.lang);
+        if (cmd.lang === "hi" || cmd.lang === "en") {
+          handleLanguageChange(cmd.lang);
+        } else {
+          playEarcon("tick");
+          setStatusMessage(`Study language set to ${cmd.lang.toUpperCase()}.`);
+        }
+        break;
       case "play_pause":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+          break;
+        }
         if (pausedAtDiagramRef.current) handleContinueAfterDiagram();
         else handleTogglePlay();
         break;
@@ -3052,15 +3336,47 @@ export function WorkspaceShell() {
         stopPlayback(false);
         break;
       case "next":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+          break;
+        }
         handleNextBlock();
         break;
       case "prev":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+          break;
+        }
         handlePrevBlock();
         break;
       case "repeat":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+          break;
+        }
         handleRepeatBlock();
         break;
       case "next_diagram":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+          break;
+        }
         jumpToBlockType("diagram");
         break;
       case "next_page":
@@ -3070,14 +3386,22 @@ export function WorkspaceShell() {
         handleTurnPage(-1);
         break;
       case "jump_page":
-        if (bookSessionRef.current) {
-          void loadBookPage(
-            bookSessionRef.current.sessionId,
-            bookSessionRef.current.filename,
-            bookSessionRef.current.totalPages,
-            cmd.page
+        if (appScreenRef.current !== "reader" || !bookSessionRef.current) {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi"
+              ? "इस दस्तावेज़ में पृष्ठ बदलना उपलब्ध नहीं है।"
+              : "Page jump is unavailable right now.",
+            "polite"
           );
+          break;
         }
+        void loadBookPage(
+          bookSessionRef.current.sessionId,
+          bookSessionRef.current.filename,
+          bookSessionRef.current.totalPages,
+          cmd.page
+        );
         break;
       case "lang_hi":
         handleLanguageChange("hi");
@@ -3105,6 +3429,14 @@ export function WorkspaceShell() {
         }
         break;
       case "bookmark":
+        if (appScreenRef.current !== "reader") {
+          playEarcon("error");
+          announceToScreenReader(
+            langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+            "polite"
+          );
+          break;
+        }
         handleQuickBookmark("");
         break;
       case "help":
@@ -3143,7 +3475,27 @@ export function WorkspaceShell() {
         );
         dispatchVoiceActionRef.current(action);
       },
-      (errMsg) => setStatusMessage(errMsg)
+      {
+        onError: (err) => {
+          if (err === "not-allowed" || err === "service-not-allowed") {
+            playAlertClip("mic_blocked", langRef.current, {
+              earcon: "error",
+              screenReaderMode: screenReaderModeRef.current,
+            });
+          } else if (err && err !== "no-speech" && err !== "aborted") {
+            playAlertClip("voice_cmd_error", langRef.current, {
+              earcon: "error",
+              srText: err,
+              screenReaderMode: screenReaderModeRef.current,
+            });
+          }
+        },
+        onStatus: (errMsg) => {
+          if (errMsg && errMsg !== "listening" && errMsg !== "paused" && errMsg !== "stopped") {
+            setStatusMessage(errMsg);
+          }
+        },
+      }
     );
     voiceListenerRef.current = listener;
     listener.start();
@@ -3990,12 +4342,28 @@ export function WorkspaceShell() {
   );
 
   const openAskDialog = useCallback(() => {
+    if (appScreenRef.current !== "reader") {
+      playEarcon("error");
+      announceToScreenReader(
+        langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+        "polite"
+      );
+      return;
+    }
     captureFocus();
     stopPlayback(true, true);
     setAskOpen(true);
   }, [captureFocus, stopPlayback]);
 
   const openQuizDialog = useCallback(() => {
+    if (appScreenRef.current !== "reader") {
+      playEarcon("error");
+      announceToScreenReader(
+        langRef.current === "hi" ? "पहले कोई पुस्तक पृष्ठ खोलें।" : "Open a book page first.",
+        "polite"
+      );
+      return;
+    }
     captureFocus();
     stopPlayback(true, true);
     setQuizOpen(true);
@@ -5400,7 +5768,11 @@ export function WorkspaceShell() {
           : "Class has ended. Saving your class notes and recording...";
         setClassEndingState("saving");
         setStatusMessage(savingMsg);
-        announceToScreenReader(savingMsg, "assertive");
+        playAlertClip("class_ended", langRef.current, {
+          earcon: "pageEnd",
+          srText: savingMsg,
+          screenReaderMode: screenReaderModeRef.current,
+        });
 
         const startedAt = Date.now();
         const rec = notesRecorderRef.current;
@@ -5516,6 +5888,7 @@ export function WorkspaceShell() {
               blocks: merged,
             },
           ].sort((a, b) => a.page_number - b.page_number);
+          playEarcon("pageLoaded");
           return {
             ...prev,
             page_count: Math.max(prev.page_count, nextPages.length, snapshot.page_number),
@@ -5523,7 +5896,11 @@ export function WorkspaceShell() {
           };
         }
         const page = prev.pages[idx];
+        const hadNoBlocks = page.blocks.length === 0;
         const merged = mergeSyncedPageBlocks(page.blocks, snapshot.blocks, snapshot.page_number);
+        if (hadNoBlocks && merged.length > 0 && prev.session_id.startsWith("synced:")) {
+          playEarcon("pageLoaded");
+        }
         const nextPages = prev.pages.slice();
         nextPages[idx] = { ...page, blocks: merged };
         return { ...prev, pages: nextPages };
@@ -5536,6 +5913,7 @@ export function WorkspaceShell() {
   const classroom = useClassroomSync({
     lang,
     studyLang,
+    screenReaderMode: visionSettings.screenReaderMode,
     pageContext,
     hasReadablePage: appScreen === "reader" && blocks.length > 0,
     teacherSnapshot,
@@ -5861,6 +6239,7 @@ export function WorkspaceShell() {
     myPeerId: classroom.myPeerId,
     participants: classroom.participants,
     lang,
+    screenReaderMode: visionSettings.screenReaderMode,
     sendSignal: classroom.sendSignalMessage,
     subscribeSignal: classroom.subscribeSignal,
   });
@@ -5877,6 +6256,7 @@ export function WorkspaceShell() {
     activeSectionTitle: classroom.activeSectionTitle,
     textbookContext: pageContext,
     lang,
+    screenReaderMode: visionSettings.screenReaderMode,
   });
   notesRecorderRef.current = notesRecorder;
 
@@ -5904,50 +6284,16 @@ export function WorkspaceShell() {
     appScreen === "library";
   isStudentHomeActiveRef.current = isStudentHomeActive;
 
-  const notifyAsyncTeacherAlert = useCallback(
-    (earcon: "classLive" | "teacherReply" | "quizAlert", msg: string) => {
-      playEarcon(earcon);
-      announceToScreenReader(msg, "assertive");
-      if (!screenReaderModeRef.current) {
-        speakAnnouncement(msg, true);
-      }
-    },
-    [speakAnnouncement]
-  );
-
-  // Pre-warm the 3 short live-room alert clips so teacher reply / quiz / mic alerts speak instantaneously.
+  // Keep cloudSync drop alerts aligned with live language & SR-First mode
   useEffect(() => {
-    if (!isAnyStudentLiveRoom || visionSettings.screenReaderMode) return;
-    const isHi = lang === "hi";
-    const clips = isHi
-      ? [
-          "शिक्षक का उत्तर आया। Alt+R दबाएँ।",
-          "क्विज़ शुरू हुआ। Alt+Q दबाएँ।",
-          "माइक तैयार है। Alt+M दबाएँ।",
-        ]
-      : [
-          "Teacher replied. Press Alt+R.",
-          "Quiz started. Press Alt+Q.",
-          "Mic ready. Press Alt+M.",
-        ];
-    const abort = new AbortController();
-    void (async () => {
-      for (const text of clips) {
-        if (abort.signal.aborted || screenReaderModeRef.current || isPlayingRef.current) return;
-        await prefetchSpeech({
-          text,
-          lang,
-          voice: selectedVoice,
-          rate,
-          skipTimestamps: true,
-          signal: abort.signal,
-        });
-      }
-    })();
-    return () => abort.abort();
-  }, [isAnyStudentLiveRoom, lang, rate, selectedVoice, visionSettings.screenReaderMode]);
+    registerCloudSyncAlertContext(() => ({
+      lang: langRef.current,
+      screenReaderMode: screenReaderModeRef.current,
+    }));
+    return () => registerCloudSyncAlertContext(null);
+  }, []);
 
-  // Async Teacher Event #3: Live quiz pushed (chime + <= 5 words max)
+  // Async Teacher Event #3: Live quiz pushed (pre-baked non-interrupting clip)
   useEffect(() => {
     if (!isAnyStudentLiveRoom) {
       prevPushedQuizIdRef.current = null;
@@ -5955,17 +6301,15 @@ export function WorkspaceShell() {
     }
     const nextQuizId = classroom.activePushedQuiz?.id ?? null;
     if (nextQuizId && prevPushedQuizIdRef.current !== nextQuizId) {
-      notifyAsyncTeacherAlert(
-        "quizAlert",
-        langRef.current === "hi"
-          ? "क्विज़ शुरू हुआ। Alt+Q दबाएँ।"
-          : "Quiz started. Press Alt+Q."
-      );
+      playAlertClip("live_quiz_pushed", langRef.current, {
+        earcon: "quizAlert",
+        screenReaderMode: screenReaderModeRef.current,
+      });
     }
     prevPushedQuizIdRef.current = nextQuizId;
-  }, [classroom.activePushedQuiz, isAnyStudentLiveRoom, notifyAsyncTeacherAlert]);
+  }, [classroom.activePushedQuiz, isAnyStudentLiveRoom]);
 
-  // Async Teacher Event #4: Teacher unlocks student mic (chime + <= 5 words max)
+  // Async Teacher Event #4: Teacher unlocks student mic (pre-baked non-interrupting clip)
   useEffect(() => {
     if (!isAnyStudentLiveRoom) {
       prevMicAllowedRef.current = false;
@@ -5973,15 +6317,13 @@ export function WorkspaceShell() {
     }
     const allowed = Boolean(classroomAudio.micAllowed);
     if (allowed && !prevMicAllowedRef.current) {
-      notifyAsyncTeacherAlert(
-        "quizAlert",
-        langRef.current === "hi"
-          ? "माइक तैयार है। Alt+M दबाएँ।"
-          : "Mic ready. Press Alt+M."
-      );
+      playAlertClip("mic_granted", langRef.current, {
+        earcon: "micReady",
+        screenReaderMode: screenReaderModeRef.current,
+      });
     }
     prevMicAllowedRef.current = allowed;
-  }, [classroomAudio.micAllowed, isAnyStudentLiveRoom, notifyAsyncTeacherAlert]);
+  }, [classroomAudio.micAllowed, isAnyStudentLiveRoom]);
 
   // Async Teacher Event #1 (Cross-screen): Detect live class while Student is in Library/Reader
   useEffect(() => {
@@ -6001,12 +6343,14 @@ export function WorkspaceShell() {
       setBgLiveRoom({ className, roomCode: cleanRoom, serverUrl });
       if (!announcedBgLiveRoomsRef.current.has(cleanRoom)) {
         announcedBgLiveRoomsRef.current.add(cleanRoom);
-        notifyAsyncTeacherAlert(
-          "classLive",
-          langRef.current === "hi"
-            ? `${className} लाइव है। Alt+J दबाएँ।`
-            : `${className} live. Press Alt+J.`
-        );
+        playAlertClip("class_live_bg", langRef.current, {
+          earcon: "classLive",
+          srText:
+            langRef.current === "hi"
+              ? `${className} लाइव है। Alt+J दबाएँ।`
+              : `${className} live. Press Alt+J.`,
+          screenReaderMode: screenReaderModeRef.current,
+        });
       }
     };
 
@@ -6095,7 +6439,7 @@ export function WorkspaceShell() {
         void client.removeChannel(rtChannel);
       }
     };
-  }, [editionInfo.edition, isAnyStudentLiveRoom, isStudentHomeActive, isTeacherEdition, notifyAsyncTeacherAlert]);
+  }, [editionInfo.edition, isAnyStudentLiveRoom, isStudentHomeActive, isTeacherEdition]);
 
   const focusMainLandmark = useCallback(() => {
     window.setTimeout(() => {
@@ -6192,6 +6536,14 @@ export function WorkspaceShell() {
 
   const ensureStudentHomeThen = useCallback(
     (action: () => void) => {
+      if (isAnyStudentLiveRoom) {
+        playEarcon("error");
+        announceToScreenReader(
+          langRef.current === "hi" ? "पहले कक्षा छोड़ें।" : "Leave class first.",
+          "polite"
+        );
+        return;
+      }
       if (isStudentHomeActive) {
         action();
         return;
@@ -6203,7 +6555,7 @@ export function WorkspaceShell() {
         action();
       }, 120);
     },
-    [isStudentHomeActive, stopPlayback]
+    [isAnyStudentLiveRoom, isStudentHomeActive, stopPlayback]
   );
 
   // Auto-pause hands-free voice command listener while TTS plays or Student mic is live
@@ -6248,11 +6600,10 @@ export function WorkspaceShell() {
     announceHomeStatus: () => ensureStudentHomeThen(() => studentHomeRef.current?.announceHomeStatus()),
     raiseHand: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       const nextRaised = !Boolean(myStudentParticipant?.hand_raised);
@@ -6271,11 +6622,10 @@ export function WorkspaceShell() {
     },
     toggleMic: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       if (!classroomAudio.micAllowed) {
@@ -6304,11 +6654,10 @@ export function WorkspaceShell() {
     },
     toggleTeacherMute: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       const nextMuted = !classroomAudio.teacherMutedLocally;
@@ -6327,11 +6676,10 @@ export function WorkspaceShell() {
     },
     toggleFollow: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       const nextFollow = !classroom.studentFollowing;
@@ -6350,11 +6698,10 @@ export function WorkspaceShell() {
     },
     toggleAutoNotes: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       const nextAuto = !notesRecorder.autoRecordEnabled;
@@ -6373,11 +6720,10 @@ export function WorkspaceShell() {
     },
     saveNoteNow: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       playEarcon("toggleOn");
@@ -6389,11 +6735,10 @@ export function WorkspaceShell() {
     },
     requestRepeat: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       playEarcon("toggleOn");
@@ -6412,17 +6757,22 @@ export function WorkspaceShell() {
     },
     readReply: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       classroomBarRef.current?.readLatestReply();
     },
     dismissReply: () => {
-      if (!isAnyStudentLiveRoom) return;
+      if (!isAnyStudentLiveRoom) {
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
+        return;
+      }
       classroomBarRef.current?.dismissReplyBanner();
     },
     joinBgLiveClass: () => {
@@ -6473,11 +6823,10 @@ export function WorkspaceShell() {
     },
     leaveClass: () => {
       if (!isAnyStudentLiveRoom) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव कक्षा सक्रिय नहीं है।" : "No live class is active right now.",
-          "polite"
-        );
+        playAlertClip("not_in_live_class", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
         return;
       }
       handleLeaveRoomAndReturn();
@@ -6609,6 +6958,20 @@ export function WorkspaceShell() {
             e.preventDefault();
             e.stopPropagation();
             studentActionsRef.current.leaveClass();
+            return;
+          }
+          if (lower === "p") {
+            e.preventDefault();
+            e.stopPropagation();
+            studentActionsRef.current.requestRepeat();
+            playEarcon("success");
+            return;
+          }
+          if (lower === "u") {
+            e.preventDefault();
+            e.stopPropagation();
+            void classroomAudio.unlockAudio();
+            playEarcon("success");
             return;
           }
         }
@@ -6988,7 +7351,6 @@ export function WorkspaceShell() {
       screenReaderMode={visionSettings.screenReaderMode}
       onClose={() => {
         setPaletteMode("closed");
-        restoreFocus(menuBtnRef.current);
       }}
       onAnnounce={setStatusMessage}
     />
@@ -7056,6 +7418,7 @@ export function WorkspaceShell() {
         teacherMutedLocally={classroomAudio.teacherMutedLocally}
         activeSectionTitle={classroom.activeSectionTitle}
         audioError={classroomAudio.audioError || classroomAudio.lastAudioError}
+        syncError={classroom.errorMessage}
         audioBlocked={classroomAudio.audioBlocked}
         onUnlockAudio={() => void classroomAudio.unlockAudio()}
         remoteAudioActive={classroomAudio.remoteAudioActive || classroomAudio.teacherSpeaking}
@@ -7064,6 +7427,7 @@ export function WorkspaceShell() {
         onToggleMic={() => studentActionsRef.current.toggleMic()}
         onToggleTeacherMute={() => studentActionsRef.current.toggleTeacherMute()}
         onClearAudioError={classroomAudio.clearAudioError}
+        onClearSyncError={classroom.clearError}
         autoRecordNotes={notesRecorder.autoRecordEnabled}
         isRecordingNotes={notesRecorder.isRecording}
         notesSaving={notesRecorder.isSaving}
@@ -7610,6 +7974,10 @@ export function WorkspaceShell() {
                     : "Enable Screen-Reader First mode (Alt+Shift shortcuts for NVDA / JAWS)"
                 }
                 className={`h-8 px-2.5 rounded-full text-xs font-bold mono-data border-[1.5px] inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                  !isTeacherEdition && !visionSettings.screenReaderMode
+                    ? "sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[200]"
+                    : ""
+                } ${
                   visionSettings.screenReaderMode
                     ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
                     : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
@@ -7625,6 +7993,7 @@ export function WorkspaceShell() {
                 </span>
               </button>
             )}
+            {(!isStudentLiveClass || isTeacherEdition) && (
             <button
               type="button"
               onClick={() => {
@@ -7673,6 +8042,7 @@ export function WorkspaceShell() {
                       : "Library"}
               </span>
             </button>
+            )}
             <h1 className="text-lg lg:text-xl font-bold tracking-tight text-[var(--ink-primary)] flex items-center gap-2 shrink-0">
               <BookOpen className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
               <span>STEMSense</span>
@@ -7800,7 +8170,9 @@ export function WorkspaceShell() {
                 }
                 e.currentTarget.blur();
               }}
-              className="h-9 px-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs mono-data font-bold max-w-[140px] shrink-0"
+              className={`h-9 px-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs mono-data font-bold max-w-[140px] shrink-0 ${
+                !isTeacherEdition && isStudentLiveClass ? "hidden lg:inline-block" : ""
+              }`}
             >
               <option value="en">English</option>
               <option value="hi">हिन्दी (Hindi)</option>
@@ -7922,6 +8294,7 @@ export function WorkspaceShell() {
             <button
               type="button"
               onClick={() => {
+                captureFocus();
                 setParityTab("math");
                 setParityOpen(true);
               }}
@@ -8284,6 +8657,13 @@ export function WorkspaceShell() {
               </div>
             )}
           </div>
+          {currentPage && doc && (
+            <span className="mono-data text-xs font-bold px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] whitespace-nowrap shrink-0">
+              {lang === "hi"
+                ? `पृष्ठ ${currentPage.page_number} / ${doc.page_count}`
+                : `Page ${currentPage.page_number} of ${doc.page_count}`}
+            </span>
+          )}
         </div>
       </nav>
 
@@ -8312,6 +8692,7 @@ export function WorkspaceShell() {
                       )
                     }
                     className="h-8 px-2.5 border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)]"
+                    aria-keyshortcuts="r"
                   >
                     {lang === "hi"
                       ? `पृष्ठ ${failedPageRequest.targetPage} पुनः प्रयास`
@@ -8329,6 +8710,7 @@ export function WorkspaceShell() {
                             failedPageRequest.targetPage - 1
                           )
                         }
+                        aria-keyshortcuts="p"
                         className="h-8 px-2.5 border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--bg-subtle)]"
                       >
                         {lang === "hi" ? "पिछला पृष्ठ" : "Prev Page"}
@@ -8338,6 +8720,7 @@ export function WorkspaceShell() {
               )}
               <button
                 type="button"
+                aria-keyshortcuts="Escape"
                 onClick={() => {
                   setErrorMessage(null);
                   setFailedPageRequest(null);
@@ -8688,7 +9071,12 @@ export function WorkspaceShell() {
               : `Voice set to ${shortName}.`
           );
         }}
-        onRateChange={(nextRate) => setRate(nextRate)}
+        onRateChange={(nextRate) => {
+          rateRef.current = nextRate;
+          setRate(nextRate);
+          controllerRef.current?.setPlaybackRate(nextRate);
+          playEarcon("tick");
+        }}
         onToggleNarrationMode={handleToggleNarrationMode}
         onToggleAutoPause={() => setAutoPauseDiagrams((v) => !v)}
         onContinueAfterDiagram={handleContinueAfterDiagram}
@@ -8799,6 +9187,7 @@ export function WorkspaceShell() {
         open={quizOpen}
         lang={lang}
         studyLang={studyLang}
+        screenReaderMode={visionSettings.screenReaderMode}
         pageContext={pageContext}
         pushedQuestions={pushedQuizItems}
         pushedQuizId={pushedQuizForDialog?.id ?? null}
@@ -8985,6 +9374,7 @@ export function WorkspaceShell() {
             saveBookmarks(next);
             return next;
           });
+          playEarcon("success");
         }}
         onJumpBookmark={(bm) => {
           if (bookSession && bm.pageNumber !== bookSession.currentPage) {
@@ -9017,24 +9407,40 @@ export function WorkspaceShell() {
         onSpeakText={speakAnnouncement}
         onExportMp3={() => void handleExportPageMp3()}
         onExportBrf={() => {
-          if (!currentPage) return;
+          if (!currentPage) {
+            playEarcon("error");
+            return;
+          }
           downloadBrailleBrf(doc, currentPage, langRef.current, tutorNotesRef.current);
+          playEarcon("success");
         }}
         onExportHtmlPack={() => {
-          if (!currentPage) return;
+          if (!currentPage) {
+            playEarcon("error");
+            return;
+          }
           downloadOfflineStudyPackHtml(doc, currentPage, langRef.current, tutorNotesRef.current);
+          playEarcon("success");
         }}
         onExportTactileSvg={() => {
           const target =
             inspectedBlock && inspectedBlock.block_type === "diagram"
               ? inspectedBlock
               : blocks.find((b) => b.block_type === "diagram") ?? null;
-          if (target) downloadTactileDiagramSvg(target, langRef.current);
+          if (target) {
+            downloadTactileDiagramSvg(target, langRef.current);
+            playEarcon("success");
+          } else {
+            playEarcon("error");
+          }
         }}
         onFlagTeacherReview={() => {
           const blk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
           if (currentPage && blk) {
             downloadTeacherReviewTicket(doc, currentPage, blk, langRef.current);
+            playEarcon("success");
+          } else {
+            playEarcon("error");
           }
         }}
       />

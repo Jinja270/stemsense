@@ -107,6 +107,34 @@ export function StudentAssignmentsPanel({
   const [activeAssignment, setActiveAssignment] = useState<AssignmentDetailItem | null>(
     null
   );
+  const listRef = useRef<HTMLUListElement | null>(null);
+
+  const handleListKeyDown = useCallback((e: React.KeyboardEvent<HTMLUListElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    const list = listRef.current;
+    if (!list) return;
+    const cardButtons = Array.from(
+      list.querySelectorAll<HTMLButtonElement>(":scope > li button:not([disabled])")
+    ).filter((btn) => btn.getClientRects().length > 0);
+    if (cardButtons.length === 0) return;
+
+    const currentIdx = target ? cardButtons.findIndex((btn) => btn === target || btn.contains(target)) : -1;
+    let nextIdx = currentIdx;
+    if (e.key === "ArrowDown") {
+      nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % cardButtons.length;
+    } else if (e.key === "ArrowUp") {
+      nextIdx = currentIdx <= 0 ? cardButtons.length - 1 : currentIdx - 1;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = cardButtons.length - 1;
+    }
+    e.preventDefault();
+    cardButtons[nextIdx]?.focus();
+  }, []);
 
   const loadWork = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -322,7 +350,16 @@ export function StudentAssignmentsPanel({
               : "No assigned quizzes or tasks yet. Join a class to see your teacher's work here."}
         </p>
       ) : (
-        <ul className="space-y-2.5">
+        <ul
+          ref={listRef}
+          onKeyDown={handleListKeyDown}
+          aria-label={
+            isHi
+              ? "असाइनमेंट और प्रश्नोत्तरी सूची (ऊपर/नीचे तीर कुंजी से नेविगेट करें)"
+              : "Assigned quizzes and tasks list (use Up and Down arrow keys to navigate)"
+          }
+          className="space-y-2.5"
+        >
           {items.map((item) => {
             const sub = item.latest_submission;
             const textSub = item.submission ?? null;

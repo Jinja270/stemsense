@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
-import { announceToScreenReader } from "@/components/SrAnnouncer";
+import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import { getDefaultVoice } from "@/lib/ttsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
@@ -122,7 +122,11 @@ export function AssignmentDetailModal({
   const titleId = useId();
   const textareaId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useBackgroundInert(open && Boolean(assignment));
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
@@ -175,8 +179,12 @@ export function AssignmentDetailModal({
     if (!dialog) return;
 
     if (open && assignment) {
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (!previousFocusRef.current) {
+        previousFocusRef.current =
+          document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? document.activeElement
+            : null;
+      }
       if (!dialog.open) {
         try {
           dialog.showModal();
@@ -184,18 +192,37 @@ export function AssignmentDetailModal({
           // fallback if already open
         }
       }
+      const timer = window.setTimeout(() => {
+        headingRef.current?.focus();
+      }, 20);
+      return () => window.clearTimeout(timer);
     } else {
       stopSpeech();
       if (dialog.open) {
         dialog.close();
       }
       const prev = previousFocusRef.current;
-      if (prev && typeof prev.focus === "function") {
+      if (prev && typeof prev.focus === "function" && prev !== document.body) {
         previousFocusRef.current = null;
-        window.setTimeout(() => prev.focus(), 0);
+        window.setTimeout(() => {
+          if (document.body.contains(prev)) prev.focus();
+        }, 0);
       }
     }
   }, [open, assignment, stopSpeech]);
+
+  // Restore focus if unmounted while open
+  useEffect(() => {
+    return () => {
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev !== document.body) {
+        window.setTimeout(() => {
+          if (document.body.contains(prev)) prev.focus();
+        }, 0);
+      }
+    };
+  }, []);
 
   // Load saved draft / submission state ONCE per assignment id when opened
   const activeId = open && assignment ? assignment.id : null;
@@ -462,6 +489,12 @@ export function AssignmentDetailModal({
       onKeyDown={(e) => {
         if (e.key === "Tab") {
           trapTabKey(e, dialogRef.current);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          handleClose();
         }
       }}
       className="m-auto w-[calc(100%-1.5rem)] max-w-[680px] max-h-[90vh] p-0 border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] lms-surface backdrop:bg-[var(--backdrop)] overflow-hidden"
@@ -472,7 +505,12 @@ export function AssignmentDetailModal({
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <ClipboardList className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-                <h2 id={titleId} className="text-base sm:text-lg font-bold leading-snug break-words">
+                <h2
+                  ref={headingRef}
+                  tabIndex={-1}
+                  id={titleId}
+                  className="text-base sm:text-lg font-bold leading-snug break-words outline-none focus-visible:outline-[2px] focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                >
                   {assignment.title}
                 </h2>
               </div>
@@ -674,7 +712,18 @@ export function AssignmentDetailModal({
 
             {/* Text Response Form (only when not graded and creating/editing) */}
             {!isGraded && editingSubmission && (
-              <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2.5" noValidate>
+              <form
+                ref={formRef}
+                onSubmit={(e) => void handleSubmit(e)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !submitting && draftText.trim()) {
+                    e.preventDefault();
+                    formRef.current?.requestSubmit();
+                  }
+                }}
+                className="space-y-2.5"
+                noValidate
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label htmlFor={textareaId} className="text-sm font-bold">
                     {isHi ? "आपका उत्तर" : "Your Response"}
@@ -721,6 +770,7 @@ export function AssignmentDetailModal({
                     <button
                       type="submit"
                       disabled={submitting || !draftText.trim()}
+                      aria-keyshortcuts="Control+Enter"
                       className="min-h-10 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-sm font-bold inline-flex items-center gap-2 disabled:opacity-60"
                     >
                       {submitting && (

@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { playAlertClip } from "@/lib/alertAudio";
+import { playEarcon } from "@/lib/audioCues";
 import type { ClassroomConnectionStatus } from "@/components/ClassroomModal";
 import type { QuizQuestionItem } from "@/components/StudyDialogs";
 import {
@@ -211,6 +213,7 @@ function mergeParticipantsById(
 interface UseClassroomSyncOptions {
   lang: LanguageCode;
   studyLang: StudyLanguageCode;
+  screenReaderMode?: boolean;
   pageContext: string;
   hasReadablePage: boolean;
   teacherSnapshot: SyncStatePayload;
@@ -224,6 +227,7 @@ interface UseClassroomSyncOptions {
 export function useClassroomSync({
   lang,
   studyLang,
+  screenReaderMode = false,
   pageContext,
   hasReadablePage,
   teacherSnapshot,
@@ -276,6 +280,10 @@ export function useClassroomSync({
   const activeClassIdRef = useRef<string | null>(null);
   const activePushedQuizRef = useRef<PushedQuiz | null>(null);
   const langRef = useRef<LanguageCode>(lang);
+  const screenReaderModeRef = useRef<boolean>(screenReaderMode);
+  const lastReconnectEarconAtRef = useRef<number>(0);
+  const prevConnStatusRef = useRef<ClassroomConnectionStatus>("idle");
+  const prevBufferedRef = useRef<boolean>(false);
   const studentFollowingRef = useRef(true);
   const teacherSnapshotRef = useRef<SyncStatePayload>(teacherSnapshot);
   const lastSentStateRef = useRef<SyncStatePayload | null>(null);
@@ -405,6 +413,9 @@ export function useClassroomSync({
   useEffect(() => {
     langRef.current = lang;
   }, [lang]);
+  useEffect(() => {
+    screenReaderModeRef.current = screenReaderMode;
+  }, [screenReaderMode]);
   useEffect(() => {
     roleRef.current = role;
   }, [role]);
@@ -615,20 +626,29 @@ export function useClassroomSync({
             setActiveSectionTitle(msg.state.active_section_title ?? null);
           }
           if (studentFollowingRef.current) {
+            const prevState = lastAppliedStateRef.current;
             const desc = describeRoomStateChange(
-              lastAppliedStateRef.current,
+              prevState,
               msg.state,
               curLang
             );
             lastAppliedStateRef.current = msg.state;
             bufferedStateRef.current = null;
+            prevBufferedRef.current = false;
             setStudentHasBufferedUpdate(false);
             onApplyTeacherStateRef.current(msg.state);
+            if (prevState && (prevState.doc_id !== msg.state.doc_id || prevState.page !== msg.state.page || prevState.active_block_id !== msg.state.active_block_id)) {
+              playEarcon("remoteJump");
+            }
             if (desc) {
               setStudentLiveAnnouncement(desc);
             }
           } else {
             bufferedStateRef.current = msg.state;
+            if (!prevBufferedRef.current) {
+              prevBufferedRef.current = true;
+              playEarcon("teacherMoved");
+            }
             setStudentHasBufferedUpdate(true);
           }
           break;
@@ -642,14 +662,13 @@ export function useClassroomSync({
           if (roleRef.current === "student") {
             if (studentFollowingRef.current) {
               bufferedQuizRef.current = null;
-              setStudentLiveAnnouncement(
-                isHi
-                  ? "शिक्षक ने नई प्रश्नोत्तरी भेजी।"
-                  : "New quiz pushed by teacher."
-              );
               onOpenPushedQuizRef.current(msg.quiz);
             } else {
               bufferedQuizRef.current = msg.quiz;
+              if (!prevBufferedRef.current) {
+                prevBufferedRef.current = true;
+                playEarcon("teacherMoved");
+              }
               setStudentHasBufferedUpdate(true);
             }
           }
@@ -696,6 +715,11 @@ export function useClassroomSync({
         }
         case "error": {
           setErrorMessage(msg.message);
+          playAlertClip("sync_error", langRef.current, {
+            earcon: "error",
+            srText: msg.message,
+            screenReaderMode: screenReaderModeRef.current,
+          });
           break;
         }
         case "welcome": {
@@ -768,12 +792,6 @@ export function useClassroomSync({
                 : d
             );
           });
-          if (roleRef.current === "student") {
-            const note = isHi
-              ? "शिक्षक का उत्तर आया। Alt+R दबाएँ।"
-              : "Teacher replied. Press Alt+R.";
-            setStudentLiveAnnouncement(note);
-          }
           break;
         }
         case "rtc_offer":
@@ -947,6 +965,18 @@ export function useClassroomSync({
       transportModeRef.current = "ws";
       socketRef.current = connectClassroomSocket(code, nextRole, token ?? null, {
         onStatusChange: (status) => {
+          const prev = prevConnStatusRef.current;
+          prevConnStatusRef.current = status;
+          if (
+            (prev === "open" && status === "reconnecting") ||
+            (prev === "reconnecting" && status === "open")
+          ) {
+            const now = Date.now();
+            if (now - lastReconnectEarconAtRef.current >= 3000) {
+              lastReconnectEarconAtRef.current = now;
+              playEarcon("reconnect");
+            }
+          }
           setConnectionStatus(status);
         },
         onOpen: () => {
@@ -992,6 +1022,11 @@ export function useClassroomSync({
                   ? "कमरे से जुड़ने की अनुमति नहीं मिली।"
                   : "Not authorized to connect to this room.";
             setErrorMessage(err);
+            playAlertClip("ws_disconnected", langRef.current, {
+              earcon: "error",
+              srText: err,
+              screenReaderMode: screenReaderModeRef.current,
+            });
             setModalOpen(true);
           }
         },

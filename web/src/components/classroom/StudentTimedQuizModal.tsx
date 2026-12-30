@@ -10,6 +10,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useBackgroundInert } from "@/components/SrAnnouncer";
+import { playAlertClip } from "@/lib/alertAudio";
 import { playEarcon } from "@/lib/audioCues";
 import type { QuizQuestionRecord } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
@@ -35,6 +37,7 @@ interface StudentTimedQuizModalProps {
   open: boolean;
   quiz: StudentTimedQuizSnapshot | null;
   lang: LanguageCode;
+  screenReaderMode?: boolean;
   saveStatus?: "idle" | "saving" | "saved" | "error";
   saveError?: string | null;
   onRetrySave?: (result: StudentTimedQuizResult) => void;
@@ -139,6 +142,7 @@ export function StudentTimedQuizModal({
   open,
   quiz,
   lang,
+  screenReaderMode = false,
   saveStatus = "idle",
   saveError = null,
   onRetrySave,
@@ -149,6 +153,7 @@ export function StudentTimedQuizModal({
   const isHi = lang === "hi";
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const questionHeadingRef = useRef<HTMLParagraphElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   // Track which quiz session is currently initialized so parent polling / re-renders NEVER reset state.
@@ -178,6 +183,9 @@ export function StudentTimedQuizModal({
   const [timerNotice, setTimerNotice] = useState("");
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
+
+  // Only lock background landmarks once the dialog element is actually mounted (after snapshot initializes).
+  useBackgroundInert(open && Boolean(snapshot));
 
   const stopTimer = useCallback(() => {
     if (timerIdRef.current !== null) {
@@ -218,7 +226,13 @@ export function StudentTimedQuizModal({
       const summary = isHi
         ? `प्रश्नोत्तरी पूरी हुई। आपका स्कोर ${formatPoints(totalPoints)} में से ${formatPoints(earnedPoints)} अंक है।`
         : `Quiz complete. You scored ${formatPoints(earnedPoints)} out of ${formatPoints(totalPoints)} points.`;
-      onSpeakTextRef.current?.(wasTimedOut ? (isHi ? `समय समाप्त। ${summary}` : `Time is up. ${summary}`) : summary);
+      onSpeakTextRef.current?.(
+        wasTimedOut && !milestonesRef.current.has("done")
+          ? isHi
+            ? `समय समाप्त। ${summary}`
+            : `Time is up. ${summary}`
+          : summary
+      );
 
       void onSubmitResultRef.current(result);
     },
@@ -285,7 +299,10 @@ export function StudentTimedQuizModal({
       );
     }
 
-    const focusTimer = window.setTimeout(() => dialogRef.current?.focus(), 30);
+    const focusTimer = window.setTimeout(() => {
+      if (questionHeadingRef.current) questionHeadingRef.current.focus();
+      else dialogRef.current?.focus();
+    }, 30);
     return () => {
       window.clearTimeout(focusTimer);
     };
@@ -293,15 +310,29 @@ export function StudentTimedQuizModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeQuizId]);
 
-  // Restore focus when modal closes
+  // Restore focus when modal closes or unmounts
   useEffect(() => {
     if (open) return;
     const prev = previousFocusRef.current;
-    if (prev && typeof prev.focus === "function") {
+    if (prev && typeof prev.focus === "function" && prev !== document.body) {
       previousFocusRef.current = null;
-      window.setTimeout(() => prev.focus(), 0);
+      window.setTimeout(() => {
+        if (document.body.contains(prev)) prev.focus();
+      }, 0);
     }
   }, [open]);
+
+  useEffect(() => {
+    return () => {
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && typeof prev.focus === "function" && prev !== document.body) {
+        window.setTimeout(() => {
+          if (document.body.contains(prev)) prev.focus();
+        }, 0);
+      }
+    };
+  }, []);
 
   // Escape handler at window level so Escape always closes cleanly
   useEffect(() => {
@@ -317,6 +348,19 @@ export function StudentTimedQuizModal({
     window.addEventListener("keydown", onWinEscape, true);
     return () => window.removeEventListener("keydown", onWinEscape, true);
   }, [open, stopTimer]);
+
+  const prevSaveStatusRef = useRef<string>("idle");
+  useEffect(() => {
+    const prev = prevSaveStatusRef.current;
+    prevSaveStatusRef.current = saveStatus;
+    if (prev !== "error" && saveStatus === "error") {
+      playAlertClip("quiz_save_failed", lang, {
+        earcon: "error",
+        srText: saveError ?? undefined,
+        screenReaderMode,
+      });
+    }
+  }, [lang, saveError, saveStatus, screenReaderMode]);
 
   // Countdown timer — runs only while open, has time limit, and NOT submitted.
   const hasTimer = Boolean(open && snapshot && snapshot.timeLimitSec && !isSubmitted);
@@ -346,6 +390,11 @@ export function StudentTimedQuizModal({
               ? "समय समाप्त हो गया। उत्तर जमा किए जा रहे हैं।"
               : "Time is up. Submitting your answers.";
             setTimerNotice(msg);
+            playAlertClip("quiz_time_up", lang, {
+              earcon: "pageEnd",
+              srText: msg,
+              screenReaderMode,
+            });
           }
           window.setTimeout(() => finalizeQuiz(true), 0);
           return 0;
@@ -355,10 +404,22 @@ export function StudentTimedQuizModal({
           setTimerNotice(isHi ? "आधा समय बचा है।" : "Halfway through the quiz timer.");
         } else if (total > 60 && next === 60 && !milestonesRef.current.has("60s")) {
           milestonesRef.current.add("60s");
-          setTimerNotice(isHi ? "एक मिनट शेष है।" : "1 minute remaining.");
+          const msg = isHi ? "एक मिनट शेष है।" : "1 minute remaining.";
+          setTimerNotice(msg);
+          playAlertClip("quiz_1m_left", lang, {
+            earcon: "tick",
+            srText: msg,
+            screenReaderMode,
+          });
         } else if (next === 15 && !milestonesRef.current.has("15s")) {
           milestonesRef.current.add("15s");
-          setTimerNotice(isHi ? "15 सेकंड शेष हैं।" : "15 seconds remaining.");
+          const msg = isHi ? "15 सेकंड शेष हैं।" : "15 seconds remaining.";
+          setTimerNotice(msg);
+          playAlertClip("quiz_15s_left", lang, {
+            earcon: "tick",
+            srText: msg,
+            screenReaderMode,
+          });
         }
         return next;
       });
@@ -368,7 +429,7 @@ export function StudentTimedQuizModal({
     return () => {
       stopTimer();
     };
-  }, [hasTimer, snapshot, isHi, finalizeQuiz, stopTimer]);
+  }, [hasTimer, snapshot, isHi, lang, screenReaderMode, finalizeQuiz, stopTimer]);
 
   if (!open || !snapshot) return null;
 
@@ -422,6 +483,9 @@ export function StudentTimedQuizModal({
     onSpeakTextRef.current?.(
       formatQuestionSpeech(questions[nextIdx], nextIdx, questions.length, lang)
     );
+    window.setTimeout(() => {
+      questionHeadingRef.current?.focus();
+    }, 20);
   };
 
   return (
@@ -447,6 +511,20 @@ export function StudentTimedQuizModal({
           if (e.key === "Escape") {
             e.preventDefault();
             handleClose();
+            return;
+          }
+          if (
+            isSubmitted &&
+            saveStatus === "error" &&
+            onRetrySave &&
+            lastResultRef.current &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.altKey &&
+            (e.key === "r" || e.key === "R")
+          ) {
+            e.preventDefault();
+            onRetrySave(lastResultRef.current);
             return;
           }
           if (current && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -550,7 +628,13 @@ export function StudentTimedQuizModal({
                 </button>
               </div>
 
-              <p className="text-base font-bold leading-snug">{current.question}</p>
+              <p
+                ref={questionHeadingRef}
+                tabIndex={-1}
+                className="text-base font-bold leading-snug outline-none focus-visible:outline-[2px] focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+              >
+                {current.question}
+              </p>
 
               <div className="flex flex-col gap-2">
                 {current.options.map((opt, idx) => {

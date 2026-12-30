@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { playAlertClip } from "@/lib/alertAudio";
 import { generateStudyNote } from "@/lib/lmsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
@@ -17,6 +18,7 @@ interface UseClassNotesRecorderOptions {
   textbookContext?: string;
   lang: LanguageCode;
   serverBaseUrl?: string | null;
+  screenReaderMode?: boolean;
 }
 
 interface RecordingMeta {
@@ -60,8 +62,13 @@ export function useClassNotesRecorder({
   textbookContext = "",
   lang,
   serverBaseUrl = null,
+  screenReaderMode = false,
 }: UseClassNotesRecorderOptions): UseClassNotesRecorderResult {
   const isHi = lang === "hi";
+  const langRef = useRef(lang);
+  const screenReaderModeRef = useRef(screenReaderMode);
+  langRef.current = lang;
+  screenReaderModeRef.current = screenReaderMode;
   const [autoRecordEnabled, setAutoRecordEnabledState] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -180,10 +187,13 @@ export function useClassNotesRecorder({
           isHi ? `नोट सहेजा गया: ${label}` : `Note saved: ${label}`
         );
       } catch {
-        reportSaveResult(
-          false,
-          isHi ? "नोट सहेजा नहीं जा सका — पुनः प्रयास करें।" : "Could not save note — try again."
-        );
+        const msg = isHi ? "नोट सहेजा नहीं जा सका — पुनः प्रयास करें।" : "Could not save note — try again.";
+        reportSaveResult(false, msg);
+        playAlertClip("note_save_failed", langRef.current, {
+          earcon: "error",
+          srText: msg,
+          screenReaderMode: screenReaderModeRef.current,
+        });
       } finally {
         setIsSaving(false);
       }
@@ -259,6 +269,14 @@ export function useClassNotesRecorder({
       rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
       };
+      rec.onerror = () => {
+        activeRecordedStreamRef.current = null;
+        setIsRecording(false);
+        playAlertClip("recording_failed", langRef.current, {
+          earcon: "error",
+          screenReaderMode: screenReaderModeRef.current,
+        });
+      };
       rec.start(1000);
       recorderRef.current = rec;
       activeRecordedStreamRef.current = stream;
@@ -266,6 +284,10 @@ export function useClassNotesRecorder({
     } catch {
       activeRecordedStreamRef.current = null;
       setIsRecording(false);
+      playAlertClip("recording_failed", langRef.current, {
+        earcon: "error",
+        screenReaderMode: screenReaderModeRef.current,
+      });
     }
   }, []);
 
