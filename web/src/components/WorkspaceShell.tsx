@@ -2744,43 +2744,101 @@ export function WorkspaceShell() {
     if (!controller) return;
     const requestId = ++playRequestIdRef.current;
     const curLang = langRef.current;
+    if (ttsWarmAbortRef.current) {
+      ttsWarmAbortRef.current.abort();
+      ttsWarmAbortRef.current = null;
+    }
     continuousRef.current = false;
     setIsSpeakingNode(false);
     setIsGeneratingTutor(false);
     setIsPaused(false);
     setIsSynthesizing(true);
-    void controller.play(
-      {
-        text: clean,
-        lang: curLang,
-        voice: voiceRef.current,
-        rate: rateRef.current,
-        skipTimestamps: true,
-      },
-      {
-        onStart: ({ mode }) => {
-          if (requestId !== playRequestIdRef.current) return;
-          setIsSynthesizing(false);
-          setIsPlaying(true);
-          setAudioMode(mode);
+    const chunks = splitIntoSpeechChunks(clean).map((c) => c.text).filter(Boolean);
+    if (chunks.length <= 1) {
+      void controller.play(
+        {
+          text: clean,
+          lang: curLang,
+          voice: voiceRef.current,
+          rate: rateRef.current,
+          skipTimestamps: true,
         },
-        onFallback: () => {
-          if (requestId !== playRequestIdRef.current) return;
-          setAudioMode("browser");
-          setStatusMessage(buildFallbackStatusMessage(curLang));
-        },
-        onEnd: () => {
-          if (requestId !== playRequestIdRef.current) return;
-          setIsSynthesizing(false);
-          setIsPlaying(false);
-        },
-        onError: () => {
-          if (requestId !== playRequestIdRef.current) return;
-          setIsSynthesizing(false);
-          setIsPlaying(false);
-        },
+        {
+          onStart: ({ mode }) => {
+            if (requestId !== playRequestIdRef.current) return;
+            setIsSynthesizing(false);
+            setIsPlaying(true);
+            setAudioMode(mode);
+          },
+          onFallback: () => {
+            if (requestId !== playRequestIdRef.current) return;
+            setAudioMode("browser");
+            setStatusMessage(buildFallbackStatusMessage(curLang));
+          },
+          onEnd: () => {
+            if (requestId !== playRequestIdRef.current) return;
+            setIsSynthesizing(false);
+            setIsPlaying(false);
+          },
+          onError: () => {
+            if (requestId !== playRequestIdRef.current) return;
+            setIsSynthesizing(false);
+            setIsPlaying(false);
+          },
+        }
+      );
+      return;
+    }
+
+    const playChunk = (idx: number) => {
+      if (requestId !== playRequestIdRef.current) return;
+      if (idx >= chunks.length) {
+        setIsSynthesizing(false);
+        setIsPlaying(false);
+        return;
       }
-    );
+      if (idx + 1 < chunks.length) {
+        void prefetchSpeech({
+          text: chunks[idx + 1],
+          lang: curLang,
+          voice: voiceRef.current,
+          rate: rateRef.current,
+          skipTimestamps: true,
+        });
+      }
+      void controller.play(
+        {
+          text: chunks[idx],
+          lang: curLang,
+          voice: voiceRef.current,
+          rate: rateRef.current,
+          skipTimestamps: true,
+        },
+        {
+          onStart: ({ mode }) => {
+            if (requestId !== playRequestIdRef.current) return;
+            setIsSynthesizing(false);
+            setIsPlaying(true);
+            setAudioMode(mode);
+          },
+          onFallback: () => {
+            if (requestId !== playRequestIdRef.current) return;
+            setAudioMode("browser");
+            setStatusMessage(buildFallbackStatusMessage(curLang));
+          },
+          onEnd: () => {
+            if (requestId !== playRequestIdRef.current) return;
+            playChunk(idx + 1);
+          },
+          onError: () => {
+            if (requestId !== playRequestIdRef.current) return;
+            setIsSynthesizing(false);
+            setIsPlaying(false);
+          },
+        }
+      );
+    };
+    playChunk(0);
   }, []);
 
   const whereAmIToggleRef = useRef(false);
