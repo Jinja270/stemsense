@@ -30,11 +30,26 @@ export function isLocalOfflineVoice(voiceId?: string | null): boolean {
   return Boolean(voiceId && (voiceId.startsWith("supertonic:") || voiceId.startsWith("kokoro:")));
 }
 
+const SUPERTONIC_FRIENDLY_NAMES: Record<string, { short: string; full: string }> = {
+  "supertonic:F1": { short: "Maya (Supertonic)", full: "Maya (Offline, Supertonic 3)" },
+  "supertonic:F2": { short: "Ananya (Supertonic)", full: "Ananya (Offline, Supertonic 3)" },
+  "supertonic:F3": { short: "Claire (Supertonic)", full: "Claire (Offline, Supertonic 3)" },
+  "supertonic:F4": { short: "Elena (Supertonic)", full: "Elena (Offline, Supertonic 3)" },
+  "supertonic:F5": { short: "Zara (Supertonic)", full: "Zara (Offline, Supertonic 3)" },
+  "supertonic:M1": { short: "Aarav (Supertonic)", full: "Aarav (Offline, Supertonic 3)" },
+  "supertonic:M2": { short: "Liam (Supertonic)", full: "Liam (Offline, Supertonic 3)" },
+  "supertonic:M3": { short: "Rohan (Supertonic)", full: "Rohan (Offline, Supertonic 3)" },
+  "supertonic:M4": { short: "Noah (Supertonic)", full: "Noah (Offline, Supertonic 3)" },
+  "supertonic:M5": { short: "David (Supertonic)", full: "David (Offline, Supertonic 3)" },
+  "supertonic:hi:F1": { short: "Priya HI (Supertonic)", full: "Priya — Hindi (Offline, Supertonic 3)" },
+  "supertonic:hi:M1": { short: "Kabir HI (Supertonic)", full: "Kabir — Hindi (Offline, Supertonic 3)" },
+};
+
 export const DEFAULT_VOICES: TtsVoiceInfo[] = [
   {
     id: "supertonic:F1",
-    label: "F1 (Offline, Supertonic 3)",
-    short_label: "F1 (Supertonic)",
+    label: "Maya (Offline, Supertonic 3)",
+    short_label: "Maya (Supertonic)",
     lang: "en",
     gender: "female",
     provider: "supertonic",
@@ -42,80 +57,80 @@ export const DEFAULT_VOICES: TtsVoiceInfo[] = [
   },
   {
     id: "supertonic:F2",
-    label: "F2 (Offline, Supertonic 3)",
-    short_label: "F2 (Supertonic)",
+    label: "Ananya (Offline, Supertonic 3)",
+    short_label: "Ananya (Supertonic)",
     lang: "en",
     gender: "female",
     provider: "supertonic",
   },
   {
     id: "supertonic:F3",
-    label: "F3 (Offline, Supertonic 3)",
-    short_label: "F3 (Supertonic)",
+    label: "Claire (Offline, Supertonic 3)",
+    short_label: "Claire (Supertonic)",
     lang: "en",
     gender: "female",
     provider: "supertonic",
   },
   {
     id: "supertonic:F4",
-    label: "F4 (Offline, Supertonic 3)",
-    short_label: "F4 (Supertonic)",
+    label: "Elena (Offline, Supertonic 3)",
+    short_label: "Elena (Supertonic)",
     lang: "en",
     gender: "female",
     provider: "supertonic",
   },
   {
     id: "supertonic:F5",
-    label: "F5 (Offline, Supertonic 3)",
-    short_label: "F5 (Supertonic)",
+    label: "Zara (Offline, Supertonic 3)",
+    short_label: "Zara (Supertonic)",
     lang: "en",
     gender: "female",
     provider: "supertonic",
   },
   {
     id: "supertonic:M1",
-    label: "M1 (Offline, Supertonic 3)",
-    short_label: "M1 (Supertonic)",
+    label: "Aarav (Offline, Supertonic 3)",
+    short_label: "Aarav (Supertonic)",
     lang: "en",
     gender: "male",
     provider: "supertonic",
   },
   {
     id: "supertonic:M2",
-    label: "M2 (Offline, Supertonic 3)",
-    short_label: "M2 (Supertonic)",
+    label: "Liam (Offline, Supertonic 3)",
+    short_label: "Liam (Supertonic)",
     lang: "en",
     gender: "male",
     provider: "supertonic",
   },
   {
     id: "supertonic:M3",
-    label: "M3 (Offline, Supertonic 3)",
-    short_label: "M3 (Supertonic)",
+    label: "Rohan (Offline, Supertonic 3)",
+    short_label: "Rohan (Supertonic)",
     lang: "en",
     gender: "male",
     provider: "supertonic",
   },
   {
     id: "supertonic:M4",
-    label: "M4 (Offline, Supertonic 3)",
-    short_label: "M4 (Supertonic)",
+    label: "Noah (Offline, Supertonic 3)",
+    short_label: "Noah (Supertonic)",
     lang: "en",
     gender: "male",
     provider: "supertonic",
   },
   {
     id: "supertonic:M5",
-    label: "M5 (Offline, Supertonic 3)",
-    short_label: "M5 (Supertonic)",
+    label: "David (Offline, Supertonic 3)",
+    short_label: "David (Supertonic)",
     lang: "en",
     gender: "male",
     provider: "supertonic",
   },
   {
     id: "supertonic:hi:F1",
-    label: "F1 HI (Offline, Supertonic 3)",
-    short_label: "F1 HI (Supertonic)",
+    label: "Priya — Hindi (Offline, Supertonic 3)",
+    short_label: "Priya HI (Supertonic)",
     lang: "hi",
     gender: "female",
     provider: "supertonic",
@@ -123,8 +138,8 @@ export const DEFAULT_VOICES: TtsVoiceInfo[] = [
   },
   {
     id: "supertonic:hi:M1",
-    label: "M1 HI (Offline, Supertonic 3)",
-    short_label: "M1 HI (Supertonic)",
+    label: "Kabir — Hindi (Offline, Supertonic 3)",
+    short_label: "Kabir HI (Supertonic)",
     lang: "hi",
     gender: "male",
     provider: "supertonic",
@@ -246,8 +261,19 @@ function normalizeVoiceEntry(raw: Record<string, unknown>): TtsVoiceInfo | null 
   if (!id) return null;
   const rawLang = typeof raw.lang === "string" ? raw.lang : typeof raw.language === "string" ? raw.language : id.split("-")[0];
   const lang: StudyLanguageCode = normalizeStudyLang(rawLang);
-  const label = typeof raw.label === "string" ? raw.label : typeof raw.name === "string" ? raw.name : id;
-  const short_label = typeof raw.short_label === "string" ? raw.short_label : undefined;
+  const friendly = SUPERTONIC_FRIENDLY_NAMES[id];
+  const label = friendly
+    ? friendly.full
+    : typeof raw.label === "string"
+      ? raw.label
+      : typeof raw.name === "string"
+        ? raw.name
+        : id;
+  const short_label = friendly
+    ? friendly.short
+    : typeof raw.short_label === "string"
+      ? raw.short_label
+      : undefined;
   const genderRaw = typeof raw.gender === "string" ? raw.gender.toLowerCase() : "";
   const gender: "female" | "male" = genderRaw.includes("male") && !genderRaw.includes("female") ? "male" : "female";
   const provider = typeof raw.provider === "string" ? raw.provider : undefined;

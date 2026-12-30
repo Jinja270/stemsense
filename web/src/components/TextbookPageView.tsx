@@ -450,20 +450,11 @@ export function TextbookPageView({
       className="border-2 border-[var(--border-strong)] bg-[var(--bg-surface)]"
     >
       {/* Textbook Running Folio Header */}
-      <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-5 sm:px-7 py-3 flex flex-wrap items-center justify-between gap-2">
-        <span lang="en" className="text-sm font-bold text-[var(--ink-primary)] truncate">
-          {doc.filename}
-        </span>
+      <div className="border-b-2 border-[var(--border-strong)] bg-[var(--bg-chrome)] px-5 sm:px-7 py-2.5 flex flex-wrap items-center justify-end gap-2">
         <div className="flex items-center gap-2">
-          {narrationMode === "teach" && (
+          {narrationMode === "teach" && isPreparingTutorPage && (
             <span className="mono-data text-xs font-bold px-2 py-0.5 border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]">
-              {isPreparingTutorPage
-                ? lang === "hi"
-                  ? "शिक्षक नोट्स बन रहे हैं…"
-                  : "Preparing teacher notes…"
-                : lang === "hi"
-                  ? "शिक्षक मोड"
-                  : "Teacher Mode"}
+              {lang === "hi" ? "नोट्स बन रहे हैं…" : "Preparing notes…"}
             </span>
           )}
           <span className="mono-data text-xs font-bold px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]">
@@ -728,14 +719,34 @@ export function TextbookPageView({
                   </div>
 
                   {cropUrl ? (
-                    <div className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 flex items-center justify-center">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={cropUrl}
-                        alt={block.source_crop?.caption_text || headline}
-                        className="max-h-[340px] w-auto max-w-full h-auto block"
-                      />
-                    </div>
+                    isInspected ? (
+                      <div className="border-[1.5px] border-dashed border-[var(--accent)] bg-[var(--bg-surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs mono-data text-[var(--ink-secondary)]">
+                        <span>
+                          {lang === "hi"
+                            ? "आरेख दाईं ओर इंस्पेक्टर में खुला है।"
+                            : "Shown in Diagram Inspector →"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspectBlock(block, true);
+                          }}
+                          className="font-bold text-[var(--accent)] underline underline-offset-2 hover:opacity-80"
+                        >
+                          {lang === "hi" ? "फ़ोकस करें" : "Focus"}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 flex items-center justify-center">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={cropUrl}
+                          alt={block.source_crop?.caption_text || headline}
+                          className="max-h-[340px] w-auto max-w-full h-auto block"
+                        />
+                      </div>
+                    )
                   ) : (
                     <div className="border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 text-center text-sm text-[var(--ink-secondary)]">
                       {headline}

@@ -244,25 +244,8 @@ export function ReaderDock({
             />
           </div>
 
-          {/* Voice, speed & auto-pause controls */}
+          {/* Voice, speed & AI tutor controls */}
           <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 w-full lg:w-auto min-w-0">
-            {onStudyLangChange && (
-              <select
-                aria-label="Study & voice language"
-                value={effectiveStudyLang}
-                onChange={(e) => {
-                  onStudyLangChange(e.target.value as StudyLanguageCode);
-                  e.currentTarget.blur();
-                }}
-                className={`min-h-8 h-8 px-2 border-[1.5px] border-[var(--footer-border)] bg-[var(--footer-bg)] text-[var(--footer-ink)] text-xs mono-data font-bold max-w-full sm:shrink-0 ${FOCUS_RING_CLS}`}
-              >
-                {STUDY_LANG_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            )}
             <label className="inline-flex items-center gap-1.5 text-xs mono-data text-[var(--footer-muted)] min-w-0 max-w-full w-full sm:w-auto sm:flex-none">
               <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="sr-only">{lang === "hi" ? "आवाज़ चुनें" : "Select voice"}</span>
@@ -324,11 +307,11 @@ export function ReaderDock({
               <span className="hidden sm:inline">
                 {narrationMode === "teach"
                   ? lang === "hi"
-                    ? "शिक्षक: AI"
-                    : "Teach: AI"
+                    ? "AI ट्यूटर: चालू"
+                    : "AI Tutor: ON"
                   : lang === "hi"
-                    ? "मोड: मूल पाठ"
-                    : "Mode: Verbatim"}
+                    ? "मूल पाठ"
+                    : "Verbatim"}
               </span>
               <span className="sm:hidden">
                 {narrationMode === "teach"
@@ -336,33 +319,6 @@ export function ReaderDock({
                   : lang === "hi"
                     ? "मूल"
                     : "Raw"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleAutoPause}
-              aria-pressed={autoPauseDiagrams}
-              className={`min-h-8 h-8 px-2.5 border-[1.5px] text-xs mono-data font-bold transition-colors whitespace-nowrap shrink-0 ${FOCUS_RING_CLS} ${
-                autoPauseDiagrams
-                  ? "border-[var(--footer-ink)] bg-[var(--footer-btn-bg)] text-[var(--footer-btn-ink)]"
-                  : "border-[var(--footer-border)] bg-transparent text-[var(--footer-muted)] hover:bg-[var(--footer-border)]"
-              }`}
-              title={
-                lang === "hi"
-                  ? "आरेख पर पहुँचकर स्वतः रुकें ताकि आप 1/2/3 कुंजियों से भाग सुन सकें"
-                  : "Automatically pause at diagrams so you can explore explanation nodes with 1/2/3 keys"
-              }
-            >
-              <span className="hidden sm:inline">
-                {lang === "hi"
-                  ? `आरेख विराम: ${autoPauseDiagrams ? "चालू" : "बंद"}`
-                  : `Pause at Diagrams: ${autoPauseDiagrams ? "ON" : "OFF"}`}
-              </span>
-              <span className="sm:hidden">
-                {lang === "hi"
-                  ? `विराम: ${autoPauseDiagrams ? "चालू" : "बंद"}`
-                  : `Diag Pause: ${autoPauseDiagrams ? "ON" : "OFF"}`}
               </span>
             </button>
           </div>

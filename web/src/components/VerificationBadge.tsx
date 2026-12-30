@@ -47,8 +47,8 @@ export function VerificationBadge({
   const label =
     conf === "high"
       ? lang === "hi"
-        ? `सत्यापित · स्तर ${verification.tier_passed}`
-        : `VERIFIED · TIER ${verification.tier_passed}`
+        ? "सत्यापित"
+        : "Verified"
       : conf === "medium"
         ? lang === "hi"
           ? "समीक्षा चेतावनी · मध्यम"
