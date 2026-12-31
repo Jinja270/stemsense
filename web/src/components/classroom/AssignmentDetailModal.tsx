@@ -421,21 +421,27 @@ export function AssignmentDetailModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
 
-  const handleDraftChange = (next: string) => {
-    setDraftText(next);
-    if (submitError) setSubmitError(null);
-    if (submitSuccess) setSubmitSuccess(null);
-    if (!assignment) return;
-    try {
-      if (next) {
-        window.localStorage.setItem(getDraftKey(assignment.id), next);
-      } else {
-        window.localStorage.removeItem(getDraftKey(assignment.id));
+  const handleDraftChangeRef = useRef<(next: string) => void>(() => {});
+  const handleDraftChange = useCallback(
+    (next: string) => {
+      draftTextRef.current = next;
+      setDraftText(next);
+      if (submitError) setSubmitError(null);
+      if (submitSuccess) setSubmitSuccess(null);
+      if (!assignment) return;
+      try {
+        if (next) {
+          window.localStorage.setItem(getDraftKey(assignment.id), next);
+        } else {
+          window.localStorage.removeItem(getDraftKey(assignment.id));
+        }
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore storage errors
-    }
-  };
+    },
+    [assignment, submitError, submitSuccess]
+  );
+  handleDraftChangeRef.current = handleDraftChange;
 
   const handleReadAloud = useCallback(() => {
     if (!assignment) return;
@@ -607,7 +613,7 @@ export function AssignmentDetailModal({
             }
             const cur = draftTextRef.current.trim();
             const merged = cur ? `${cur} ${spoken}` : spoken;
-            handleDraftChange(merged);
+            handleDraftChangeRef.current(merged);
             const okMsg = isHi ? `जोड़ा गया: ${spoken}` : `Added: ${spoken}`;
             setDictateNotice(okMsg);
             playEarcon("success");
@@ -750,6 +756,7 @@ export function AssignmentDetailModal({
           const target = e.target as HTMLElement | null;
           if (!target?.closest("input, textarea, select, [contenteditable='true']")) {
             e.preventDefault();
+            e.stopPropagation();
             void handleReadAloud();
           }
         }

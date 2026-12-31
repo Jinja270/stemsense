@@ -7204,7 +7204,10 @@ export function WorkspaceShell() {
         tag === "select" ||
         Boolean(target?.isContentEditable) ||
         (tag === "input" && !["range", "button", "checkbox", "radio", "submit"].includes(inputType));
-      const inDialog = Boolean(target?.closest('[role="dialog"]') || document.querySelector('[role="dialog"]'));
+      const inDialog = Boolean(
+        target?.closest('[role="dialog"], dialog[open], [aria-modal="true"]') ||
+          document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')
+      );
       if (inDialog) return;
 
       const sr = visionSettings.screenReaderMode;
