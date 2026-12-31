@@ -205,6 +205,13 @@ def resolve_onnx_model_path(
             found = _locate_onnx_in_dir(repo_default_dir)
             if found is not None:
                 return found
+        shared_root = os.environ.get("STEMSENSE_SHARED_DIR", "").strip()
+        if not shared_root and os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+            shared_root = str(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "STEMSense-Shared")
+        if shared_root:
+            found = _locate_onnx_in_dir(Path(shared_root) / ".cache" / "models")
+            if found is not None:
+                return found
 
     env_download = os.environ.get("STEMSENSE_DOWNLOAD_MODELS", "").strip().lower() in _TRUTHY_ENV
     if not (allow_download or env_download):

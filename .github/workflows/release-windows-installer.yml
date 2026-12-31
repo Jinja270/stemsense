@@ -35,15 +35,51 @@ jobs:
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after installation." }
           Write-Host "Using Inno Setup compiler: $iscc"
 
-      - name: Compile Windows installers (Combined, Teacher, Student)
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Compile Windows installers (Combined, Teacher, Student) with prebuilt Next.js standalone
         shell: pwsh
         run: |
           $targets = @(
-            @{ Script = "packaging\stemsense.iss";         Exe = "STEMSense-Setup.exe" },
-            @{ Script = "packaging\stemsense_teacher.iss"; Exe = "STEMSense-Teacher-Setup.exe" },
-            @{ Script = "packaging\stemsense_student.iss"; Exe = "STEMSense-Student-Setup.exe" }
+            @{ Script = "packaging\stemsense.iss";         Exe = "STEMSense-Setup.exe";         Edition = "both";    BackendUrl = "http://127.0.0.1:8000" },
+            @{ Script = "packaging\stemsense_teacher.iss"; Exe = "STEMSense-Teacher-Setup.exe"; Edition = "teacher"; BackendUrl = "http://127.0.0.1:8000" },
+            @{ Script = "packaging\stemsense_student.iss"; Exe = "STEMSense-Student-Setup.exe"; Edition = "student"; BackendUrl = "http://127.0.0.1:8001" }
           )
           foreach ($t in $targets) {
+            Write-Host "Building Next.js standalone bundle (edition=$($t.Edition))..."
+            if (Test-Path "web\.next") { Remove-Item "web\.next" -Recurse -Force }
+            Push-Location web
+            try {
+              $env:NEXT_PUBLIC_STEMSENSE_EDITION = $t.Edition
+              $env:BACKEND_URL = $t.BackendUrl
+              npm run build
+              if ($LASTEXITCODE -ne 0) { throw "next build failed for edition=$($t.Edition)" }
+              # Mirror static + public assets into standalone bundle so server.js serves everything self-contained
+              $standaloneDir = ".next\standalone"
+              if (Test-Path $standaloneDir) {
+                $stStatic = Join-Path $standaloneDir ".next\static"
+                New-Item -ItemType Directory -Path $stStatic -Force | Out-Null
+                Copy-Item -Path ".next\static\*" -Destination $stStatic -Recurse -Force
+                $stPublic = Join-Path $standaloneDir "public"
+                New-Item -ItemType Directory -Path $stPublic -Force | Out-Null
+                if (Test-Path "public") {
+                  Copy-Item -Path "public\*" -Destination $stPublic -Recurse -Force
+                }
+              }
+              # Strip massive .next/cache before packaging
+              if (Test-Path ".next\cache") { Remove-Item ".next\cache" -Recurse -Force }
+            } finally {
+              Pop-Location
+            }
             Write-Host "Compiling $($t.Script)..."
             iscc $t.Script
             if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $($t.Script) with exit code $LASTEXITCODE" }

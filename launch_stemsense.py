@@ -151,16 +151,36 @@ def _show_error_dialog(title: str, message: str) -> None:
             pass
 
 
+def _shared_dir() -> Path | None:
+    env_shared = os.getenv("STEMSENSE_SHARED_DIR", "").strip()
+    if env_shared:
+        return Path(env_shared)
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            return Path(local_app) / "Programs" / "STEMSense-Shared"
+    return None
+
+
 def _venv_python(prefer_windowless: bool = False) -> str:
+    candidates: list[Path] = []
+    shared = _shared_dir()
     if sys.platform == "win32":
         if prefer_windowless:
-            cand_w = ROOT_DIR / ".venv" / "Scripts" / "pythonw.exe"
-            if cand_w.is_file():
-                return str(cand_w)
-        cand = ROOT_DIR / ".venv" / "Scripts" / "python.exe"
+            candidates.append(ROOT_DIR / ".venv" / "Scripts" / "pythonw.exe")
+            if shared:
+                candidates.append(shared / ".venv" / "Scripts" / "pythonw.exe")
+        candidates.append(ROOT_DIR / ".venv" / "Scripts" / "python.exe")
+        if shared:
+            candidates.append(shared / ".venv" / "Scripts" / "python.exe")
     else:
-        cand = ROOT_DIR / ".venv" / "bin" / "python"
-    return str(cand) if cand.is_file() else sys.executable
+        candidates.append(ROOT_DIR / ".venv" / "bin" / "python")
+        if shared:
+            candidates.append(shared / ".venv" / "bin" / "python")
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return sys.executable
 
 
 def _is_port_open(host: str, port: int, timeout_s: float = 0.12) -> bool:
@@ -229,20 +249,24 @@ def _poll_services_concurrently(
 
 
 def _resolve_node_exe(node_env: dict[str, str] | None = None) -> str | None:
-    """Resolve node executable preferring system node, then runtime/node/."""
+    """Resolve node executable preferring system node, then runtime/node/, then STEMSense-Shared."""
     search_path = node_env.get("PATH") if node_env else None
     found = shutil.which("node", path=search_path) or shutil.which("node")
     if found:
         return found
-    runtime_node_dir = ROOT_DIR / "runtime" / "node"
-    candidates = (
-        [runtime_node_dir / "node.exe", runtime_node_dir / "bin" / "node"]
-        if os.name == "nt"
-        else [runtime_node_dir / "bin" / "node", runtime_node_dir / "node"]
-    )
-    for cand in candidates:
-        if cand.is_file():
-            return str(cand)
+    node_dirs = [ROOT_DIR / "runtime" / "node"]
+    shared = _shared_dir()
+    if shared:
+        node_dirs.append(shared / "node")
+    for runtime_node_dir in node_dirs:
+        candidates = (
+            [runtime_node_dir / "node.exe", runtime_node_dir / "bin" / "node"]
+            if os.name == "nt"
+            else [runtime_node_dir / "bin" / "node", runtime_node_dir / "node"]
+        )
+        for cand in candidates:
+            if cand.is_file():
+                return str(cand)
     return None
 
 
@@ -252,32 +276,38 @@ def _resolve_web_start_cmd(
     bind_host: str,
     web_port: int,
 ) -> list[str]:
-    """Launch Next.js directly via node.exe when available, bypassing npm.cmd shell hop."""
+    """Launch Next.js via standalone server.js when bundled, else next start via node.exe."""
+    node_exe = _resolve_node_exe(node_env)
+    standalone_server = WEB_DIR / ".next" / "standalone" / "server.js"
+    if standalone_server.is_file() and node_exe:
+        return [node_exe, str(standalone_server)]
     next_bin = WEB_DIR / "node_modules" / "next" / "dist" / "bin" / "next"
-    if next_bin.is_file():
-        node_exe = _resolve_node_exe(node_env)
-        if node_exe:
-            return [node_exe, str(next_bin), "start", "-H", bind_host, "-p", str(web_port)]
+    if next_bin.is_file() and node_exe:
+        return [node_exe, str(next_bin), "start", "-H", bind_host, "-p", str(web_port)]
     return [npm_cmd, "run", "start", "--", "-H", bind_host, "-p", str(web_port)]
 
 
 def _resolve_node_and_npm() -> tuple[str, dict[str, str] | None]:
-    """Return (npm_cmd, env_override) preferring system Node, else runtime/node/."""
+    """Return (npm_cmd, env_override) preferring system Node, else runtime/node/, else STEMSense-Shared."""
     npm_name = "npm.cmd" if os.name == "nt" else "npm"
     if shutil.which("node") and shutil.which(npm_name):
         return npm_name, None
 
-    runtime_node_dir = ROOT_DIR / "runtime" / "node"
-    candidates = (
-        [runtime_node_dir / "npm.cmd", runtime_node_dir / "bin" / "npm"]
-        if os.name == "nt"
-        else [runtime_node_dir / "bin" / "npm", runtime_node_dir / "npm"]
-    )
-    for cand in candidates:
-        if cand.is_file():
-            env = os.environ.copy()
-            env["PATH"] = str(cand.parent) + os.pathsep + env.get("PATH", "")
-            return str(cand), env
+    node_dirs = [ROOT_DIR / "runtime" / "node"]
+    shared = _shared_dir()
+    if shared:
+        node_dirs.append(shared / "node")
+    for runtime_node_dir in node_dirs:
+        candidates = (
+            [runtime_node_dir / "npm.cmd", runtime_node_dir / "bin" / "npm"]
+            if os.name == "nt"
+            else [runtime_node_dir / "bin" / "npm", runtime_node_dir / "npm"]
+        )
+        for cand in candidates:
+            if cand.is_file():
+                env = os.environ.copy()
+                env["PATH"] = str(cand.parent) + os.pathsep + env.get("PATH", "")
+                return str(cand), env
 
     return npm_name, None
 
@@ -664,6 +694,8 @@ def main(argv: list[str] | None = None) -> int:
     web_env = dict(node_env) if node_env is not None else dict(os.environ)
     web_env["NEXT_PUBLIC_STEMSENSE_EDITION"] = edition
     web_env["BACKEND_URL"] = backend_url
+    web_env["HOSTNAME"] = bind_host
+    web_env["PORT"] = str(web_port)
     if lan_enabled:
         web_env["STEMSENSE_LAN_HOST"] = "1"
     web_popen_kwargs["env"] = web_env

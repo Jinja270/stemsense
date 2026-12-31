@@ -70,7 +70,6 @@ def render_sidebar(edition: str) -> Image.Image:
     is_teacher = edition == "teacher"
     accent = OCHRE if is_teacher else SAGE
     subtitle = "Teacher Edition" if is_teacher else "Student Edition"
-    ports = "Ports 8000 / 3000" if is_teacher else "Ports 8001 / 3001"
 
     img = Image.new("RGB", (w, h), FOREST)
     d = ImageDraw.Draw(img)
@@ -79,12 +78,6 @@ def render_sidebar(edition: str) -> Image.Image:
     _draw_open_book(d, w / 2, 232 * s, 68 * s, PAPER, stroke=int(4.5 * s))
     y = _center_text(d, w / 2, 292 * s, "STEMSense", _load_font("segoeuib.ttf", 34 * s), PAPER)
     _center_text(d, w / 2, y + 10 * s, subtitle, _load_font("segoeui.ttf", 16 * s), (222, 235, 230))
-
-    d.line([(36 * s, 558 * s), (w - 36 * s, 558 * s)], fill=PAPER, width=1)
-    d.text((36 * s, 574 * s), ports, font=_load_font("consola.ttf", 11 * s), fill=LIGHT_MUTED)
-    ver = "v1.0.0"
-    vb = d.textbbox((0, 0), ver, font=_load_font("consola.ttf", 11 * s))
-    d.text((w - 36 * s - (vb[2] - vb[0]), 574 * s), ver, font=_load_font("consola.ttf", 11 * s), fill=LIGHT_MUTED)
 
     return img.resize((w_out, h_out), Image.Resampling.LANCZOS)
 

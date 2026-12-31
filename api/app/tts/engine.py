@@ -620,6 +620,22 @@ def _format_edge_rate(rate: float) -> str:
     return f"{pct:+d}%"
 
 
+def _resolve_kokoro_model_dir() -> Path:
+    """Resolve Kokoro model directory preferring local models/kokoro/, then STEMSense-Shared."""
+    if (KOKORO_MODEL_DIR / KOKORO_ONNX_FILE).is_file() and (
+        KOKORO_MODEL_DIR / KOKORO_VOICES_FILE
+    ).is_file():
+        return KOKORO_MODEL_DIR
+    shared_root = os.environ.get("STEMSENSE_SHARED_DIR", "").strip()
+    if not shared_root and os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        shared_root = str(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "STEMSense-Shared")
+    if shared_root:
+        shared_dir = Path(shared_root) / "models" / "kokoro"
+        if (shared_dir / KOKORO_ONNX_FILE).is_file() and (shared_dir / KOKORO_VOICES_FILE).is_file():
+            return shared_dir
+    return KOKORO_MODEL_DIR
+
+
 def is_kokoro_runtime_ready() -> bool:
     """Return True if kokoro_onnx is importable and local INT8 model files exist."""
     try:
@@ -629,8 +645,9 @@ def is_kokoro_runtime_ready() -> bool:
             return False
     except Exception:
         return False
-    return (KOKORO_MODEL_DIR / KOKORO_ONNX_FILE).is_file() and (
-        KOKORO_MODEL_DIR / KOKORO_VOICES_FILE
+    model_dir = _resolve_kokoro_model_dir()
+    return (model_dir / KOKORO_ONNX_FILE).is_file() and (
+        model_dir / KOKORO_VOICES_FILE
     ).is_file()
 
 
@@ -1632,11 +1649,12 @@ def _get_kokoro_model() -> Any:
     with _KOKORO_LOCK:
         if _KOKORO_INSTANCE is not None:
             return _KOKORO_INSTANCE
-        model_path = KOKORO_MODEL_DIR / KOKORO_ONNX_FILE
-        voices_path = KOKORO_MODEL_DIR / KOKORO_VOICES_FILE
+        model_dir = _resolve_kokoro_model_dir()
+        model_path = model_dir / KOKORO_ONNX_FILE
+        voices_path = model_dir / KOKORO_VOICES_FILE
         if not model_path.is_file() or not voices_path.is_file():
             raise FileNotFoundError(
-                f"Kokoro INT8 model files not found in {KOKORO_MODEL_DIR}"
+                f"Kokoro INT8 model files not found in {model_dir}"
             )
         import onnxruntime as ort  # type: ignore[import-not-found]
         from kokoro_onnx import Kokoro  # type: ignore[import-not-found]

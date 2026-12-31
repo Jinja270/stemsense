@@ -17,7 +17,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "&Create a desktop shortcut for {#MyAppName}"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
 Name: "startmenuicon"; Description: "Create a &Start Menu shortcut for {#MyAppName}"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
 Name: "runbootstrap"; Description: "&Run the {#MyAppName} bootstrapper now (recommended)"; GroupDescription: "Setup actions:"; Flags: checkedonce
-Name: "skipkokoro"; Description: "&Skip offline Kokoro TTS model download (use Web Speech / cloud fallback)"; GroupDescription: "Optional voice engine:"; Flags: unchecked
+Name: "skipkokoro"; Description: "&Also install offline Kokoro-82M fallback model (~115 MB, optional)"; GroupDescription: "Optional voice engine:"; Flags: unchecked
 
 [Files]
 ; Explicit allowlist guarantees .git, .venv, web\node_modules, web\.next, .cache, runtime,
@@ -34,7 +34,10 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\api\*"; DestDir: "{app}\api"; Flags: ignoreversion recursesubdirs; Excludes: "__pycache__,__pycache__\*,*.pyc,*.pyo,.env,.env.*,*.log"
-Source: "..\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs; Excludes: "node_modules,node_modules\*,.next,.next\*,test-results,test-results\*,playwright-report,playwright-report\*,.env,.env.*,*.log,tsconfig.tsbuildinfo"
+Source: "..\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs; Excludes: "node_modules,node_modules\*,.next,.next\*,.cache,.cache\*,tests,tests\*,playwright.config.ts,eslint.config.mjs,postcss.config.mjs,test-results,test-results\*,playwright-report,playwright-report\*,.env,.env.*,*.log,tsconfig.tsbuildinfo"
+; Include prebuilt Next.js standalone server when built in CI (skips npm ci & next build on user PC).
+Source: "..\web\.next\standalone\*"; DestDir: "{app}\web\.next\standalone"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist; Excludes: ".cache,.cache\*,*.log"
+Source: "..\web\.next\static\*"; DestDir: "{app}\web\.next\static"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
 Source: "..\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesubdirs; Excludes: "__pycache__,__pycache__\*,*.pyc,*.pyo,bench_fixtures,bench_fixtures\*,.env,.env.*,*.log"
 Source: "..\data\openstax_chapters\*"; DestDir: "{app}\data\openstax_chapters"; Flags: ignoreversion recursesubdirs; Excludes: "*.log,.env,.env.*"
 Source: "..\data\cloud_public_config.json"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
@@ -84,59 +87,24 @@ Type: dirifempty; Name: "{app}"
 [Code]
 var
   BootstrapLogMemo: TNewMemo;
-  BootstrapDetailsBtn: TNewButton;
   BootstrapLogNote: TNewStaticText;
   BootstrapLogPath: String;
-  BootstrapDetailsOpen: Boolean;
-
-procedure UpdateDetailsVisibility(const ShowLog: Boolean);
-begin
-  BootstrapDetailsOpen := ShowLog;
-  if Assigned(BootstrapLogMemo) then
-    BootstrapLogMemo.Visible := ShowLog;
-  if Assigned(BootstrapDetailsBtn) then
-  begin
-    if ShowLog then
-      BootstrapDetailsBtn.Caption := 'Hide &details'
-    else
-      BootstrapDetailsBtn.Caption := 'Show &details';
-  end;
-end;
-
-procedure OnDetailsButtonClick(Sender: TObject);
-begin
-  UpdateDetailsVisibility(not BootstrapDetailsOpen);
-  if BootstrapDetailsOpen and Assigned(BootstrapLogMemo) and BootstrapLogMemo.CanFocus then
-    WizardForm.ActiveControl := BootstrapLogMemo;
-end;
 
 procedure InitializeWizard();
 begin
-  { Native collapsible read-only log box embedded directly inside the Installing page so
-    setup stays calm by default, opens on Alt+D / Show details, and stays keyboard/NVDA readable. }
-  BootstrapDetailsOpen := False;
-
-  BootstrapDetailsBtn := TNewButton.Create(WizardForm);
-  BootstrapDetailsBtn.Parent := WizardForm.InstallingPage;
-  BootstrapDetailsBtn.Left := WizardForm.ProgressGauge.Left;
-  BootstrapDetailsBtn.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(12);
-  BootstrapDetailsBtn.Width := ScaleX(126);
-  BootstrapDetailsBtn.Height := ScaleY(24);
-  BootstrapDetailsBtn.Caption := 'Show &details';
-  BootstrapDetailsBtn.OnClick := @OnDetailsButtonClick;
-  BootstrapDetailsBtn.Visible := False;
-
+  { Keep the Installing page calm by default and write full output to data\install.log.
+    The read-only log box is shown automatically only if setup encounters an error. }
   BootstrapLogNote := TNewStaticText.Create(WizardForm);
   BootstrapLogNote.Parent := WizardForm.InstallingPage;
-  BootstrapLogNote.Left := BootstrapDetailsBtn.Left + BootstrapDetailsBtn.Width + ScaleX(10);
-  BootstrapLogNote.Top := BootstrapDetailsBtn.Top + ScaleY(5);
+  BootstrapLogNote.Left := WizardForm.ProgressGauge.Left;
+  BootstrapLogNote.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(10);
   BootstrapLogNote.Caption := 'Full log saved to data\install.log';
   BootstrapLogNote.Visible := False;
 
   BootstrapLogMemo := TNewMemo.Create(WizardForm);
   BootstrapLogMemo.Parent := WizardForm.InstallingPage;
   BootstrapLogMemo.Left := WizardForm.ProgressGauge.Left;
-  BootstrapLogMemo.Top := BootstrapDetailsBtn.Top + BootstrapDetailsBtn.Height + ScaleY(10);
+  BootstrapLogMemo.Top := BootstrapLogNote.Top + ScaleY(20);
   BootstrapLogMemo.Width := WizardForm.ProgressGauge.Width;
   BootstrapLogMemo.Height := WizardForm.InstallingPage.ClientHeight - BootstrapLogMemo.Top - ScaleY(8);
   BootstrapLogMemo.Font.Name := 'Consolas';
@@ -214,32 +182,33 @@ begin
   SaveStringToFile(BootstrapLogPath, '{#MyAppName} embedded installer log' + #13#10, False);
 
   if Assigned(BootstrapLogMemo) then
+  begin
     BootstrapLogMemo.Lines.Clear;
-  if Assigned(BootstrapDetailsBtn) then
-    BootstrapDetailsBtn.Visible := True;
+    BootstrapLogMemo.Visible := False;
+  end;
   if Assigned(BootstrapLogNote) then
     BootstrapLogNote.Visible := True;
-  UpdateDetailsVisibility(False);
 
   WizardForm.ProgressGauge.Min := 0;
   WizardForm.ProgressGauge.Max := 100;
   WizardForm.ProgressGauge.Position := 5;
   if WizardIsTaskSelected('skipkokoro') then
-    WizardForm.StatusLabel.Caption := 'Configuring {#MyAppName} runtime (skipping Kokoro TTS)...'
+    WizardForm.StatusLabel.Caption := 'Configuring {#MyAppName} runtime (including optional Kokoro fallback)...'
   else
-    WizardForm.StatusLabel.Caption := 'Configuring {#MyAppName} runtime and Kokoro TTS...';
-  WizardForm.FilenameLabel.Caption := 'Starting setup inside installer (no separate console window)...';
+    WizardForm.StatusLabel.Caption := 'Configuring {#MyAppName} runtime...';
+  WizardForm.FilenameLabel.Caption := 'Starting fast parallel setup inside installer (no separate console window)...';
 
   PsExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
   ScriptPath := ExpandConstant('{app}\scripts\install_windows.ps1');
   Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ScriptPath + '" -InstallDir "' + ExpandConstant('{app}') + '" -Edition {#MyEdition} -SkipShortcuts';
   if WizardIsTaskSelected('skipkokoro') then
-    Params := Params + ' -SkipKokoro';
+    Params := Params + ' -ForceKokoro';
 
   Ok := ExecAndLogOutput(PsExe, Params, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode, @OnBootstrapLog);
   if (not Ok) or (ResultCode <> 0) then
   begin
-    UpdateDetailsVisibility(True);
+    if Assigned(BootstrapLogMemo) then
+      BootstrapLogMemo.Visible := True;
     MsgBox(
       '{#MyAppName} setup encountered an error (exit code ' + IntToStr(ResultCode) + ').' + #13#10 + #13#10 +
       'Please check the log inside this window or open:' + #13#10 + BootstrapLogPath,

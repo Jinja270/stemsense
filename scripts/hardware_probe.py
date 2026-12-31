@@ -225,8 +225,30 @@ def _is_supertonic_ready() -> bool:
         return False
 
 
+def _shared_root() -> Path | None:
+    env_shared = os.environ.get("STEMSENSE_SHARED_DIR", "").strip()
+    if env_shared:
+        return Path(env_shared)
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "Programs" / "STEMSense-Shared"
+    return None
+
+
+def _resolve_kokoro_paths() -> tuple[Path, Path]:
+    if KOKORO_ONNX_FILE.is_file() and KOKORO_VOICES_FILE.is_file():
+        return KOKORO_ONNX_FILE, KOKORO_VOICES_FILE
+    shared = _shared_root()
+    if shared is not None:
+        cand_dir = shared / "models" / "kokoro"
+        onnx_c = cand_dir / "kokoro-v1.0.int8.onnx"
+        voices_c = cand_dir / "voices-v1.0.bin"
+        if onnx_c.is_file() and voices_c.is_file():
+            return onnx_c, voices_c
+    return KOKORO_ONNX_FILE, KOKORO_VOICES_FILE
+
+
 def _check_layout_model(target_dir: Path = ROOT_DIR) -> tuple[bool, str | None]:
-    """Return (ready, path) for the DocLayout-YOLO ONNX weights under `.cache/models/`."""
+    """Return (ready, path) for the DocLayout-YOLO ONNX weights under `.cache/models/` or STEMSense-Shared."""
     disabled = os.environ.get("STEMSENSE_DISABLE_YOLO", "").strip().lower() in {
         "1",
         "true",
@@ -234,16 +256,18 @@ def _check_layout_model(target_dir: Path = ROOT_DIR) -> tuple[bool, str | None]:
     }
     if disabled:
         return False, None
-    candidate = target_dir / ".cache" / "models" / LAYOUT_MODEL_FILENAME
-    if not candidate.is_file() and target_dir.resolve() != ROOT_DIR.resolve():
-        repo_candidate = ROOT_DIR / ".cache" / "models" / LAYOUT_MODEL_FILENAME
-        if repo_candidate.is_file():
-            candidate = repo_candidate
-    try:
-        if candidate.is_file() and candidate.stat().st_size >= LAYOUT_MODEL_MIN_BYTES:
-            return True, str(candidate.resolve())
-    except OSError:
-        return False, None
+    candidates = [target_dir / ".cache" / "models" / LAYOUT_MODEL_FILENAME]
+    if target_dir.resolve() != ROOT_DIR.resolve():
+        candidates.append(ROOT_DIR / ".cache" / "models" / LAYOUT_MODEL_FILENAME)
+    shared = _shared_root()
+    if shared is not None:
+        candidates.append(shared / ".cache" / "models" / LAYOUT_MODEL_FILENAME)
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and candidate.stat().st_size >= LAYOUT_MODEL_MIN_BYTES:
+                return True, str(candidate.resolve())
+        except OSError:
+            continue
     return False, None
 
 
@@ -281,7 +305,8 @@ def run_stage1(target_dir: Path = ROOT_DIR) -> dict[str, Any]:
 
 def run_stage2_benchmark() -> dict[str, Any]:
     """Measure live Kokoro INT8 Real-Time Factor if installed and model files exist."""
-    if not (KOKORO_ONNX_FILE.is_file() and KOKORO_VOICES_FILE.is_file()):
+    kokoro_onnx, kokoro_voices = _resolve_kokoro_paths()
+    if not (kokoro_onnx.is_file() and kokoro_voices.is_file()):
         return {
             "ran": False,
             "passed": False,
@@ -299,7 +324,7 @@ def run_stage2_benchmark() -> dict[str, Any]:
         }
 
     try:
-        kokoro = Kokoro(str(KOKORO_ONNX_FILE), str(KOKORO_VOICES_FILE))
+        kokoro = Kokoro(str(kokoro_onnx), str(kokoro_voices))
         text = "Light travels in straight lines until it hits a mirror or lens."
         t0 = time.perf_counter()
         samples, sample_rate = kokoro.create(text, voice="af_heart", speed=1.0, lang="en-us")
@@ -409,15 +434,17 @@ def run_installer_check(
         "benchmark": None,
     }
 
-    if bench_kokoro and KOKORO_ONNX_FILE.is_file() and KOKORO_VOICES_FILE.is_file():
-        result["benchmark"] = run_stage2_benchmark()
-    elif bench_kokoro:
-        result["benchmark"] = {
-            "ran": False,
-            "passed": False,
-            "rtf": None,
-            "reason": "Kokoro weights not present in models/kokoro/",
-        }
+    if bench_kokoro:
+        _k_onnx, _k_voices = _resolve_kokoro_paths()
+        if _k_onnx.is_file() and _k_voices.is_file():
+            result["benchmark"] = run_stage2_benchmark()
+        else:
+            result["benchmark"] = {
+                "ran": False,
+                "passed": False,
+                "rtf": None,
+                "reason": "Kokoro weights not present in models/kokoro/",
+            }
 
     return result
 
