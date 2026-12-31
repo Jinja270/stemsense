@@ -1290,26 +1290,40 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                     : "Refresh"}
               </button>
             </div>
-            <ul className="grid grid-cols-1 gap-2.5">
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {joinedClasses.map((cls) => (
                 <li
                   key={cls.id}
-                  className="flex flex-wrap items-center justify-between gap-3 lms-control px-3.5 py-2.5 text-xs font-bold border bg-[var(--accent-soft)] text-[var(--ink-primary)] border-[var(--accent)]"
+                  className="lms-control p-4 border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] flex flex-col justify-between gap-3"
                 >
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <CheckCircle2
-                      className="w-4 h-4 shrink-0 text-[var(--accent)]"
-                      aria-hidden="true"
-                    />
-                    <span className="text-sm font-bold break-words">{cls.name}</span>
-                    {(cls.subject || cls.teacher_name) && (
-                      <span className="font-medium text-[var(--ink-secondary)]">
-                        · {[cls.subject, cls.teacher_name].filter(Boolean).join(" · ")}
-                      </span>
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h4 className="text-base font-bold leading-snug tracking-tight break-words">
+                        {cls.name}
+                      </h4>
+                      {cls.code && (
+                        <span className="lms-pill px-2 py-0.5 text-[11px] font-bold mono-data border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shrink-0">
+                          {cls.code}
+                        </span>
+                      )}
+                    </div>
+                    {cls.teacher_name && (
+                      <p className="text-xs font-medium text-[var(--ink-secondary)]">
+                        {isHi ? "प्रोफेसर: " : "Professor: "}
+                        <span className="font-semibold text-[var(--ink-primary)]">
+                          {cls.teacher_name}
+                        </span>
+                      </p>
                     )}
-                    {cls.code && (
-                      <span className="mono-data text-[11px] opacity-85">({cls.code})</span>
-                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                    <span className="lms-pill px-2.5 py-0.5 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--ink-secondary)]">
+                      {cls.subject || (isHi ? "STEM विषय" : "STEM Course")}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent)]">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>{isHi ? "नामांकित" : "Enrolled"}</span>
+                    </span>
                   </div>
                 </li>
               ))}
