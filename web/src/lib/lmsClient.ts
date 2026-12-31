@@ -1027,6 +1027,46 @@ export async function createCustomQuiz(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const client = getSupabaseClient();
+      if (client) {
+        const { data: sess } = await client.auth.getSession();
+        if (sess.session?.user?.id) {
+          const nowIso = new Date().toISOString();
+          const id =
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : `quiz-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const { data: row, error } = await client
+            .from("custom_quizzes")
+            .insert({
+              id,
+              class_id: classId,
+              title: payload.title,
+              time_limit_sec: payload.time_limit_sec ?? null,
+              questions_json: payload.questions || [],
+              is_published: Boolean(payload.is_published ?? true),
+              created_at: nowIso,
+              updated_at: nowIso,
+            })
+            .select("id, class_id, title, time_limit_sec, questions_json, is_published, created_at, updated_at")
+            .single();
+          if (error) {
+            throw new LmsApiError(400, error.message || "Failed to save quiz to cloud.");
+          }
+          return {
+            id: row.id,
+            class_id: row.class_id,
+            title: row.title,
+            time_limit_sec: row.time_limit_sec ?? null,
+            questions: Array.isArray(row.questions_json) ? row.questions_json : [],
+            is_published: Boolean(row.is_published),
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+          };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to create quiz (HTTP ${res.status})`)
@@ -1060,6 +1100,38 @@ export async function updateCustomQuiz(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const client = getSupabaseClient();
+      if (client) {
+        const { data: sess } = await client.auth.getSession();
+        if (sess.session?.user?.id) {
+          const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+          if (payload.title !== undefined) patch.title = payload.title;
+          if (payload.time_limit_sec !== undefined) patch.time_limit_sec = payload.time_limit_sec ?? null;
+          if (payload.is_published !== undefined) patch.is_published = Boolean(payload.is_published);
+          if (payload.questions !== undefined) patch.questions_json = payload.questions || [];
+          const { data: row, error } = await client
+            .from("custom_quizzes")
+            .update(patch)
+            .eq("id", quizId)
+            .select("id, class_id, title, time_limit_sec, questions_json, is_published, created_at, updated_at")
+            .single();
+          if (error) {
+            throw new LmsApiError(400, error.message || "Failed to update quiz in cloud.");
+          }
+          return {
+            id: row.id,
+            class_id: row.class_id,
+            title: row.title,
+            time_limit_sec: row.time_limit_sec ?? null,
+            questions: Array.isArray(row.questions_json) ? row.questions_json : [],
+            is_published: Boolean(row.is_published),
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+          };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to update quiz (HTTP ${res.status})`)
@@ -1091,6 +1163,19 @@ export async function deleteCustomQuiz(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const client = getSupabaseClient();
+      if (client) {
+        const { data: sess } = await client.auth.getSession();
+        if (sess.session?.user?.id) {
+          const { error } = await client.from("custom_quizzes").delete().eq("id", quizId);
+          if (error) {
+            throw new LmsApiError(400, error.message || "Failed to delete quiz from cloud.");
+          }
+          return { deleted: true, id: quizId };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to delete quiz (HTTP ${res.status})`)
@@ -1151,6 +1236,46 @@ export async function createAssignment(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const client = getSupabaseClient();
+      if (client) {
+        const { data: sess } = await client.auth.getSession();
+        if (sess.session?.user?.id) {
+          const nowIso = new Date().toISOString();
+          const id =
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : `asg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const { data: row, error } = await client
+            .from("assignments")
+            .insert({
+              id,
+              class_id: classId,
+              title: payload.title,
+              description: payload.description || "",
+              doc_id: payload.doc_id ?? null,
+              quiz_id: payload.quiz_id ?? null,
+              due_at: payload.due_at ?? null,
+              created_at: nowIso,
+            })
+            .select("id, class_id, title, description, doc_id, quiz_id, due_at, created_at")
+            .single();
+          if (error) {
+            throw new LmsApiError(400, error.message || "Failed to create assignment in cloud.");
+          }
+          return {
+            id: row.id,
+            class_id: row.class_id,
+            title: row.title,
+            description: row.description || "",
+            doc_id: row.doc_id ?? null,
+            quiz_id: row.quiz_id ?? null,
+            due_at: row.due_at ?? null,
+            created_at: row.created_at,
+          };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to create assignment (HTTP ${res.status})`)
@@ -1182,6 +1307,19 @@ export async function deleteAssignment(
     }
   );
   if (!res.ok) {
+    if (res.status === 404) {
+      const client = getSupabaseClient();
+      if (client) {
+        const { data: sess } = await client.auth.getSession();
+        if (sess.session?.user?.id) {
+          const { error } = await client.from("assignments").delete().eq("id", assignmentId);
+          if (error) {
+            throw new LmsApiError(400, error.message || "Failed to delete assignment from cloud.");
+          }
+          return { deleted: true, id: assignmentId };
+        }
+      }
+    }
     throw new LmsApiError(
       res.status,
       await parseErrorDetail(res, `Failed to delete assignment (HTTP ${res.status})`)

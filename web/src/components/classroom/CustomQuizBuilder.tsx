@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
 import {
   type AssignmentRecord,
@@ -72,6 +72,21 @@ export function CustomQuizBuilder({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const statusRef = useRef<HTMLOutputElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    if (errorMsg) {
+      errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [errorMsg]);
+
+  useEffect(() => {
+    if (statusMsg && !errorMsg) {
+      statusRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [statusMsg, errorMsg]);
 
   // Quiz editor state
   const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
@@ -171,6 +186,9 @@ export function CustomQuizBuilder({
           }))
         : [makeEmptyQuestion(1)]
     );
+    window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
   };
 
   const moveQuestion = (idx: number, dir: -1 | 1) => {
@@ -569,6 +587,7 @@ export function CustomQuizBuilder({
 
       {errorMsg && (
         <div
+          ref={errorRef}
           role="alert"
           className="p-3 lms-surface border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] text-xs font-semibold"
         >
@@ -577,13 +596,17 @@ export function CustomQuizBuilder({
       )}
 
       {statusMsg && !errorMsg && (
-        <output className="block p-3 lms-surface border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] text-xs font-semibold">
+        <output
+          ref={statusRef}
+          className="block p-3 lms-surface border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] text-xs font-semibold"
+        >
           {statusMsg}
         </output>
       )}
 
       {/* Quiz Editor */}
       <form
+        ref={formRef}
         onSubmit={(e) => void handleSaveQuiz(e)}
         className="lms-card bg-[var(--bg-surface)] p-5 space-y-4"
       >
