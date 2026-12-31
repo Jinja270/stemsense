@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Loader2,
+  Mic,
   Pause,
   Play,
   Square,
@@ -13,7 +14,8 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
-import { getDefaultVoice, UnifiedSpeechController } from "@/lib/ttsClient";
+import { playEarcon } from "@/lib/audioCues";
+import { getDefaultVoice, stopAllAppAudio, UnifiedSpeechController } from "@/lib/ttsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 export interface AssignmentDetailSubmission {
@@ -268,6 +270,37 @@ export function AssignmentDetailModal({
 
   const [ttsState, setTtsState] = useState<TtsPlaybackState>("idle");
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
+  const [isDictating, setIsDictating] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [dictateNotice, setDictateNotice] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const dictateChunksRef = useRef<Blob[]>([]);
+  const sttAbortRef = useRef<AbortController | null>(null);
+  const draftTextRef = useRef("");
+  draftTextRef.current = draftText;
+
+  const stopDictation = useCallback((cancelTranscribe = false) => {
+    if (cancelTranscribe) {
+      sttAbortRef.current?.abort();
+      sttAbortRef.current = null;
+      setIsTranscribing(false);
+    }
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== "inactive") {
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (cancelTranscribe && mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+      mediaRecorderRef.current = null;
+    }
+    setIsDictating(false);
+  }, []);
 
   const stopSpeech = useCallback(() => {
     speechCtrlRef.current?.stop();
@@ -275,11 +308,22 @@ export function AssignmentDetailModal({
     setTtsState("idle");
   }, []);
 
-  // Stop speech when unmounting
+  // Stop speech & mic when unmounting
   useEffect(() => {
     return () => {
       speechCtrlRef.current?.stop();
       speechCtrlRef.current = null;
+      sttAbortRef.current?.abort();
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== "inactive") {
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
     };
   }, []);
 
@@ -404,16 +448,6 @@ export function AssignmentDetailModal({
       return;
     }
 
-    if (onSpeakTextRef.current) {
-      onSpeakTextRef.current(textToSpeak);
-      setTtsNotice(
-        isHi
-          ? "पूर्ण असाइनमेंट विवरण पढ़ा जा रहा है।"
-          : "Reading full assignment details."
-      );
-      return;
-    }
-
     if (ttsState === "playing" && speechCtrlRef.current) {
       speechCtrlRef.current.pause();
       setTtsState("paused");
@@ -431,9 +465,9 @@ export function AssignmentDetailModal({
       speechCtrlRef.current = new UnifiedSpeechController();
     }
     setTtsState("loading");
+    setTtsNotice(isHi ? "असाइनमेंट लोड हो रहा है..." : "Loading audio...");
 
     const ttsLang = isHi ? "hi" : "en";
-    const base = (serverBaseUrl || "").replace(/\/+$/, "");
 
     void speechCtrlRef.current.play(
       {
@@ -443,17 +477,20 @@ export function AssignmentDetailModal({
         rate: 1.0,
         skipTimestamps: true,
         fastFirstChunk: true,
-        baseUrl: base || undefined,
       },
       {
         onStart: () => {
           setTtsState("playing");
+          setTtsNotice(
+            isHi ? "पूर्ण असाइनमेंट विवरण पढ़ा जा रहा है।" : "Reading full assignment details."
+          );
         },
         onBuffering: () => {
           setTtsState("loading");
         },
         onEnd: () => {
           setTtsState("idle");
+          setTtsNotice(null);
         },
         onError: (_err, code) => {
           if (code === "cancelled") return;
@@ -471,10 +508,150 @@ export function AssignmentDetailModal({
         },
       }
     );
-  }, [assignment, isHi, lang, serverBaseUrl, stopSpeech, ttsState]);
+  }, [assignment, isHi, lang, stopSpeech, ttsState]);
+
+  const handleToggleDictation = useCallback(async () => {
+    if (isTranscribing) return;
+    if (isDictating) {
+      stopDictation(false);
+      setDictateNotice(isHi ? "लिख रहा हूँ..." : "Transcribing your answer...");
+      announceToScreenReader(isHi ? "लिख रहा हूँ..." : "Transcribing your answer...", "polite");
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      const msg = isHi
+        ? "इस ब्राउज़र में माइक रिकॉर्डिंग उपलब्ध नहीं है।"
+        : "Microphone recording is not available in this browser.";
+      setDictateNotice(msg);
+      playEarcon("error");
+      announceToScreenReader(msg, "assertive");
+      return;
+    }
+
+    stopSpeech();
+    stopAllAppAudio();
+    setDictateNotice(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      dictateChunksRef.current = [];
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          dictateChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const chunks = dictateChunksRef.current;
+        dictateChunksRef.current = [];
+        mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        setIsDictating(false);
+
+        const blobType = recorder.mimeType || "audio/webm";
+        const ext = blobType.includes("ogg") ? "ogg" : blobType.includes("mp4") ? "m4a" : "webm";
+        const blob = new Blob(chunks, { type: blobType });
+        if (blob.size < 250) {
+          const msg = isHi
+            ? "कोई आवाज़ रिकॉर्ड नहीं हुई। पुनः बोलने के लिए Alt+M दबाएँ।"
+            : "No audio captured. Press Alt+M and speak closer to your mic.";
+          setDictateNotice(msg);
+          playEarcon("error");
+          announceToScreenReader(msg, "assertive");
+          return;
+        }
+
+        sttAbortRef.current?.abort();
+        const ctrl = new AbortController();
+        sttAbortRef.current = ctrl;
+        setIsTranscribing(true);
+
+        const fd = new FormData();
+        fd.append("file", blob, `answer.${ext}`);
+        fd.append("lang", isHi ? "hi" : "en");
+
+        void fetch("/api/v1/stt/transcribe", {
+          method: "POST",
+          body: fd,
+          signal: ctrl.signal,
+        })
+          .then(async (r) => {
+            if (!r.ok) {
+              throw new Error(`HTTP ${r.status}`);
+            }
+            return (await r.json()) as { text?: string };
+          })
+          .then((data) => {
+            if (ctrl.signal.aborted) return;
+            const spoken = (data.text || "").trim();
+            if (!spoken) {
+              const msg = isHi
+                ? "आवाज़ स्पष्ट नहीं सुनाई दी। पुनः प्रयास करें।"
+                : "Could not hear speech clearly. Try again.";
+              setDictateNotice(msg);
+              playEarcon("error");
+              announceToScreenReader(msg, "assertive");
+              return;
+            }
+            const cur = draftTextRef.current.trim();
+            const merged = cur ? `${cur} ${spoken}` : spoken;
+            handleDraftChange(merged);
+            const okMsg = isHi ? `जोड़ा गया: ${spoken}` : `Added: ${spoken}`;
+            setDictateNotice(okMsg);
+            playEarcon("success");
+            announceToScreenReader(okMsg, "polite");
+            const ta = document.getElementById(textareaId) as HTMLTextAreaElement | null;
+            ta?.focus({ preventScroll: true });
+          })
+          .catch((err: unknown) => {
+            if (ctrl.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
+            const msg = isHi
+              ? "उत्तर लिखने की सेवा उपलब्ध नहीं है।"
+              : "Voice-to-text failed. Check your mic or try again.";
+            setDictateNotice(msg);
+            playEarcon("error");
+            announceToScreenReader(msg, "assertive");
+          })
+          .finally(() => {
+            if (sttAbortRef.current === ctrl) sttAbortRef.current = null;
+            setIsTranscribing(false);
+          });
+      };
+
+      recorder.start();
+      setIsDictating(true);
+      const listenMsg = isHi
+        ? "सुन रहा हूँ... रोकने के लिए Alt+M दबाएँ।"
+        : "Listening... speak your answer, then press Alt+M to stop.";
+      setDictateNotice(listenMsg);
+      playEarcon("micReady");
+      announceToScreenReader(listenMsg, "polite");
+    } catch {
+      const msg = isHi
+        ? "माइक्रोफ़ोन अनुमति नहीं मिली।"
+        : "Microphone permission denied. Allow mic access to dictate your answer.";
+      setDictateNotice(msg);
+      playEarcon("error");
+      announceToScreenReader(msg, "assertive");
+    }
+  }, [isDictating, isHi, isTranscribing, stopDictation, stopSpeech, textareaId]);
 
   const handleClose = () => {
     stopSpeech();
+    stopDictation(true);
+    setDictateNotice(null);
     onClose();
   };
 
@@ -553,6 +730,20 @@ export function AssignmentDetailModal({
           e.preventDefault();
           e.stopPropagation();
           handleClose();
+          return;
+        }
+        if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "r" || e.key === "R")) {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleReadAloud();
+          return;
+        }
+        if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "m" || e.key === "M")) {
+          if (!isGraded && editingSubmission) {
+            e.preventDefault();
+            e.stopPropagation();
+            void handleToggleDictation();
+          }
           return;
         }
         if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "r" || e.key === "R")) {
@@ -795,11 +986,52 @@ export function AssignmentDetailModal({
                   <label htmlFor={textareaId} className="text-sm font-bold">
                     {isHi ? "आपका उत्तर" : "Your Response"}
                   </label>
-                  <span id={countId} className="text-[11px] mono-data text-[var(--ink-secondary)]">
-                    {wordCount} {isHi ? "शब्द" : wordCount === 1 ? "word" : "words"} · {charCount}{" "}
-                    {isHi ? "अक्षर" : charCount === 1 ? "char" : "chars"}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isTranscribing || submitting}
+                      aria-pressed={isDictating}
+                      aria-keyshortcuts="Alt+M"
+                      onClick={() => void handleToggleDictation()}
+                      className={`min-h-8 px-3 lms-control border-[1.5px] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60 ${
+                        isDictating
+                          ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)]"
+                          : "border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                      }`}
+                    >
+                      {isTranscribing ? (
+                        <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                      ) : isDictating ? (
+                        <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isTranscribing
+                          ? isHi
+                            ? "लिख रहा हूँ..."
+                            : "Transcribing..."
+                          : isDictating
+                            ? isHi
+                              ? "रोकें (Alt+M)"
+                              : "Stop Dictating (Alt+M)"
+                            : isHi
+                              ? "बोलकर लिखें (Alt+M)"
+                              : "Dictate Answer (Alt+M)"}
+                      </span>
+                    </button>
+                    <span id={countId} className="text-[11px] mono-data text-[var(--ink-secondary)]">
+                      {wordCount} {isHi ? "शब्द" : wordCount === 1 ? "word" : "words"} · {charCount}{" "}
+                      {isHi ? "अक्षर" : charCount === 1 ? "char" : "chars"}
+                    </span>
+                  </div>
                 </div>
+
+                {dictateNotice && (
+                  <p className="text-[11px] font-medium text-[var(--ink-secondary)]" aria-live="polite">
+                    {dictateNotice}
+                  </p>
+                )}
 
                 <textarea
                   id={textareaId}
