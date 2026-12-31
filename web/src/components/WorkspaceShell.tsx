@@ -7838,6 +7838,22 @@ export function WorkspaceShell() {
       />
     ) : null;
 
+  if (!editionInfo.isResolved && appScreen === "library") {
+    return (
+      <>
+        {persistentRemoteAudioEl}
+        <main
+          id="reader-main"
+          className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-secondary)] flex items-center justify-center"
+        >
+          <output className="text-sm font-medium">
+            {lang === "hi" ? "STEMSense लोड हो रहा है…" : "Loading STEMSense…"}
+          </output>
+        </main>
+      </>
+    );
+  }
+
   if (
     editionInfo.edition === "teacher" &&
     !editionHomeDismissed &&
