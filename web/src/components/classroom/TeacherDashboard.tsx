@@ -69,6 +69,12 @@ export function TeacherDashboard({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!statusMsg) return;
+    const t = window.setTimeout(() => setStatusMsg(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [statusMsg]);
+
   // Create class form
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [className, setClassName] = useState("");
@@ -566,8 +572,16 @@ export function TeacherDashboard({
           )}
 
           {statusMsg && !errorMsg && (
-            <output className="block p-3 lms-surface border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] text-sm font-medium">
-              {statusMsg}
+            <output className="flex items-center justify-between gap-3 p-3 lms-surface border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] text-sm font-medium">
+              <span>{statusMsg}</span>
+              <button
+                type="button"
+                onClick={() => setStatusMsg(null)}
+                aria-label={isHi ? "सूचना बंद करें" : "Dismiss notification"}
+                className="p-1 lms-control text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] shrink-0"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
             </output>
           )}
 
