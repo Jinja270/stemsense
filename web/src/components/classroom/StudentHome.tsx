@@ -1206,8 +1206,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             </h2>
             <p className="text-sm sm:text-base text-[var(--ink-secondary)]">
               {isHi
-                ? "शिक्षक की कक्षा से जुड़ें या अपनी गति से स्व-अध्ययन पुस्तकालय खोलें।"
-                : "Join your teacher's class with a code, or jump straight into Self Study."}
+                ? "अपने असाइनमेंट, क्विज़ और प्रश्न देखें, या सीधे स्व-अध्ययन पुस्तकालय खोलें।"
+                : "Check your assignments, quizzes, and doubts, or jump straight into Self Study."}
             </p>
           </div>
 
