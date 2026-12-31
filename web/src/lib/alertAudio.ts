@@ -525,6 +525,10 @@ function enqueueClip(entry: QueuedAlertEntry): void {
   drainQueue();
 }
 
+export function isAlertAudioPlaying(): boolean {
+  return isPlayingQueue || clipQueue.length > 0;
+}
+
 /**
  * Play a non-interrupting pre-baked alert clip on a single dedicated overlay HTMLAudioElement.
  * Never touches UnifiedSpeechController, controllerRef, playRequestIdRef, or window.speechSynthesis.

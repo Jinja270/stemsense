@@ -852,6 +852,10 @@ let nextSpeechControllerId = 0;
 let activeSpeechControllerId: number | null = null;
 let activeSpeechControllerPreempt: (() => void) | null = null;
 
+export function isAnySpeechControllerActive(): boolean {
+  return activeSpeechControllerId !== null;
+}
+
 export class UnifiedSpeechController {
   private readonly controllerId = ++nextSpeechControllerId;
   private audio: HTMLAudioElement | null = null;

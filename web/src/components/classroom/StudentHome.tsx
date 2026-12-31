@@ -43,7 +43,7 @@ import {
 } from "@/components/classroom/StudentDoubtsPanel";
 import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
 import { isValidRoomCode, normalizeServerBaseUrl, sanitizeRoomCode } from "@/lib/classroomSync";
-import { playAlertClip } from "@/lib/alertAudio";
+import { isAlertAudioPlaying, playAlertClip } from "@/lib/alertAudio";
 import { playEarcon } from "@/lib/audioCues";
 import {
   type ClassRecord,
@@ -55,7 +55,7 @@ import {
   updateProfile,
 } from "@/lib/lmsClient";
 import { type VisionProfileId } from "@/lib/visionProfiles";
-import { UnifiedSpeechController, getDefaultVoice } from "@/lib/ttsClient";
+import { UnifiedSpeechController, getDefaultVoice, isAnySpeechControllerActive } from "@/lib/ttsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 const QUICK_VISION_OPTIONS: Array<{ id: VisionProfileId; labelEn: string; labelHi: string }> = [
@@ -1337,7 +1337,9 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     }
     const timer = window.setTimeout(() => {
       if (screenReaderModeRef.current) return;
+      if (isAlertAudioPlaying() || isAnySpeechControllerActive()) return;
       try {
+        if (window.sessionStorage.getItem(CLASS_ENDED_NOTICE_STORAGE_KEY)) return;
         if (window.sessionStorage.getItem(STUDENT_HOME_GREETED_KEY) === "1") return;
         window.sessionStorage.setItem(STUDENT_HOME_GREETED_KEY, "1");
       } catch {

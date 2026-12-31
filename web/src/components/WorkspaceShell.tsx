@@ -6023,8 +6023,7 @@ export function WorkspaceShell() {
       setAppScreen("library");
     }
     setStatusMessage(notice);
-    speakAnnouncement(notice);
-  }, [editionInfo.edition, speakAnnouncement]);
+  }, [editionInfo.edition]);
 
   useEffect(() => {
     return () => {
@@ -6089,7 +6088,7 @@ export function WorkspaceShell() {
               ? "नोट्स सहेज लिए गए हैं। छात्र गृह पर लौट रहे हैं..."
               : "Notes saved. Returning to Student Home...";
             setClassEndingState("saved");
-            speakAnnouncement(savedMsg);
+            setStatusMessage(savedMsg);
             classEndingTimerRef.current = window.setTimeout(() => {
               finalizeStudentClassEnd();
             }, 1100);
