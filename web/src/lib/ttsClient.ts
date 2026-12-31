@@ -341,6 +341,8 @@ export async function fetchTtsVoices(): Promise<TtsVoiceInfo[]> {
   }
 }
 
+export type TtsPriority = "high" | "normal" | "low";
+
 export interface SynthesizeParams {
   text: string;
   lang: StudyLanguageCode;
@@ -348,27 +350,371 @@ export interface SynthesizeParams {
   rate: SpeechRate;
   skipTimestamps?: boolean;
   signal?: AbortSignal;
+  priority?: TtsPriority;
+  baseUrl?: string;
 }
+
+export type SynthesizeSpeechParams = SynthesizeParams;
+
+export interface PrefetchSpeechParams extends SynthesizeParams {
+  fastFirstChunk?: boolean;
+}
+
+export interface PrefetchSpeechChunksParams {
+  text: string;
+  lang?: StudyLanguageCode;
+  voice?: string;
+  rate?: SpeechRate | number;
+  skipTimestamps?: boolean;
+  fastFirstChunk?: boolean;
+  maxChunks?: number;
+  baseUrl?: string;
+  signal?: AbortSignal;
+}
+
+const PRIORITY_RANK: Record<TtsPriority, number> = {
+  high: 0,
+  normal: 1,
+  low: 2,
+};
+
+const LOW_LANE_IDLE_GRACE_MS = 60;
 
 const ttsMemoryCache = new Map<string, TtsResponse>();
 
-interface InflightTtsEntry {
-  promise: Promise<TtsResponse>;
-  controller: AbortController;
-  subscribers: number;
+interface SchedulerSubscriber {
+  priority: TtsPriority;
+  resolve: (value: TtsResponse) => void;
+  reject: (err: unknown) => void;
+  cleanup: () => void;
   settled: boolean;
 }
 
-const inflightTtsRequests = new Map<string, InflightTtsEntry>();
+interface SchedulerEntry {
+  key: string;
+  trimmed: string;
+  lang: StudyLanguageCode;
+  voice: string | undefined;
+  rate: SpeechRate;
+  skipTimestamps: boolean;
+  baseUrl: string;
+  pronunciationMap: Record<string, string>;
+  initialPriority: TtsPriority;
+  effectivePriority: TtsPriority;
+  state: "queued" | "inflight" | "settled";
+  preempted: boolean;
+  controller: AbortController;
+  subscribers: Set<SchedulerSubscriber>;
+}
+
+const inflightTtsRequests = new Map<string, SchedulerEntry>();
+const highQueue: SchedulerEntry[] = [];
+const normalQueue: SchedulerEntry[] = [];
+const lowQueue: SchedulerEntry[] = [];
+const inFlightEntries = new Set<SchedulerEntry>();
+let isPumpingScheduler = false;
+let lowResumeAt = 0;
+let lowResumeTimerId: ReturnType<typeof setTimeout> | null = null;
+
+function normalizePriority(priority?: TtsPriority): TtsPriority {
+  if (priority === "high" || priority === "normal" || priority === "low") {
+    return priority;
+  }
+  return "normal";
+}
+
+function normalizeBaseUrl(baseUrl?: string): string {
+  return (baseUrl ?? "").trim().replace(/\/+$/, "");
+}
+
+function resolveTtsEndpoint(baseUrl?: string): string {
+  const base = normalizeBaseUrl(baseUrl);
+  return base ? `${base}/api/v1/tts` : "/api/v1/tts";
+}
+
+function resolveAudioUrl(audioUrl: string, baseUrl?: string): string {
+  const base = normalizeBaseUrl(baseUrl);
+  if (!base || !audioUrl) return audioUrl;
+  if (/^(https?:|data:|blob:)/i.test(audioUrl)) return audioUrl;
+  if (audioUrl.startsWith("/")) return `${base}${audioUrl}`;
+  return `${base}/${audioUrl}`;
+}
+
+function getQueueForPriority(priority: TtsPriority): SchedulerEntry[] {
+  if (priority === "high") return highQueue;
+  if (priority === "normal") return normalQueue;
+  return lowQueue;
+}
+
+function removeFromQueue(entry: SchedulerEntry, priority: TtsPriority): void {
+  const q = getQueueForPriority(priority);
+  const idx = q.indexOf(entry);
+  if (idx >= 0) {
+    q.splice(idx, 1);
+  }
+}
+
+function recomputeEntryPriority(entry: SchedulerEntry): void {
+  let best: TtsPriority = entry.initialPriority;
+  if (entry.subscribers.size > 0) {
+    best = "low";
+    for (const sub of entry.subscribers) {
+      if (PRIORITY_RANK[sub.priority] < PRIORITY_RANK[best]) {
+        best = sub.priority;
+      }
+    }
+  }
+  if (best === entry.effectivePriority) return;
+  const prev = entry.effectivePriority;
+  entry.effectivePriority = best;
+  if (entry.state === "queued") {
+    removeFromQueue(entry, prev);
+    getQueueForPriority(best).push(entry);
+  }
+}
+
+function bumpEntryPriority(entry: SchedulerEntry, priority: TtsPriority): void {
+  if (PRIORITY_RANK[priority] >= PRIORITY_RANK[entry.effectivePriority]) return;
+  const prev = entry.effectivePriority;
+  entry.effectivePriority = priority;
+  if (entry.state === "queued") {
+    removeFromQueue(entry, prev);
+    getQueueForPriority(priority).push(entry);
+  }
+}
+
+function countActiveByPriority(priority: TtsPriority): number {
+  let n = 0;
+  for (const entry of inFlightEntries) {
+    if (entry.effectivePriority === priority) n += 1;
+  }
+  return n;
+}
+
+function scheduleLowLaneResume(delayMs: number): void {
+  const targetAt = Date.now() + Math.max(0, delayMs);
+  if (targetAt > lowResumeAt) {
+    lowResumeAt = targetAt;
+  }
+  if (lowResumeTimerId !== null) return;
+  const waitMs = Math.max(0, lowResumeAt - Date.now());
+  lowResumeTimerId = setTimeout(() => {
+    lowResumeTimerId = null;
+    if (Date.now() < lowResumeAt) {
+      scheduleLowLaneResume(lowResumeAt - Date.now());
+      return;
+    }
+    pumpScheduler();
+  }, waitMs);
+}
+
+function abortPureLowInFlight(exclude?: SchedulerEntry): void {
+  for (const entry of inFlightEntries) {
+    if (entry === exclude) continue;
+    if (entry.effectivePriority === "low" && !entry.preempted) {
+      entry.preempted = true;
+      if (inflightTtsRequests.get(entry.key) === entry) {
+        inflightTtsRequests.delete(entry.key);
+      }
+      entry.controller.abort();
+    }
+  }
+}
+
+function settleEntry(entry: SchedulerEntry, outcome: { ok: true; value: TtsResponse } | { ok: false; err: unknown }): void {
+  if (entry.state === "settled") return;
+  entry.state = "settled";
+  if (inflightTtsRequests.get(entry.key) === entry) {
+    inflightTtsRequests.delete(entry.key);
+  }
+  const subs = Array.from(entry.subscribers);
+  entry.subscribers.clear();
+  for (const sub of subs) {
+    if (sub.settled) continue;
+    sub.settled = true;
+    sub.cleanup();
+    if (outcome.ok) {
+      sub.resolve(outcome.value);
+    } else {
+      sub.reject(outcome.err);
+    }
+  }
+}
+
+function dispatchEntry(entry: SchedulerEntry): void {
+  if (entry.state !== "queued") return;
+  if (entry.subscribers.size === 0) {
+    settleEntry(entry, { ok: false, err: abortError() });
+    return;
+  }
+
+  entry.state = "inflight";
+  inFlightEntries.add(entry);
+
+  const requestPriority = entry.effectivePriority;
+  const endpoint = resolveTtsEndpoint(entry.baseUrl);
+  let timedOut = false;
+  const timerId = setTimeout(() => {
+    timedOut = true;
+    entry.controller.abort();
+  }, 90000);
+
+  void (async () => {
+    try {
+      let res: Response;
+      try {
+        res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: entry.trimmed,
+            lang: entry.lang,
+            voice: entry.voice || getDefaultVoice(entry.lang),
+            rate: entry.rate,
+            skip_timestamps: entry.skipTimestamps,
+            pronunciation_map: entry.pronunciationMap,
+            priority: requestPriority,
+          }),
+          signal: entry.controller.signal,
+        });
+      } catch (err) {
+        if (timedOut) {
+          throw new Error("TTS request timed out after 90s");
+        }
+        throw err;
+      }
+
+      if (!res.ok) {
+        const detail = await res.text().catch(() => res.statusText);
+        throw new Error(`TTS failed (${res.status}): ${detail}`);
+      }
+
+      const data = (await res.json()) as TtsResponse;
+      if (!data || !data.audio_url) {
+        throw new Error("TTS response missing audio_url");
+      }
+
+      const resolved: TtsResponse =
+        entry.baseUrl && data.audio_url
+          ? { ...data, audio_url: resolveAudioUrl(data.audio_url, entry.baseUrl) }
+          : data;
+
+      setCachedTts(entry.key, resolved);
+      settleEntry(entry, { ok: true, value: resolved });
+    } catch (err) {
+      settleEntry(entry, { ok: false, err });
+    } finally {
+      clearTimeout(timerId);
+      const wasForeground =
+        entry.effectivePriority === "high" || entry.effectivePriority === "normal";
+      inFlightEntries.delete(entry);
+      if (wasForeground && lowQueue.length > 0) {
+        scheduleLowLaneResume(LOW_LANE_IDLE_GRACE_MS);
+      } else if (wasForeground) {
+        lowResumeAt = Math.max(lowResumeAt, Date.now() + LOW_LANE_IDLE_GRACE_MS);
+      }
+      pumpScheduler();
+    }
+  })();
+}
+
+function pumpScheduler(): void {
+  if (isPumpingScheduler) return;
+  isPumpingScheduler = true;
+  try {
+    // 1. High-priority lane: strictly 1 in-flight at a time (FIFO within high).
+    //    Prevents preempted navigation announcements from piling up on the backend
+    //    before the user's latest speech request runs; aborts pure-low in-flight fetches.
+    if (highQueue.length > 0 && countActiveByPriority("high") === 0) {
+      while (highQueue.length > 0) {
+        const next = highQueue.shift()!;
+        if (next.state !== "queued" || next.subscribers.size === 0) continue;
+        abortPureLowInFlight(next);
+        dispatchEntry(next);
+        break;
+      }
+    }
+
+    // 2. Normal-priority lane (lookahead / default):
+    //    Strictly 1 in-flight at a time, only when no high job is active or queued.
+    if (
+      normalQueue.length > 0 &&
+      highQueue.length === 0 &&
+      countActiveByPriority("high") === 0 &&
+      countActiveByPriority("normal") === 0
+    ) {
+      while (normalQueue.length > 0) {
+        const next = normalQueue.shift()!;
+        if (next.state !== "queued" || next.subscribers.size === 0) continue;
+        abortPureLowInFlight(next);
+        dispatchEntry(next);
+        break;
+      }
+    }
+
+    // 3. Low-priority lane (all background warmers / prefetches):
+    //    Strictly 1 in-flight globally, NEVER while any high/normal job is active or queued.
+    if (
+      lowQueue.length > 0 &&
+      highQueue.length === 0 &&
+      normalQueue.length === 0 &&
+      inFlightEntries.size === 0
+    ) {
+      const remainingGrace = lowResumeAt - Date.now();
+      if (remainingGrace > 0) {
+        scheduleLowLaneResume(remainingGrace);
+      } else {
+        while (lowQueue.length > 0) {
+          const next = lowQueue.shift()!;
+          if (next.state !== "queued" || next.subscribers.size === 0) continue;
+          dispatchEntry(next);
+          break;
+        }
+      }
+    }
+  } finally {
+    isPumpingScheduler = false;
+  }
+}
+
+export function clearLowPriorityPrefetchQueue(): void {
+  if (lowQueue.length === 0) return;
+  const dropped = lowQueue.splice(0, lowQueue.length);
+  const err = abortError();
+  for (const entry of dropped) {
+    settleEntry(entry, { ok: false, err });
+  }
+}
 
 function makeCacheKey(
   text: string,
   lang: StudyLanguageCode,
   voice: string | undefined,
   rate: SpeechRate,
-  skipTimestamps = false
+  skipTimestamps = false,
+  baseUrl?: string
 ): string {
-  return `${lang}|${voice ?? "default"}|${rate}|${skipTimestamps ? "fast" : "full"}|${text.trim()}`;
+  const normBase = normalizeBaseUrl(baseUrl);
+  const basePrefix = normBase ? `base:${normBase}|` : "";
+  return `${basePrefix}${lang}|${voice ?? "default"}|${rate}|${skipTimestamps ? "fast" : "full"}|${text.trim()}`;
+}
+
+function promoteTtsRequest(
+  text: string,
+  lang: StudyLanguageCode,
+  voice: string | undefined,
+  rate: SpeechRate,
+  skipTimestamps: boolean,
+  baseUrl: string | undefined,
+  priority: TtsPriority
+): void {
+  const trimmed = text.trim();
+  const fullKey = makeCacheKey(trimmed, lang, voice, rate, false, baseUrl);
+  const key = skipTimestamps ? makeCacheKey(trimmed, lang, voice, rate, true, baseUrl) : fullKey;
+  const entry = inflightTtsRequests.get(fullKey) || (key !== fullKey ? inflightTtsRequests.get(key) : undefined);
+  if (!entry || entry.state === "settled") return;
+  bumpEntryPriority(entry, priority);
+  pumpScheduler();
 }
 
 function abortError(): DOMException {
@@ -420,14 +766,23 @@ export function clearTtsClientCache(): void {
   clearPrefetchedAudioElements();
 }
 
-export async function prefetchSpeech(params: SynthesizeParams): Promise<TtsResponse | null> {
-  const clean = params.text.trim();
+export async function prefetchSpeech(params: PrefetchSpeechParams): Promise<TtsResponse | null> {
+  const rawClean = params.text.trim();
+  if (!rawClean || params.signal?.aborted) return null;
+  const clean =
+    params.fastFirstChunk !== undefined
+      ? getFirstSpeechChunk(rawClean, {
+          fastFirstChunk: params.skipTimestamps ? true : params.fastFirstChunk,
+        })
+      : rawClean;
   if (!clean || params.signal?.aborted) return null;
   try {
     const res = await synthesizeSpeech({
       ...params,
       text: clean,
       skipTimestamps: params.skipTimestamps ?? false,
+      priority: "low",
+      baseUrl: params.baseUrl,
     });
     if (params.signal?.aborted || !res?.audio_url) return null;
     if (typeof window !== "undefined" && !prefetchedAudioElements.has(res.audio_url)) {
@@ -456,6 +811,36 @@ export async function prefetchSpeech(params: SynthesizeParams): Promise<TtsRespo
   }
 }
 
+export function prefetchSpeechChunks(params: PrefetchSpeechChunksParams): void {
+  const clean = params.text.trim();
+  if (!clean || params.signal?.aborted) return;
+  const lang = normalizeStudyLang(params.lang);
+  const rate = (params.rate ?? 1.0) as SpeechRate;
+  const skipTimestamps = params.skipTimestamps ?? false;
+  const fastFirstChunk = skipTimestamps ? true : params.fastFirstChunk;
+  const chunks = splitIntoSpeechChunks(clean, { fastFirstChunk });
+  if (chunks.length === 0) return;
+
+  const limit =
+    typeof params.maxChunks === "number" && Number.isFinite(params.maxChunks)
+      ? Math.max(0, Math.floor(params.maxChunks))
+      : chunks.length;
+  const selected = chunks.slice(0, limit);
+
+  for (const chunk of selected) {
+    if (params.signal?.aborted) break;
+    void prefetchSpeech({
+      text: chunk.text,
+      lang,
+      voice: params.voice,
+      rate,
+      skipTimestamps,
+      baseUrl: params.baseUrl,
+      signal: params.signal,
+    });
+  }
+}
+
 export async function synthesizeSpeech({
   text,
   lang,
@@ -463,12 +848,16 @@ export async function synthesizeSpeech({
   rate,
   skipTimestamps = false,
   signal,
+  priority,
+  baseUrl,
 }: SynthesizeParams): Promise<TtsResponse> {
   const trimmed = text.trim();
+  const effectivePriority = normalizePriority(priority);
+  const normBaseUrl = normalizeBaseUrl(baseUrl);
   const pronunciationMap = loadPronunciationMap();
   const hasPronOverrides = Object.keys(pronunciationMap).length > 0;
-  const fullKey = makeCacheKey(trimmed, lang, voice, rate, false);
-  const key = skipTimestamps ? makeCacheKey(trimmed, lang, voice, rate, true) : fullKey;
+  const fullKey = makeCacheKey(trimmed, lang, voice, rate, false, normBaseUrl);
+  const key = skipTimestamps ? makeCacheKey(trimmed, lang, voice, rate, true, normBaseUrl) : fullKey;
   const cached = !hasPronOverrides
     ? getCachedTts(fullKey) || (key !== fullKey ? getCachedTts(key) : undefined)
     : undefined;
@@ -478,116 +867,74 @@ export async function synthesizeSpeech({
     throw abortError();
   }
 
-  let inflightKey = key;
   let entry = inflightTtsRequests.get(fullKey);
-  if (entry) {
-    inflightKey = fullKey;
-  } else {
+  if (!entry && key !== fullKey) {
     entry = inflightTtsRequests.get(key);
   }
 
-  if (!entry) {
-    inflightKey = key;
-    const controller = new AbortController();
-    let timedOut = false;
-    const timerId = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, 90000);
+  if (entry && entry.state !== "settled") {
+    bumpEntryPriority(entry, effectivePriority);
+  } else {
+    entry = {
+      key,
+      trimmed,
+      lang,
+      voice,
+      rate,
+      skipTimestamps,
+      baseUrl: normBaseUrl,
+      pronunciationMap,
+      initialPriority: effectivePriority,
+      effectivePriority,
+      state: "queued",
+      preempted: false,
+      controller: new AbortController(),
+      subscribers: new Set(),
+    };
+    inflightTtsRequests.set(key, entry);
+    getQueueForPriority(effectivePriority).push(entry);
+  }
 
-    const nextEntry: InflightTtsEntry = {
-      promise: Promise.resolve(undefined as unknown as TtsResponse),
-      controller,
-      subscribers: 0,
+  const targetEntry = entry;
+
+  return await new Promise<TtsResponse>((resolve, reject) => {
+    const onAbort = () => {
+      if (sub.settled) return;
+      sub.settled = true;
+      sub.cleanup();
+      targetEntry.subscribers.delete(sub);
+      if (targetEntry.subscribers.size === 0 && targetEntry.state !== "settled") {
+        if (targetEntry.state === "queued") {
+          removeFromQueue(targetEntry, targetEntry.effectivePriority);
+          settleEntry(targetEntry, { ok: false, err: abortError() });
+        } else if (targetEntry.state === "inflight") {
+          if (inflightTtsRequests.get(targetEntry.key) === targetEntry) {
+            inflightTtsRequests.delete(targetEntry.key);
+          }
+          targetEntry.controller.abort();
+        }
+      } else if (targetEntry.state !== "settled") {
+        recomputeEntryPriority(targetEntry);
+      }
+      pumpScheduler();
+      reject(abortError());
+    };
+
+    const sub: SchedulerSubscriber = {
+      priority: effectivePriority,
+      resolve,
+      reject,
+      cleanup: () => {
+        signal?.removeEventListener("abort", onAbort);
+      },
       settled: false,
     };
 
-    nextEntry.promise = (async (): Promise<TtsResponse> => {
-      let res: Response;
-      try {
-        res = await fetch("/api/v1/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: trimmed,
-            lang,
-            voice: voice || getDefaultVoice(lang),
-            rate,
-            skip_timestamps: skipTimestamps,
-            pronunciation_map: pronunciationMap,
-          }),
-          signal: controller.signal,
-        });
-      } catch (err) {
-        if (timedOut) {
-          throw new Error("TTS request timed out after 90s");
-        }
-        throw err;
-      } finally {
-        clearTimeout(timerId);
-      }
-
-      if (!res.ok) {
-        const detail = await res.text().catch(() => res.statusText);
-        throw new Error(`TTS failed (${res.status}): ${detail}`);
-      }
-
-      const data = (await res.json()) as TtsResponse;
-      if (!data || !data.audio_url) {
-        throw new Error("TTS response missing audio_url");
-      }
-
-      setCachedTts(inflightKey, data);
-      return data;
-    })().finally(() => {
-      nextEntry.settled = true;
-      if (inflightTtsRequests.get(inflightKey) === nextEntry) {
-        inflightTtsRequests.delete(inflightKey);
-      }
-    });
-
-    entry = nextEntry;
-    inflightTtsRequests.set(inflightKey, entry);
-  }
-
-  entry.subscribers += 1;
-
-  if (!signal) {
-    try {
-      return await entry.promise;
-    } finally {
-      entry.subscribers -= 1;
+    targetEntry.subscribers.add(sub);
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
     }
-  }
-
-  const activeKey = inflightKey;
-  return await new Promise<TtsResponse>((resolve, reject) => {
-    let done = false;
-    const finish = (cb: () => void) => {
-      if (done) return;
-      done = true;
-      signal.removeEventListener("abort", onAbort);
-      entry!.subscribers -= 1;
-      cb();
-    };
-
-    const onAbort = () => {
-      finish(() => {
-        if (entry!.subscribers <= 0 && !entry!.settled) {
-          entry!.controller.abort();
-          if (inflightTtsRequests.get(activeKey) === entry) {
-            inflightTtsRequests.delete(activeKey);
-          }
-        }
-        reject(abortError());
-      });
-    };
-
-    signal.addEventListener("abort", onAbort, { once: true });
-    entry!.promise.then(
-      (val) => finish(() => resolve(val)),
-      (err) => finish(() => reject(err))
-    );
+    pumpScheduler();
   });
 }
 
@@ -682,7 +1029,8 @@ export function splitIntoSpeechChunks(
   }
 
   if (rawSentences.length <= 1) {
-    // For single sentences up to 26 words, split chunk[0] at a clause break in words 8-14 if present.
+    // For single sentences up to 26 words, split chunk[0] at a clause break in words 8-14 if present
+    // (or strong colon/semicolon/dash break in words 4-7 when fastFirstChunk is enabled).
     if (tokens.length <= 26) {
       if (fastFirstChunk || tokens.length > 16) {
         const maxBreak = Math.min(14, tokens.length - 4);
@@ -697,6 +1045,21 @@ export function splitIntoSpeechChunks(
                 wordCount: tokens.length - k,
               },
             ];
+          }
+        }
+        if (fastFirstChunk) {
+          for (let k = Math.min(7, tokens.length - 4); k >= 4; k -= 1) {
+            if (/[:;—–]$/.test(tokens[k - 1])) {
+              return [
+                { text: tokens.slice(0, k).join(" "), wordOffset: 0, sentenceOffset: 0, wordCount: k },
+                {
+                  text: tokens.slice(k).join(" "),
+                  wordOffset: k,
+                  sentenceOffset: 0,
+                  wordCount: tokens.length - k,
+                },
+              ];
+            }
           }
         }
       }
@@ -747,7 +1110,8 @@ export function splitIntoSpeechChunks(
     return chunks;
   }
 
-  // Split an unusually long first sentence (>16 words, or >14 in fast-start mode) at a clause break around words 8-14.
+  // Split an unusually long first sentence (>16 words, or >14 in fast-start mode) at a clause break around words 8-14
+  // (or strong colon/semicolon/dash break in words 4-7 when fastFirstChunk is enabled, e.g. "Question 1 of 1: ...").
   if (rawSentences[0].tokens.length > (fastFirstChunk ? 14 : 16)) {
     const first = rawSentences[0];
     let splitAt = -1;
@@ -756,6 +1120,14 @@ export function splitIntoSpeechChunks(
       if (/[,;:—–]$/.test(first.tokens[k - 1])) {
         splitAt = k;
         break;
+      }
+    }
+    if (splitAt < 0 && fastFirstChunk) {
+      for (let k = Math.min(7, first.tokens.length - 4); k >= 4; k -= 1) {
+        if (/[:;—–]$/.test(first.tokens[k - 1])) {
+          splitAt = k;
+          break;
+        }
       }
     }
     if (splitAt > 0) {
@@ -800,8 +1172,11 @@ export function splitIntoSpeechChunks(
   return merged;
 }
 
-export function getFirstSpeechChunk(text: string): string {
-  const chunks = splitIntoSpeechChunks(text);
+export function getFirstSpeechChunk(
+  text: string,
+  options?: SplitSpeechChunksOptions
+): string {
+  const chunks = splitIntoSpeechChunks(text, options);
   return chunks.length > 0 ? chunks[0].text : text.trim();
 }
 
@@ -824,6 +1199,8 @@ export interface PlayRequest {
   rate: SpeechRate;
   startWordIndex?: number;
   skipTimestamps?: boolean;
+  fastFirstChunk?: boolean;
+  baseUrl?: string;
 }
 
 function buildFallbackWords(text: string, rate: number): TtsWordTiming[] {
@@ -1088,13 +1465,16 @@ export class UnifiedSpeechController {
       return;
     }
 
-    const chunks = req.skipTimestamps
-      ? splitIntoSpeechChunks(text, { fastFirstChunk: true })
-      : splitIntoSpeechChunks(text);
+    clearLowPriorityPrefetchQueue();
+
+    const chunks = splitIntoSpeechChunks(text, {
+      fastFirstChunk: req.skipTimestamps ? true : (req.fastFirstChunk ?? undefined),
+    });
     const totalChunks = chunks.length;
     const chunkPromises = new Map<number, Promise<TtsResponse>>();
     let nearEndFired = false;
     let startedFired = false;
+    let activePlaybackIdx = 0;
 
     const preloadUrl = (audioUrl: string) => {
       if (typeof window === "undefined" || this.preloadedAudio.has(audioUrl)) return;
@@ -1122,16 +1502,35 @@ export class UnifiedSpeechController {
       }
     };
 
-    const fetchChunk = (idx: number, signal?: AbortSignal): Promise<TtsResponse> => {
-      const existing = chunkPromises.get(idx);
-      if (existing) return existing;
+    const fetchChunk = (
+      idx: number,
+      signal?: AbortSignal,
+      priority: TtsPriority = "high"
+    ): Promise<TtsResponse> => {
       const chunk = chunks[idx];
+      const existing = chunkPromises.get(idx);
+      if (existing) {
+        if (priority === "high") {
+          promoteTtsRequest(
+            chunk.text,
+            req.lang,
+            req.voice,
+            req.rate,
+            Boolean(req.skipTimestamps),
+            req.baseUrl,
+            "high"
+          );
+        }
+        return existing;
+      }
       const p = synthesizeSpeech({
         text: chunk.text,
         lang: req.lang,
         voice: req.voice,
         rate: req.rate,
         skipTimestamps: req.skipTimestamps,
+        priority,
+        baseUrl: req.baseUrl,
         signal,
       }).then((res) => {
         if (token === this.sessionToken) {
@@ -1143,12 +1542,13 @@ export class UnifiedSpeechController {
       return p;
     };
 
-    // Sequential 3-chunk lookahead prefetch so local TTS workers (Supertonic 3 / Kokoro) never starve chunk[0]
+    // Sequential 2-chunk lookahead prefetch at "normal" priority (strictly 1 in flight at a time,
+    // dispatched ONLY after active chunk[i] resolves) so local TTS workers never starve active audio.
     let prefetchCursor = 1;
     let prefetchInFlight = false;
     const pumpLookahead = (currentIdx: number) => {
       if (prefetchInFlight || token !== this.sessionToken) return;
-      const targetMax = Math.min(totalChunks - 1, currentIdx + 3);
+      const targetMax = Math.min(totalChunks - 1, currentIdx + 2);
       if (prefetchCursor <= currentIdx) prefetchCursor = currentIdx + 1;
       if (prefetchCursor > targetMax) return;
 
@@ -1157,7 +1557,7 @@ export class UnifiedSpeechController {
       prefetchInFlight = true;
       const pfAbort = new AbortController();
       this.prefetchAbortControllers.add(pfAbort);
-      void fetchChunk(nextIdx, pfAbort.signal)
+      void fetchChunk(nextIdx, pfAbort.signal, "normal")
         .catch(() => {
           chunkPromises.delete(nextIdx);
         })
@@ -1165,13 +1565,14 @@ export class UnifiedSpeechController {
           this.prefetchAbortControllers.delete(pfAbort);
           prefetchInFlight = false;
           if (token === this.sessionToken) {
-            pumpLookahead(currentIdx);
+            pumpLookahead(activePlaybackIdx);
           }
         });
     };
 
     for (let i = 0; i < totalChunks; i += 1) {
       if (token !== this.sessionToken) return;
+      activePlaybackIdx = i;
       const chunk = chunks[i];
       const abort = new AbortController();
       this.abortController = abort;
@@ -1183,7 +1584,7 @@ export class UnifiedSpeechController {
 
       let tts: TtsResponse;
       try {
-        tts = await fetchChunk(i, abort.signal);
+        tts = await fetchChunk(i, abort.signal, "high");
       } catch (firstErr) {
         if (token !== this.sessionToken) return;
         chunkPromises.delete(i);
@@ -1197,7 +1598,7 @@ export class UnifiedSpeechController {
         }
         // Retry once before touching browser fallback
         try {
-          tts = await fetchChunk(i, abort.signal);
+          tts = await fetchChunk(i, abort.signal, "high");
         } catch (retryErr) {
           if (token !== this.sessionToken) return;
           chunkPromises.delete(i);

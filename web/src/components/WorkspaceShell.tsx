@@ -146,10 +146,10 @@ import {
   getFirstSpeechChunk,
   isLocalOfflineVoice,
   prefetchSpeech,
+  prefetchSpeechChunks,
   setSpeechPlaybackEnabled,
   splitIntoSpeechChunks,
   stopAllAppAudio,
-  synthesizeSpeech,
   UnifiedSpeechController,
 } from "@/lib/ttsClient";
 import {
@@ -1293,7 +1293,11 @@ export function WorkspaceShell() {
         if (blk.block_type === "diagram") {
           const steps = getTourStepsForBlock(blk, tutorNotesRef.current[blk.block_id], lang);
           if (steps[0]?.narration) {
-            pushUnique(trailingChunks, getFirstSpeechChunk(steps[0].narration), true);
+            pushUnique(
+              trailingChunks,
+              getFirstSpeechChunk(steps[0].narration, { fastFirstChunk: true }),
+              true
+            );
           }
         }
       }
@@ -1302,13 +1306,13 @@ export function WorkspaceShell() {
       void (async () => {
         for (const job of queue) {
           if (abort.signal.aborted) break;
-          // Yield to active playback so TtsAudioController's sequential lookahead owns the engine.
+          // Yield to active playback so UnifiedSpeechController's sequential lookahead owns the engine.
           while (!abort.signal.aborted && isPlayingRef.current) {
             await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
           }
           if (abort.signal.aborted) break;
           try {
-            await synthesizeSpeech({
+            await prefetchSpeech({
               text: job.text,
               lang,
               voice: selectedVoice,
@@ -1681,13 +1685,14 @@ export function WorkspaceShell() {
             if (curIdx < 0) return;
 
             if (block.block_type === "diagram" && tourStepsForIntro.length > 0 && mode === "neural") {
-              void synthesizeSpeech({
-                text: getFirstSpeechChunk(tourStepsForIntro[0].narration),
+              void prefetchSpeech({
+                text: tourStepsForIntro[0].narration,
                 lang: curLang,
                 voice: voiceRef.current,
                 rate: rateRef.current,
                 skipTimestamps: true,
-              }).catch(() => {});
+                fastFirstChunk: true,
+              });
             }
 
             if (curIdx === blocksRef.current.length - 1 && mode === "neural") {
@@ -1700,13 +1705,14 @@ export function WorkspaceShell() {
                 ? bs.currentPage < bs.totalPages
                 : pageIdxRef.current + 1 < curDoc.pages.length;
               const endMsg = buildPageEndMessage(curPageNum, hasNext, curLang);
-              void synthesizeSpeech({
+              void prefetchSpeech({
                 text: endMsg,
                 lang: curLang,
                 voice: voiceRef.current,
                 rate: rateRef.current,
                 skipTimestamps: true,
-              }).catch(() => {});
+                fastFirstChunk: true,
+              });
               return;
             }
 
@@ -1721,12 +1727,13 @@ export function WorkspaceShell() {
             const cachedNote = tutorNotesRef.current[nextBlk.block_id];
             if (narrationModeRef.current === "teach" && cachedNote?.narration) {
               if (mode === "neural") {
-                void synthesizeSpeech({
-                  text: getFirstSpeechChunk(cachedNote.narration),
+                void prefetchSpeech({
+                  text: cachedNote.narration,
                   lang: curLang,
                   voice: voiceRef.current,
                   rate: rateRef.current,
-                }).catch(() => {});
+                  fastFirstChunk: false,
+                });
               }
             } else if (narrationModeRef.current === "teach") {
               void fetchTutorNarration({
@@ -1738,23 +1745,25 @@ export function WorkspaceShell() {
               })
                 .then((note) => {
                   if (mode === "neural" && note.narration) {
-                    return synthesizeSpeech({
-                      text: getFirstSpeechChunk(note.narration),
+                    return prefetchSpeech({
+                      text: note.narration,
                       lang: curLang,
                       voice: voiceRef.current,
                       rate: rateRef.current,
+                      fastFirstChunk: false,
                     });
                   }
-                  return undefined;
+                  return null;
                 })
                 .catch(() => {});
             } else if (mode === "neural") {
-              void synthesizeSpeech({
-                text: getFirstSpeechChunk(nextFallback),
+              void prefetchSpeech({
+                text: nextFallback,
                 lang: curLang,
                 voice: voiceRef.current,
                 rate: rateRef.current,
-              }).catch(() => {});
+                fastFirstChunk: false,
+              });
             }
           } catch {
             // Best-effort prefetch only
@@ -2044,23 +2053,6 @@ export function WorkspaceShell() {
 
       const nextStep = steps[clamped + 1];
       const endPromptText = buildTourEndMessage(curLang);
-      if (nextStep) {
-        void synthesizeSpeech({
-          text: nextStep.narration,
-          lang: curLang,
-          voice: voiceRef.current,
-          rate: rateRef.current,
-          skipTimestamps: true,
-        }).catch(() => {});
-      } else if (autoAdvance) {
-        void synthesizeSpeech({
-          text: endPromptText,
-          lang: curLang,
-          voice: voiceRef.current,
-          rate: rateRef.current,
-          skipTimestamps: true,
-        }).catch(() => {});
-      }
 
       void controller.play(
         {
@@ -2079,6 +2071,27 @@ export function WorkspaceShell() {
             setAudioMode(mode);
             setActiveWordIndex(0);
             setActiveSentenceIndex(0);
+            if (mode === "neural" && !screenReaderModeRef.current) {
+              if (nextStep) {
+                prefetchSpeechChunks({
+                  text: nextStep.narration,
+                  lang: curLang,
+                  voice: voiceRef.current,
+                  rate: rateRef.current,
+                  skipTimestamps: true,
+                  fastFirstChunk: true,
+                });
+              } else if (autoAdvance) {
+                prefetchSpeechChunks({
+                  text: endPromptText,
+                  lang: curLang,
+                  voice: voiceRef.current,
+                  rate: rateRef.current,
+                  skipTimestamps: true,
+                  fastFirstChunk: true,
+                });
+              }
+            }
           },
           onFallback: () => {
             if (requestId !== playRequestIdRef.current) return;
@@ -2706,19 +2719,23 @@ export function WorkspaceShell() {
       const warmClip = async (clipText: string, skipTs: boolean) => {
         const clean = (clipText || "").trim();
         if (clean.length < 2 || cancelled) return;
-        await waitWhileBusy();
-        if (cancelled) return;
-        try {
-          await synthesizeSpeech({
-            text: clean,
-            lang: activeLang,
-            voice: activeVoice,
-            rate: activeRate,
-            skipTimestamps: skipTs,
-            signal: abort.signal,
-          });
-        } catch {
-          // Non-fatal background warm failure
+        const chunks = splitIntoSpeechChunks(clean, { fastFirstChunk: skipTs });
+        for (const chunk of chunks) {
+          if (cancelled) return;
+          await waitWhileBusy();
+          if (cancelled) return;
+          try {
+            await prefetchSpeech({
+              text: chunk.text,
+              lang: activeLang,
+              voice: activeVoice,
+              rate: activeRate,
+              skipTimestamps: skipTs,
+              signal: abort.signal,
+            });
+          } catch {
+            // Non-fatal background warm failure
+          }
         }
       };
 
@@ -3913,12 +3930,13 @@ export function WorkspaceShell() {
               const firstChunk = getFirstSpeechChunk(blockText);
               if (firstChunk) {
                 block1PrefetchedSeqRef.current = seq;
-                void synthesizeSpeech({
+                void prefetchSpeech({
                   text: firstChunk,
                   lang: curLang,
                   voice: voiceRef.current,
                   rate: rateRef.current,
-                }).catch(() => {});
+                  skipTimestamps: false,
+                });
               }
             }
           },
@@ -4226,13 +4244,14 @@ export function WorkspaceShell() {
     if (isTeacherEditionRef.current || screenReaderModeRef.current) return;
     const clean = text.trim();
     if (!clean) return;
-    void synthesizeSpeech({
+    prefetchSpeechChunks({
       text: clean,
       lang: langRef.current,
       voice: voiceRef.current,
       rate: rateRef.current,
       skipTimestamps: true,
-    }).catch(() => {});
+      fastFirstChunk: true,
+    });
   }, []);
 
   const jumpToBlockType = useCallback(
