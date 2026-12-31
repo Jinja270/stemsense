@@ -42,6 +42,86 @@ AI reads complex layouts and drafts plain explanations; deterministic code check
 
 ---
 
+## Generative AI Architecture & Prompts
+
+GenAI is the core engine that turns dense visual STEM pages into accurate, screen-reader-ready teaching material. Every model call is paired with strict JSON schemas, cross-checks against the PDF's own coordinate/text layer, and deterministic offline fallbacks.
+
+### Model Roster & Routing
+
+| Task | Primary Model | Fallback / Secondary | Runtime Parameters | Source |
+| --- | --- | --- | --- | --- |
+| **Multimodal Page Extraction** (diagrams, tables, equations, text) | `qwen/qwen3.8-27b` (Groq) | Retry + multi-key pool rotation | Up to 3 images (`<= 15 MiB` PNG guard), strict JSON | `api/app/extract/groq_client.py` |
+| **Pass-2 Completeness Audit & JSON Repair** | `openai/gpt-oss-120b` (Groq) | `llama-3.3-70b-versatile` | Strict `json_schema` mode (`additionalProperties: false`) | `api/app/extract/groq_client.py` |
+| **Whole-Page Narration & Guided Diagram Tour** | `openai/gpt-oss-120b` (Groq) | `openai/gpt-oss-20b` | `max_tokens=3800`, `timeout=32s`, schema v6 cache | `api/app/tutor/narrator.py` |
+| **Ask the Page (Grounded Q&A)** | `openai/gpt-oss-120b` (Groq) | `openai/gpt-oss-20b` | `temperature=0.4`, `max_tokens=1600`, `reasoning_effort="low"` | `api/app/tutor/companion.py` |
+| **Quick Check Quizzes (MCQ)** | `openai/gpt-oss-120b` (Groq) | `openai/gpt-oss-20b` | `temperature=0.45`, `max_tokens=2000`, `reasoning_effort="low"` | `api/app/tutor/companion.py` |
+| **Voice Questions & Dictate Math (STT)** | `whisper-large-v3-turbo` (Groq) | Offline graceful fallback | Push-to-talk audio transcription | `api/app/main.py` |
+| **Expressive Cloud Speech** | `canopylabs/orpheus-v1-english` (Groq) | Local ONNX / Edge Neural | English-only, circuit breaker on 429 | `api/app/tts/engine.py` |
+| **Local On-Device ML (Non-LLM)** | `DocLayout-YOLO ONNX` · `Supertonic 3 ONNX` | `PyMuPDF` · `Kokoro-82M INT8` | Runs 100% locally on CPU | `api/app/ingest/`, `api/app/tts/` |
+
+### Two-Pass Multimodal Extraction Prompts (`api/app/extract/prompts.py`)
+
+Both passes share a lossless JSON-only system prompt:
+
+```text
+You are STEMSense, a lossless scientific & NCERT textbook accessibility extractor.
+You receive normalized 300-DPI textbook images and return strictly valid JSON matching the requested schema.
+Rules:
+1. Never hallucinate labels, numbers, units, or arrowheads not present in the image.
+2. Preserve subscripts, superscripts, Greek symbols, units, and Devanagari/English text accurately.
+3. Output ONLY a single valid JSON object (no markdown fences, no commentary).
+```
+
+- **Pass 1 (Dual-image extraction):** Sends **Image 1** (full normalized page for surrounding caption/context) and **Image 2** (high-resolution 300-DPI region crop) with modality-specific JSON schemas:
+  - **`diagram` (`DiagramData`):** Extracts `diagram_type` (`flowchart` | `biology_diagram` | `circuit` | `plot` | `other`), `nodes[]`, `edges[]`, `components[]`, `connections[]`, `axes[]`, `curves[]`, `key_trends[]`, `labels[]`, and bilingual `summary_en` / `summary_hi`.
+    - *Mandatory PDF Text & Coordinate Inventory:* Injects up to 40 verbatim text labels extracted from the PDF with normalized `(x, y)` coordinates in `[0, 1]` so the vision model cannot miss or invent labels.
+    - *Direction cross-check:* If an equation is printed inside a figure (e.g., Kirchhoff's junction rule `I1 + I2 + I4 + I5 = I3 + I6`), every arrow direction must agree with the equation.
+    - *Non-diagram bailout:* If a crop only contains prose, an inline equation fragment, or decorative ink, the model is instructed to return empty arrays and `""` summaries instead of fabricating a figure from the caption.
+    - *Benetech DIAGRAM Center / NCAM description order:* Overall silhouette first → exact spatial anchors (clock-face / compass positions, line styles, arrowhead directions) → single concrete scientific relationship.
+  - **`table` (`TableData`):** Rectangular `headers` + `rows` (repeating spanned cells so column counts match strictly), `notes[]`, and bilingual summaries.
+  - **`equation` (`EquationData`):** Raw `latex` (no `$$` wrappers), `domain` (`algebraic_calculus` | `derivation_steps` | `physics_units` | `chemical_equation` | `other`), multi-step `steps[]`, and screen-reader-ready `spoken_en` / `spoken_hi` with zero LaTeX backslashes.
+  - **`text`:** Faithful transcription preserving quantities, units, and headings, plus paired English/Hindi (`Devanagari`) translation.
+- **Pass 2 (Completeness audit):** Re-attaches the high-resolution `region_crop_png` alongside the Pass-1 JSON and asks the model to patch any omitted node labels, resistor/voltage values, negative signs, subscripts, arrowheads, table rows/columns, or derivation steps while returning the complete schema-valid JSON.
+
+### Coordinated Whole-Page Tutor & Guided Tour Prompt (`api/app/tutor/narrator.py`)
+
+Rather than narrating each block in isolation (which causes repetitive intros and re-defined terms), STEMSense sends **all readable blocks on the page in reading order in a single coordinated prompt** across 8 supported languages (`en`, `hi`, `ta`, `te`, `ml`, `bn`, `mr`, `kn`) and 3 depth modes (`brief`, `teach`, `deep`):
+
+- **Voice & persona:** Calm, crisp private science tutor (*3Blue1Brown tone — zero fake hype*). Explicitly bans clichés (`"Welcome to"`, `"Let's dive in"`, `"fascinating"`, `"magical"`, `"Great question"`, `"Sure!"`, `"Here is"`).
+- **Continuity across the page:** Reads as one continuous lesson; defines each STEM term in `glossary` **only on the first block that introduces it** (0–3 items per block).
+- **Role-specific spoken lengths (`teach` mode):** Prose `30–75` words, diagrams `55–95` words, equations `50–90` words (plain idea first → spoken formula → units → cause/effect), tables `40–80` words.
+- **Eyes-Closed Mental-Canvas rule:** Applies domain templates for *Optics* (principal axis → lens/mirror → ray traces → image), *Circuits* (clockwise from battery `+`), *Plots* (axes/units → start → curve shape → intercepts), *Free-body* (central object → clock-face force arrows), and *Biology* (outer boundary inward). Never invents symbols or substitutes generic textbook analogies.
+- **Drawing-Order Guided Diagram Tour:** For every `diagram` block, generates **3–5 connected `tour_steps`** (`title <= 6 words`, `narration 24–48 words`) that build the figure stroke-by-stroke inside the listener's mind — Step 1 sets the outer frame, each subsequent step physically attaches to the previous part, and the final step states the scientific relationship.
+- **Strict JSON output:**
+  ```json
+  {
+    "blocks": {
+      "<block_id>": {
+        "narration": "plain spoken text (no markdown, no LaTeX backslashes)",
+        "key_concept": "<=18 words",
+        "glossary": [{ "term": "...", "simple_meaning": "..." }],
+        "tour_steps": [{ "title": "...", "narration": "..." }]
+      }
+    }
+  }
+  ```
+
+### Interactive Companion Prompts (`api/app/tutor/companion.py`)
+
+- **Ask the Page (`POST /api/v1/tutor/ask`):** Takes the active page digest (up to 4,000 chars), current listening block (up to 1,200 chars), and the student's typed or voice-transcribed question.
+  - Rules: Answer immediately in **2–4 short spoken sentences (40–85 words)**; stay grounded in the page (and clearly bridge if asked beyond it); treat numbered headings like `10.2` as *Section 10.2* (never page numbers); return JSON `{"answer": "...", "follow_up_hint": "<=14 words"}`.
+- **Quick Check Quiz (`POST /api/v1/tutor/quiz`):** Generates **1–3 grounded conceptual MCQs** (testing *why/how/cause-effect*, not rote page numbers).
+  - Rules: Exactly **4 short spoken options** (`<= 10 words` each, no `A/B/C/D` prefix), integer `correct_index` (`0–3`), 1–2 sentence encouraging spoken `explanation`, plain text only (no markdown or LaTeX backslashes).
+
+### Reliability, Guardrails & Multi-Key Resilience
+
+- **Strict Schema & Repair:** `_prepare_strict_json_schema()` injects `additionalProperties: false` and marks every object property required. Responses strip `<think>...</think>` reasoning blocks and markdown code fences before Pydantic validation. Malformed Pass-1 JSON triggers `GroqClient.repair_json()` (`openai/gpt-oss-120b` → `llama-3.3-70b-versatile`).
+- **Deterministic Verification Gate:** Equations pass `latex2mathml` syntax parsing and `SymPy` checks; diagrams are checked for dangling edges and missing labels. Uncertain outputs are visibly flagged rather than silently marked verified.
+- **Groq Key Pool & Cloud Proxy (`api/app/groq_pool.py`):** Supports comma-separated `GROQ_API_KEYS` with round-robin selection and per-`(key, model)` cooldown tracking (auth `401` / `model_terms_required` = `3600s`, timeout = `20s`, dynamic parsing of Groq `try again in ...` retry windows). If no local key is set, requests can route through the optional `supabase/functions/groq-proxy` Edge Function.
+- **Image Size Guard & Graceful Offline Fallbacks:** `encode_image_data_url()` enforces a `15 MiB` PNG payload cap with progressive `0.85×` Lanczos downscaling only when needed. If all LLM keys are absent or cooling down, deterministic fallbacks keep the app usable: `_build_deterministic_tour_steps()`, `_deterministic_study_notes()`, verbatim short headings, and prewarmed OpenStax lesson caches (`narrations_{en,hi}.json`).
+
+---
+
 ## Benchmarks & Verification
 
 ### NCERT 28-Page Evaluation (EN + HI)
