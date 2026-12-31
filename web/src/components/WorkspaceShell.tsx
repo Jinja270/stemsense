@@ -23,11 +23,6 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnalysisProgressCard } from "@/components/AnalysisProgressCard";
-import { ClassroomModal } from "@/components/ClassroomModal";
-import {
-  ClassroomStudentBar,
-  type ClassroomStudentBarHandle,
-} from "@/components/ClassroomStudentBar";
 import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
 import { DiagramInspectorPanel } from "@/components/DiagramInspectorPanel";
 import { ReaderDock } from "@/components/ReaderDock";
@@ -38,39 +33,13 @@ import { AskPageDialog, JumpPageDialog, QuizDialog } from "@/components/StudyDia
 import { LibraryHub } from "@/components/LibraryHub";
 import { AsyncDoubtDialog } from "@/components/classroom/AsyncDoubtDialog";
 import { StudentHome, type StudentHomeHandle } from "@/components/classroom/StudentHome";
-import { ClassroomMeetBar } from "@/components/classroom/ClassroomMeetBar";
 import { TeacherDashboard } from "@/components/classroom/TeacherDashboard";
 import { ParitySuiteModal, type ParityTab } from "@/components/ParitySuiteModal";
 import {
-  type PushedQuiz,
-  type RoomRole,
-  type RoomState,
-  normalizeNodePath,
-  normalizeServerBaseUrl,
-  sanitizeRoomCode,
-} from "@/lib/classroomSync";
-import { listJoinedCloudClasses } from "@/lib/cloudSync";
-import {
-  type CustomQuizRecord,
   fetchProfile,
   getOrCreateClientUuid,
-  listClassQuizzes,
-  sanitizeClassCode,
-  submitClassWork,
-  submitQuizAnswers,
+  normalizeServerBaseUrl,
 } from "@/lib/lmsClient";
-import { getSupabaseClient } from "@/lib/supabaseClient";
-import {
-  type SyncedBlockNarration,
-  type SyncedPageBlock,
-  type SyncedPageContent,
-  useClassroomSync,
-} from "@/lib/useClassroomSync";
-import { useClassroomAudio } from "@/lib/useClassroomAudio";
-import {
-  useClassNotesRecorder,
-  type UseClassNotesRecorderResult,
-} from "@/lib/useClassNotesRecorder";
 import { useEdition } from "@/lib/useEdition";
 import { openLibraryPdfSession } from "@/lib/parityClient";
 import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
@@ -306,202 +275,6 @@ function getNumberKeyDigit(code: string, key?: string): number | null {
   return null;
 }
 
-function buildSyncedPageContent(
-  docId: string,
-  pageNumber: number,
-  title: string | null,
-  blocks: PageBlock[],
-  tutorNotes: Record<string, TutorNarrationResponse>
-): SyncedPageContent {
-  const serializedBlocks: SyncedPageBlock[] = blocks.map((blk) => {
-    const note = tutorNotes[blk.block_id];
-    const lightCrop = blk.source_crop
-      ? {
-          region_id: blk.source_crop.region_id,
-          page_number: blk.source_crop.page_number,
-          block_type: blk.source_crop.block_type,
-          bbox: blk.source_crop.bbox,
-          image_width: blk.source_crop.image_width,
-          image_height: blk.source_crop.image_height,
-          caption_text: blk.source_crop.caption_text,
-          crop_url: blk.source_crop.crop_url,
-          order_index: blk.source_crop.order_index,
-          text_hint: blk.source_crop.text_hint ?? null,
-        }
-      : null;
-    return {
-      block_id: blk.block_id,
-      page_number: blk.page_number,
-      order_index: blk.order_index,
-      block_type: blk.block_type,
-      text_en: blk.text_en ?? null,
-      text_hi: blk.text_hi ?? null,
-      explanation: note?.narration ?? null,
-      diagram_summary: blk.diagram
-        ? blk.diagram.summary_en || blk.diagram.summary_hi || null
-        : null,
-      diagram: blk.diagram
-        ? (blk.diagram as unknown as Record<string, unknown>)
-        : null,
-      equation: blk.equation
-        ? (blk.equation as unknown as Record<string, unknown>)
-        : null,
-      table: blk.table
-        ? (blk.table as unknown as Record<string, unknown>)
-        : null,
-      verification: blk.verification
-        ? (blk.verification as unknown as Record<string, unknown>)
-        : null,
-      source_crop: lightCrop,
-    };
-  });
-
-  const narrations: Record<string, SyncedBlockNarration> = {};
-  for (const [bid, note] of Object.entries(tutorNotes)) {
-    if (!note || !note.narration) continue;
-    narrations[bid] = {
-      narration: note.narration,
-      key_concept: note.key_concept || "",
-      glossary: Array.isArray(note.glossary) ? note.glossary : [],
-      tour_steps: Array.isArray(note.tour_steps)
-        ? note.tour_steps.map((s) => ({ title: s.title, narration: s.narration }))
-        : undefined,
-      lang: note.lang,
-      style: note.style,
-      model: note.model,
-      fallback: note.fallback,
-      skipped: note.skipped,
-    };
-  }
-
-  return {
-    doc_id: docId,
-    page_number: pageNumber,
-    title,
-    blocks: serializedBlocks,
-    narrations,
-  };
-}
-
-function applySyncedNarrationsToTutorNotes(
-  snapshot: SyncedPageContent,
-  fallbackLang: StudyLanguageCode
-): Record<string, TutorNarrationResponse> {
-  const out: Record<string, TutorNarrationResponse> = {};
-  const narrations = snapshot.narrations ?? {};
-  for (const [bid, n] of Object.entries(narrations)) {
-    if (!n || !n.narration) continue;
-    const style =
-      n.style === "brief" || n.style === "deep" ? n.style : "teach";
-    out[bid] = {
-      cache_key: `synced:${snapshot.doc_id}:${snapshot.page_number}:${bid}`,
-      narration: n.narration,
-      key_concept: n.key_concept ?? "",
-      glossary: Array.isArray(n.glossary) ? n.glossary : [],
-      tour_steps: Array.isArray(n.tour_steps)
-        ? n.tour_steps.map((s) => ({ title: s.title, narration: s.narration }))
-        : undefined,
-      model: n.model ?? "teacher-sync",
-      lang: (n.lang as StudyLanguageCode) || fallbackLang,
-      style,
-      cached: true,
-      fallback: Boolean(n.fallback),
-      skipped: Boolean(n.skipped),
-    };
-  }
-  // Ensure block-level explanation fallback also appears if narrations map omitted it
-  for (const blk of snapshot.blocks ?? []) {
-    if (!out[blk.block_id] && blk.explanation) {
-      out[blk.block_id] = {
-        cache_key: `synced:${snapshot.doc_id}:${snapshot.page_number}:${blk.block_id}`,
-        narration: blk.explanation,
-        key_concept: "",
-        glossary: [],
-        model: "teacher-sync",
-        lang: fallbackLang,
-        style: "teach",
-        cached: true,
-        fallback: false,
-        skipped: false,
-      };
-    }
-  }
-  return out;
-}
-
-function mergeSyncedPageBlocks(
-  localBlocks: PageBlock[],
-  syncedBlocks: SyncedPageBlock[],
-  pageNumber: number
-): PageBlock[] {
-  const localById = new Map(localBlocks.map((b) => [b.block_id, b]));
-  return syncedBlocks
-    .map((s, idx): PageBlock => {
-      const local = localById.get(s.block_id);
-      const blockTypeRaw = s.block_type ?? local?.block_type ?? "text";
-      const blockType =
-        blockTypeRaw === "equation" ||
-        blockTypeRaw === "diagram" ||
-        blockTypeRaw === "table"
-          ? blockTypeRaw
-          : "text";
-      const mergedDiagram = s.diagram
-        ? ({
-            ...(local?.diagram ?? {}),
-            ...s.diagram,
-            ...(s.diagram_summary && !(s.diagram as Record<string, unknown>).summary_en
-              ? { summary_en: s.diagram_summary }
-              : {}),
-          } as unknown as PageBlock["diagram"])
-        : (local?.diagram ?? null);
-      const mergedEquation = s.equation
-        ? ({ ...(local?.equation ?? {}), ...s.equation } as unknown as PageBlock["equation"])
-        : (local?.equation ?? null);
-      const mergedTable = s.table
-        ? ({ ...(local?.table ?? {}), ...s.table } as unknown as PageBlock["table"])
-        : (local?.table ?? null);
-      const mergedVerification = s.verification
-        ? ({
-            ...(local?.verification ?? {}),
-            ...s.verification,
-          } as unknown as PageBlock["verification"])
-        : (local?.verification ?? null);
-      const mergedCrop =
-        local?.source_crop && local.block_type === blockType
-          ? local.source_crop
-          : s.source_crop
-            ? ({
-                image_path: "",
-                image_base64: null,
-                crop_url: null,
-                caption_text: null,
-                region_id: s.block_id,
-                page_number: s.page_number ?? pageNumber,
-                block_type: blockType,
-                bbox: { x1: 0, y1: 0, x2: 0, y2: 0 },
-                image_width: 0,
-                image_height: 0,
-                order_index: s.order_index ?? idx,
-                ...s.source_crop,
-              } as unknown as PageBlock["source_crop"])
-            : null;
-      return {
-        block_id: s.block_id,
-        page_number: s.page_number ?? local?.page_number ?? pageNumber,
-        order_index: s.order_index ?? local?.order_index ?? idx,
-        block_type: blockType,
-        source_crop: mergedCrop,
-        text_en: typeof s.text_en === "string" ? s.text_en : (local?.text_en ?? null),
-        text_hi: typeof s.text_hi === "string" ? s.text_hi : (local?.text_hi ?? null),
-        diagram: mergedDiagram,
-        table: mergedTable,
-        equation: mergedEquation,
-        verification: mergedVerification,
-      };
-    })
-    .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
-}
-
 export function WorkspaceShell() {
   const editionInfo = useEdition();
   const isTeacherEdition = editionInfo.edition === "teacher";
@@ -552,19 +325,11 @@ export function WorkspaceShell() {
   syncDocKeyRef.current = syncDocKey;
   const loadedDocKeyRef = useRef<string>("demo");
   const pendingDocSwitchRef = useRef<string | null>(null);
-  const [mathTreeState, setMathTreeState] = useState<{
-    equationId: string | null;
-    nodePath: string | null;
-  }>({ equationId: null, nodePath: null });
   const [externalMathSync, setExternalMathSync] = useState<{
     equationId: string | null;
     nodePath: string | null;
     tick: number;
   }>({ equationId: null, nodePath: null, tick: 0 });
-  const [pushedQuizForDialog, setPushedQuizForDialog] = useState<PushedQuiz | null>(null);
-  const pendingSyncedPageRef = useRef<number | null>(null);
-  const pendingSyncedFigureRef = useRef<string | null>(null);
-  const pendingSyncedTourStepRef = useRef<number | null>(null);
   const [parityOpen, setParityOpen] = useState(false);
   const [parityTab, setParityTab] = useState<ParityTab>("math");
   const [studyToolsTab, setStudyToolsTab] = useState<StudyToolsTab>("bookmarks");
@@ -575,21 +340,6 @@ export function WorkspaceShell() {
   const shouldPauseVoiceRef = useRef(false);
   const isStudentHomeActiveRef = useRef(false);
   const studentHomeRef = useRef<StudentHomeHandle | null>(null);
-  const classroomBarRef = useRef<ClassroomStudentBarHandle | null>(null);
-  const [bgLiveRoom, setBgLiveRoom] = useState<{
-    className: string;
-    roomCode: string;
-    serverUrl: string | null;
-  } | null>(null);
-  const bgLiveRoomRef = useRef<{
-    className: string;
-    roomCode: string;
-    serverUrl: string | null;
-  } | null>(null);
-  bgLiveRoomRef.current = bgLiveRoom;
-  const announcedBgLiveRoomsRef = useRef<Set<string>>(new Set());
-  const prevPushedQuizIdRef = useRef<string | null>(null);
-  const prevMicAllowedRef = useRef(false);
   const voiceListenerRef = useRef<VoiceCommandListener | null>(null);
 
   useEffect(() => {
@@ -715,21 +465,11 @@ export function WorkspaceShell() {
   const prefetchedTutorNotesRef = useRef<Map<string, Record<string, TutorNarrationResponse>>>(
     new Map()
   );
-  const classroomRoleRef = useRef<RoomRole | null>(null);
-  const classroomRoomCodeRef = useRef<string | null>(null);
-  const getSyncedPageContentRef = useRef<
-    ((docId: string | null | undefined, pageNumber: number | null | undefined) => SyncedPageContent | null) | null
-  >(null);
-  const [isStudentInLiveRoom, setIsStudentInLiveRoom] = useState(false);
   const [activeTeacherServerUrl, setActiveTeacherServerUrl] = useState<string | null>(null);
   const activeTeacherServerUrlRef = useRef<string | null>(null);
   activeTeacherServerUrlRef.current = activeTeacherServerUrl;
   const studentDisplayNameRef = useRef<string>("Student");
-  const [savedQuizzes, setSavedQuizzes] = useState<CustomQuizRecord[]>([]);
   const importedLoadedRef = useRef(false);
-  const syncedPageSnapshotsRef = useRef<Map<string, SyncedPageContent>>(new Map());
-  const lastAppliedSyncedSigRef = useRef<string>("");
-  const applySyncedSnapshotToStudentRef = useRef<((snapshot: SyncedPageContent) => void) | null>(null);
   const prefetchTimerRef = useRef<number | null>(null);
   const prefetchPollTimerRef = useRef<number | null>(null);
   const prefetchAbortRef = useRef<AbortController | null>(null);
@@ -1185,21 +925,6 @@ export function WorkspaceShell() {
       return;
     }
     const activePageNum = currentPage?.page_number ?? 0;
-    const activeDocKey = syncDocKeyRef.current || doc.filename || "demo";
-    const syncedSnap =
-      classroomRoleRef.current === "student"
-        ? syncedPageSnapshotsRef.current.get(`${activeDocKey}::${activePageNum}`)
-        : undefined;
-    if (syncedSnap) {
-      const syncedNotes = applySyncedNarrationsToTutorNotes(syncedSnap, lang);
-      if (Object.keys(syncedNotes).length > 0) {
-        const tutorKey = `${doc.session_id}:${activePageNum}:${lang}`;
-        setBoundedMap(prefetchedTutorNotesRef.current, tutorKey, syncedNotes, TUTOR_CACHE_MAX);
-        setTutorNotes(syncedNotes);
-        setIsPreparingTutorPage(false);
-        return;
-      }
-    }
     const tutorKey = `${doc.session_id}:${activePageNum}:${lang}`;
     const prefetched = prefetchedTutorNotesRef.current.get(tutorKey);
     if (prefetched && Object.keys(prefetched).length > 0) {
@@ -1229,7 +954,7 @@ export function WorkspaceShell() {
   // Sequential sentence-chunk TTS pre-warming (matches TtsAudioController cache keys,
   // avoids ONNX contention, and prioritizes the first chunks of upcoming blocks).
   useEffect(() => {
-    if (!editionInfo.isResolved || isTeacherEdition || isStudentInLiveRoom || appScreen !== "reader") return;
+    if (!editionInfo.isResolved || isTeacherEdition || appScreen !== "reader") return;
     if (visionSettings.screenReaderMode || askOpen || quizOpen) return;
     if (isAnalyzing || blocks.length === 0) return;
     if (narrationMode === "teach" && isPreparingTutorPage) return;
@@ -1337,7 +1062,6 @@ export function WorkspaceShell() {
   }, [
     editionInfo.isResolved,
     isTeacherEdition,
-    isStudentInLiveRoom,
     appScreen,
     doc.session_id,
     currentPage?.page_number,
@@ -1349,83 +1073,6 @@ export function WorkspaceShell() {
     isAnalyzing,
     blocks,
     visionSettings.screenReaderMode,
-    askOpen,
-    quizOpen,
-  ]);
-
-  // Debounced silent Chunk-0 prefetch for live-class students when a page or Teacher's
-  // highlighted section (`activeBlockId`) changes. Never auto-plays, never runs in
-  // Screen-Reader First mode, and never touches Voice (V) state (`shouldPauseVoice`).
-  useEffect(() => {
-    if (!editionInfo.isResolved || isTeacherEdition || !isStudentInLiveRoom || appScreen !== "reader") return;
-    if (visionSettings.screenReaderMode || askOpen || quizOpen) return;
-    if (isAnalyzing || blocks.length === 0) return;
-    if (isPlayingRef.current) return;
-
-    const targetBlock = blocks[activeBlockIndex] ?? blocks[0];
-    if (!targetBlock || isDecorativeBlock(targetBlock)) return;
-
-    const getBlockSpeech = (blk: PageBlock): string => {
-      const note = narrationMode === "teach" ? tutorNotesRef.current[blk.block_id] : undefined;
-      return note && !note.skipped && note.narration
-        ? note.narration.trim()
-        : buildSpeechTextForBlock(blk, lang, 0).trim();
-    };
-    const jobs: string[] = [];
-    const seen = new Set<string>();
-    const addJob = (txt: string) => {
-      const clean = txt.trim();
-      if (!clean || seen.has(clean)) return;
-      seen.add(clean);
-      jobs.push(clean);
-    };
-    const activeChunks = splitIntoSpeechChunks(getBlockSpeech(targetBlock));
-    if (activeChunks[0]?.text) addJob(activeChunks[0].text);
-    if (activeChunks[1]?.text) addJob(activeChunks[1].text);
-    for (let offset = 1; offset <= 2; offset += 1) {
-      const nextBlk = blocks[activeBlockIndex + offset];
-      if (!nextBlk || isDecorativeBlock(nextBlk)) continue;
-      addJob(getFirstSpeechChunk(getBlockSpeech(nextBlk)));
-    }
-    if (jobs.length === 0) return;
-
-    const abort = new AbortController();
-    const timer = window.setTimeout(() => {
-      if (abort.signal.aborted || screenReaderModeRef.current || isPlayingRef.current) return;
-      void (async () => {
-        for (const chunkText of jobs) {
-          if (abort.signal.aborted || screenReaderModeRef.current || isPlayingRef.current) break;
-          await prefetchSpeech({
-            text: chunkText,
-            lang,
-            voice: selectedVoice,
-            rate,
-            skipTimestamps: false,
-            signal: abort.signal,
-          });
-        }
-      })();
-    }, 200);
-
-    return () => {
-      window.clearTimeout(timer);
-      abort.abort();
-    };
-  }, [
-    editionInfo.isResolved,
-    isTeacherEdition,
-    isStudentInLiveRoom,
-    appScreen,
-    visionSettings.screenReaderMode,
-    isAnalyzing,
-    blocks,
-    activeBlockIndex,
-    doc.session_id,
-    currentPage?.page_number,
-    lang,
-    selectedVoice,
-    rate,
-    narrationMode,
     askOpen,
     quizOpen,
   ]);
@@ -2586,9 +2233,6 @@ export function WorkspaceShell() {
   const scheduleNextPagePrefetch = useCallback(
     (sessionId: string, totalPages: number, currentPageNum: number, targetLang?: LanguageCode) => {
       cancelPrefetch();
-      // While a student is actively following a live classroom room, skip background
-      // next-page prefetching so the student backend stays responsive for the active page.
-      if (classroomRoleRef.current === "student") return;
       const nextPage = currentPageNum + 1;
       if (nextPage > totalPages) return;
       const cacheKey = `${sessionId}:${nextPage}`;
@@ -2695,7 +2339,7 @@ export function WorkspaceShell() {
   const warmedAudioPagesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!editionInfo.isResolved || isTeacherEdition || isStudentInLiveRoom || appScreen !== "reader") return;
+    if (!editionInfo.isResolved || isTeacherEdition || appScreen !== "reader") return;
     if (visionSettings.screenReaderMode || askOpen || quizOpen) return;
     const activeVoice = selectedVoice;
     if (!isLocalOfflineVoice(activeVoice)) return;
@@ -2831,7 +2475,7 @@ export function WorkspaceShell() {
       cancelled = true;
       abort.abort();
     };
-  }, [editionInfo.isResolved, isTeacherEdition, isStudentInLiveRoom, appScreen, visionSettings.screenReaderMode, askOpen, quizOpen, bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
+  }, [editionInfo.isResolved, isTeacherEdition, appScreen, visionSettings.screenReaderMode, askOpen, quizOpen, bookSession?.sessionId, bookSession?.totalPages, bookSession?.currentPage, lang, rate, selectedVoice]);
 
   const speakAnnouncementRef = useRef<(text: string, preserveStatus?: boolean, forceSpeak?: boolean) => void>(() => {});
   const speakAnnouncement = useCallback((text: string, preserveStatus = false, forceSpeak = false) => {
@@ -2990,7 +2634,6 @@ export function WorkspaceShell() {
 
   const studentActionsRef = useRef<{
     isStudentHome: () => boolean;
-    isInLiveRoom: () => boolean;
     goToStudentHome: () => void;
     goToLibrary: () => void;
     openCommandPalette: () => void;
@@ -2998,28 +2641,13 @@ export function WorkspaceShell() {
     toggleScreenReaderMode: () => void;
     cycleQuickVisionProfile: () => void;
     focusJoinCode: () => void;
-    joinLiveClass: () => void;
-    toggleGuides: () => void;
     toggleDoubts: () => void;
     openAskTeacher: () => void;
     focusAssignments: () => void;
     refreshClasses: () => void;
     announceHomeStatus: () => void;
-    raiseHand: () => void;
-    toggleMic: () => void;
-    toggleTeacherMute: () => void;
-    toggleFollow: () => void;
-    toggleAutoNotes: () => void;
-    saveNoteNow: () => void;
-    requestRepeat: () => void;
-    openPushedQuiz: () => void;
-    readReply: () => void;
-    dismissReply: () => void;
-    joinBgLiveClass: () => void;
-    leaveClass: () => void;
   }>({
     isStudentHome: () => false,
-    isInLiveRoom: () => false,
     goToStudentHome: () => {},
     goToLibrary: () => {},
     openCommandPalette: () => {},
@@ -3027,25 +2655,11 @@ export function WorkspaceShell() {
     toggleScreenReaderMode: () => {},
     cycleQuickVisionProfile: () => {},
     focusJoinCode: () => {},
-    joinLiveClass: () => {},
-    toggleGuides: () => {},
     toggleDoubts: () => {},
     openAskTeacher: () => {},
     focusAssignments: () => {},
     refreshClasses: () => {},
     announceHomeStatus: () => {},
-    raiseHand: () => {},
-    toggleMic: () => {},
-    toggleTeacherMute: () => {},
-    toggleFollow: () => {},
-    toggleAutoNotes: () => {},
-    saveNoteNow: () => {},
-    requestRepeat: () => {},
-    openPushedQuiz: () => {},
-    readReply: () => {},
-    dismissReply: () => {},
-    joinBgLiveClass: () => {},
-    leaveClass: () => {},
   });
 
   const dispatchVoiceActionRef = useRef<(cmd: VoiceCommandAction) => void>(() => {});
@@ -3075,18 +2689,8 @@ export function WorkspaceShell() {
       case "focus_join_code":
         acts.focusJoinCode();
         break;
-      case "join_live_class":
-        acts.joinLiveClass();
-        break;
-      case "open_study_guides":
-        acts.toggleGuides();
-        break;
       case "open_doubts":
-        if (acts.isInLiveRoom()) {
-          classroomBarRef.current?.toggleDoubts();
-        } else {
-          acts.toggleDoubts();
-        }
+        acts.toggleDoubts();
         break;
       case "ask_teacher":
         acts.openAskTeacher();
@@ -3096,39 +2700,6 @@ export function WorkspaceShell() {
         break;
       case "refresh_classes":
         acts.refreshClasses();
-        break;
-      case "raise_hand":
-        acts.raiseHand();
-        break;
-      case "toggle_mic":
-        acts.toggleMic();
-        break;
-      case "toggle_teacher_mute":
-        acts.toggleTeacherMute();
-        break;
-      case "toggle_follow":
-        acts.toggleFollow();
-        break;
-      case "toggle_auto_notes":
-        acts.toggleAutoNotes();
-        break;
-      case "save_note_now":
-        acts.saveNoteNow();
-        break;
-      case "request_repeat":
-        acts.requestRepeat();
-        break;
-      case "open_pushed_quiz":
-        acts.openPushedQuiz();
-        break;
-      case "read_reply":
-        acts.readReply();
-        break;
-      case "dismiss_reply":
-        acts.dismissReply();
-        break;
-      case "leave_class":
-        acts.leaveClass();
         break;
       case "toggle_sr_mode":
         acts.toggleScreenReaderMode();
@@ -3140,21 +2711,8 @@ export function WorkspaceShell() {
       case "cycle_profile":
         acts.cycleQuickVisionProfile();
         break;
-      case "enable_audio":
-        if (acts.isInLiveRoom()) {
-          void classroomAudio.unlockAudio();
-          playEarcon("success");
-        } else {
-          playAlertClip("not_in_live_class", langRef.current, {
-            earcon: "error",
-            screenReaderMode: screenReaderModeRef.current,
-          });
-        }
-        break;
       case "open_quiz_smart":
-        if (acts.isInLiveRoom()) {
-          acts.openPushedQuiz();
-        } else if (acts.isStudentHome()) {
+        if (acts.isStudentHome()) {
           const opened = studentHomeRef.current?.openFirstPendingQuiz() ?? false;
           if (!opened) {
             acts.focusAssignments();
@@ -3177,9 +2735,6 @@ export function WorkspaceShell() {
         break;
       }
       case "dismiss_notice":
-        if (acts.isInLiveRoom()) {
-          classroomBarRef.current?.dismissReplyBanner();
-        }
         break;
       case "sonify": {
         const targetDiagram =
@@ -3392,11 +2947,6 @@ export function WorkspaceShell() {
           playEarcon("error");
         }
         break;
-      case "toggle_auto_join": {
-        const cb = document.getElementById("student-auto-join-live") as HTMLInputElement | null;
-        if (cb) cb.click();
-        break;
-      }
       case "sync_doubts": {
         const syncBtn = document.querySelector<HTMLButtonElement>(
           '[data-sync-doubts-btn], button[aria-label*="Sync Now" i], button[aria-label*="सिंक" i]'
@@ -3844,17 +3394,6 @@ export function WorkspaceShell() {
         loadedDocKeyRef.current = syncDocKeyRef.current;
         pendingDocSwitchRef.current = null;
         applyNewDocument(cachedDoc, curLang);
-        if (classroomRoleRef.current === "student") {
-          const snapKey = `${syncDocKeyRef.current}::${clamped}`;
-          const pendingSnap =
-            syncedPageSnapshotsRef.current.get(snapKey) ??
-            getSyncedPageContentRef.current?.(syncDocKeyRef.current, clamped) ??
-            null;
-          if (pendingSnap) {
-            lastAppliedSyncedSigRef.current = "";
-            applySyncedSnapshotToStudentRef.current?.(pendingSnap);
-          }
-        }
         const pageMsg =
           curLang === "hi"
             ? `अब आप पृष्ठ ${clamped} / ${totalPages} पर हैं। पढ़ने के लिए 5 दबाएँ।`
@@ -3975,17 +3514,6 @@ export function WorkspaceShell() {
         loadedDocKeyRef.current = syncDocKeyRef.current;
         pendingDocSwitchRef.current = null;
         applyNewDocument(parsed, curLang);
-        if (classroomRoleRef.current === "student") {
-          const snapKey = `${syncDocKeyRef.current}::${clamped}`;
-          const pendingSnap =
-            syncedPageSnapshotsRef.current.get(snapKey) ??
-            getSyncedPageContentRef.current?.(syncDocKeyRef.current, clamped) ??
-            null;
-          if (pendingSnap) {
-            lastAppliedSyncedSigRef.current = "";
-            applySyncedSnapshotToStudentRef.current?.(pendingSnap);
-          }
-        }
         playEarcon("pageLoaded");
         const loadedBlocks = (parsed.pages[0]?.blocks ?? []).filter((b) => !isDecorativeBlock(b));
         const diagCnt = loadedBlocks.filter((b) => b.block_type === "diagram").length;
@@ -4210,18 +3738,6 @@ export function WorkspaceShell() {
       loadedDocKeyRef.current = targetSampleKey;
       pendingDocSwitchRef.current = null;
       applyNewDocument(parsed, nextLang);
-      if (classroomRoleRef.current === "student") {
-        const pgNum = parsed.pages[0]?.page_number ?? 1;
-        const snapKey = `${targetSampleKey}::${pgNum}`;
-        const pendingSnap =
-          syncedPageSnapshotsRef.current.get(snapKey) ??
-          getSyncedPageContentRef.current?.(targetSampleKey, pgNum) ??
-          null;
-        if (pendingSnap) {
-          lastAppliedSyncedSigRef.current = "";
-          applySyncedSnapshotToStudentRef.current?.(pendingSnap);
-        }
-      }
     } catch (err) {
       if (seq !== pageLoadSeqRef.current) return;
       if (err instanceof DOMException && err.name === "AbortError") {
@@ -4392,19 +3908,11 @@ export function WorkspaceShell() {
     const isHi = langRef.current === "hi";
     const sr = screenReaderModeRef.current;
     const prefix = sr ? "Alt+Shift+" : "";
-    if (classroomRoleRef.current === "student" && Boolean(classroomRoomCodeRef.current)) {
-      speakAnnouncement(
-        isHi
-          ? `लाइव कक्षा शॉर्टकट। Alt+H हाथ उठाएँ, Alt+M माइक, Ctrl+Shift+M शिक्षक म्यूट, Alt+F अनुसरण, Alt+N ऑटो नोट्स, Alt+S नोट सहेजें, Alt+Q लाइव क्विज़, Alt+R उत्तर सुनें, Alt+D प्रश्न पैनल, Alt+U ऑडियो चालू, Alt+P दोहराएँ, Alt+L कक्षा छोड़ें। ${prefix}0 सहायता, Escape बंद करें।`
-          : `Live class shortcuts. Alt+H raise hand, Alt+M toggle mic, Ctrl+Shift+M mute teacher, Alt+F follow teacher, Alt+N auto notes, Alt+S save note, Alt+Q live quiz, Alt+R read reply, Alt+D doubts drawer, Alt+U enable audio, Alt+P request repeat, Alt+L leave class. ${prefix}0 help menu, Escape close or stop.`
-      );
-      return;
-    }
     if (isStudentHomeActiveRef.current) {
       speakAnnouncement(
         isHi
-          ? `छात्र गृह शॉर्टकट। ${prefix}J लाइव कक्षा जुड़ें, ${prefix}Q असाइनमेंट और क्विज़, ${prefix}D मेरे प्रश्न, ${prefix}A शिक्षक से पूछें, ${prefix}N नोट्स और गाइड, ${prefix}L पुस्तकालय, ${prefix}R रीफ्रेश, ${prefix}P प्रोफ़ाइल बदलें, ${prefix}I स्थिति, ${prefix}V वॉइस कमांड, ${prefix}0 यह मेनू।`
-          : `Student Home shortcuts. ${prefix}J join live class, ${prefix}Q assignments and quizzes, ${prefix}D my doubts, ${prefix}A ask teacher, ${prefix}N notes and guides, ${prefix}L library, ${prefix}R refresh, ${prefix}P cycle profile, ${prefix}I status, ${prefix}V voice commands, ${prefix}0 this help menu.`
+          ? `छात्र गृह शॉर्टकट। ${prefix}Q असाइनमेंट और क्विज़, ${prefix}D मेरे प्रश्न, ${prefix}A शिक्षक से पूछें, ${prefix}L पुस्तकालय, ${prefix}R रीफ्रेश, ${prefix}P प्रोफ़ाइल बदलें, ${prefix}I स्थिति, ${prefix}V वॉइस कमांड, ${prefix}0 यह मेनू।`
+          : `Student Home shortcuts. ${prefix}Q assignments and quizzes, ${prefix}D my doubts, ${prefix}A ask teacher, ${prefix}L library, ${prefix}R refresh, ${prefix}P cycle profile, ${prefix}I status, ${prefix}V voice commands, ${prefix}0 this help menu.`
       );
       return;
     }
@@ -5729,551 +5237,14 @@ export function WorkspaceShell() {
     );
   }, [speakAnnouncement, stopPlayback]);
 
-  const currentPageNumberForSync =
-    bookSession?.currentPage ?? currentPage?.page_number ?? pageIdx + 1;
-
-  const teacherSnapshot = useMemo(() => {
-    const activeBlk = blocks[activeBlockIndex] ?? blocks[0] ?? null;
-    const sectionTitle = activeBlk ? getBlockHeadline(activeBlk, lang) : null;
-    return {
-      doc_id: syncDocKey || doc.filename || "demo",
-      page: currentPageNumberForSync,
-      active_block_id: activeBlk?.block_id ?? null,
-      active_section_title: sectionTitle || null,
-      active_figure_id: inspectedBlockId ?? null,
-      tour_step:
-        activeTourBlockId && activeTourStepIndex >= 0 ? activeTourStepIndex : null,
-      math_equation_id: mathTreeState.equationId,
-      math_node_path: mathTreeState.nodePath,
-    };
-  }, [
-    syncDocKey,
-    doc.filename,
-    currentPageNumberForSync,
-    blocks,
-    activeBlockIndex,
-    lang,
-    inspectedBlockId,
-    activeTourBlockId,
-    activeTourStepIndex,
-    mathTreeState.equationId,
-    mathTreeState.nodePath,
-  ]);
-
-  const samplesRef = useRef(samples);
-  samplesRef.current = samples;
-  const inspectedBlockIdRef = useRef(inspectedBlockId);
-  inspectedBlockIdRef.current = inspectedBlockId;
-
-  const applyTeacherStateToStudent = useCallback(
-    (state: RoomState) => {
-      // Never mutate student's theme, language, voice, speed, or NVDA/JAWS mode.
-      if (state.doc_id || typeof state.page === "number") {
-        setAppScreen("reader");
-      }
-
-      const targetPage =
-        typeof state.page === "number" && state.page >= 1 ? state.page : null;
-      const targetDoc = state.doc_id ?? null;
-      let switchingDoc = false;
-
-      if (targetDoc && targetDoc !== syncDocKeyRef.current) {
-        if (targetDoc.startsWith("sample:")) {
-          const sid = targetDoc.slice("sample:".length);
-          const found =
-            samplesRef.current.find((s) => s.sample_id === sid) ??
-            ({
-              sample_id: sid,
-              title: sid,
-              subject: "",
-              grade: "",
-              language: langRef.current,
-              page_number: targetPage ?? 1,
-              highlight: "",
-            } satisfies NcertSampleInfo);
-          switchingDoc = true;
-          syncDocKeyRef.current = targetDoc;
-          setSyncDocKey(targetDoc);
-          pendingDocSwitchRef.current = targetDoc;
-          bookSessionRef.current = null;
-          setBookSession(null);
-          pendingSyncedPageRef.current = targetPage;
-          pendingSyncedFigureRef.current = state.active_figure_id ?? null;
-          pendingSyncedTourStepRef.current =
-            typeof state.tour_step === "number" && state.tour_step >= 0
-              ? state.tour_step
-              : null;
-          void handleSampleSelect(found, { preserveLanguage: true });
-        } else if (targetDoc.startsWith("library:")) {
-          const libId = targetDoc.slice("library:".length);
-          if (libId) {
-            switchingDoc = true;
-            syncDocKeyRef.current = targetDoc;
-            setSyncDocKey(targetDoc);
-            pendingDocSwitchRef.current = targetDoc;
-            setPendingDocTitle(libId);
-            pendingSyncedFigureRef.current = state.active_figure_id ?? null;
-            pendingSyncedTourStepRef.current =
-              typeof state.tour_step === "number" && state.tour_step >= 0
-                ? state.tour_step
-                : null;
-            void openLibraryPdfSession(libId, targetPage ?? 1)
-              .then((info) =>
-                loadBookPageRef.current(
-                  info.session_id,
-                  info.filename,
-                  info.page_count,
-                  info.requested_page
-                )
-              )
-              .catch(() => {
-                if (pendingDocSwitchRef.current === targetDoc) {
-                  pendingDocSwitchRef.current = null;
-                }
-                // Keep student safe if library doc isn't present locally
-              });
-          }
-        } else if (targetDoc === "demo" || targetDoc === SAMPLE_DOCUMENT.filename) {
-          syncDocKeyRef.current = "demo";
-          setSyncDocKey("demo");
-          loadedDocKeyRef.current = "demo";
-          pendingDocSwitchRef.current = null;
-          bookSessionRef.current = null;
-          setBookSession(null);
-          applyNewDocument(SAMPLE_DOCUMENT, langRef.current);
-        } else {
-          // Teacher uploaded a custom PDF/image (or imported document): switch student
-          // into a synced placeholder document so incoming snapshots render immediately.
-          switchingDoc = true;
-          pageLoadSeqRef.current += 1;
-          if (pageLoadAbortRef.current) {
-            pageLoadAbortRef.current.abort();
-            pageLoadAbortRef.current = null;
-          }
-          setAnalysisProgress(null);
-          setIsAnalyzing(false);
-          syncDocKeyRef.current = targetDoc;
-          setSyncDocKey(targetDoc);
-          loadedDocKeyRef.current = targetDoc;
-          pendingDocSwitchRef.current = null;
-          bookSessionRef.current = null;
-          setBookSession(null);
-          setPendingDocTitle(targetDoc);
-          pendingSyncedPageRef.current = targetPage;
-          pendingSyncedFigureRef.current = state.active_figure_id ?? null;
-          pendingSyncedTourStepRef.current =
-            typeof state.tour_step === "number" && state.tour_step >= 0
-              ? state.tour_step
-              : null;
-          lastAppliedSyncedSigRef.current = "";
-          const desiredPage = targetPage ?? 1;
-          const cachedSnap =
-            syncedPageSnapshotsRef.current.get(`${targetDoc}::${desiredPage}`) ??
-            getSyncedPageContentRef.current?.(targetDoc, desiredPage) ??
-            null;
-          const placeholderDoc: DocumentAnalysisResponse = {
-            session_id: `synced:${targetDoc}`,
-            filename: cachedSnap?.title || targetDoc,
-            page_count: desiredPage,
-            processing_ms: 0,
-            warnings: [],
-            pages: [
-              {
-                page_number: desiredPage,
-                width_px: 0,
-                height_px: 0,
-                clean_page_image_path: "",
-                crops: [],
-                blocks: cachedSnap?.blocks?.length
-                  ? mergeSyncedPageBlocks([], cachedSnap.blocks, desiredPage)
-                  : [],
-              },
-            ],
-          };
-          applyNewDocument(placeholderDoc, langRef.current);
-          if (cachedSnap) {
-            lastAppliedSyncedSigRef.current = "";
-            applySyncedSnapshotToStudent(cachedSnap);
-          } else if (classroomRoomCodeRef.current) {
-            const base = normalizeServerBaseUrl(activeTeacherServerUrlRef.current) || "";
-            const roomCodeVal = classroomRoomCodeRef.current;
-            void fetch(
-              `${base}/api/rooms/${encodeURIComponent(roomCodeVal)}/page-content?doc_id=${encodeURIComponent(targetDoc)}&page_number=${desiredPage}`,
-              { cache: "no-store" }
-            )
-              .then(async (res) => {
-                if (!res.ok) return;
-                const payload = (await res.json()) as { snapshot?: SyncedPageContent };
-                if (payload.snapshot) {
-                  applySyncedSnapshotToStudent(payload.snapshot);
-                }
-              })
-              .catch(() => {
-                // Snapshot will also arrive via live room push
-              });
-          }
-        }
-      }
-
-      if (!switchingDoc && !pendingDocSwitchRef.current && targetPage !== null) {
-        const bs = bookSessionRef.current;
-        if (bs && bs.totalPages > 1) {
-          if (bs.currentPage !== targetPage) {
-            void loadBookPageRef.current(bs.sessionId, bs.filename, bs.totalPages, targetPage);
-          }
-        } else {
-          const idx = docRef.current.pages.findIndex((p) => p.page_number === targetPage);
-          if (idx >= 0 && idx !== pageIdxRef.current) {
-            setPageIdx(idx);
-          } else if (
-            idx < 0 &&
-            docRef.current.session_id.startsWith("synced:") &&
-            classroomRoomCodeRef.current
-          ) {
-            const roomCodeVal = classroomRoomCodeRef.current;
-            const docKeyVal = syncDocKeyRef.current;
-            pendingSyncedPageRef.current = targetPage;
-            const cachedSnap =
-              syncedPageSnapshotsRef.current.get(`${docKeyVal}::${targetPage}`) ??
-              getSyncedPageContentRef.current?.(docKeyVal, targetPage) ??
-              null;
-            if (cachedSnap) {
-              applySyncedSnapshotToStudent(cachedSnap);
-            } else {
-              const base = normalizeServerBaseUrl(activeTeacherServerUrlRef.current) || "";
-              void fetch(
-                `${base}/api/rooms/${encodeURIComponent(roomCodeVal)}/page-content?doc_id=${encodeURIComponent(docKeyVal)}&page_number=${targetPage}`,
-                { cache: "no-store" }
-              )
-                .then(async (res) => {
-                  if (!res.ok) return;
-                  const payload = (await res.json()) as { snapshot?: SyncedPageContent };
-                  if (payload.snapshot) {
-                    applySyncedSnapshotToStudent(payload.snapshot);
-                  }
-                })
-                .catch(() => {
-                  // Snapshot will arrive via live push
-                });
-            }
-          }
-        }
-      }
-
-      if (state.active_figure_id) {
-        setInspectedBlockId(state.active_figure_id);
-      }
-
-      if (state.active_block_id) {
-        setActiveBlockId(state.active_block_id);
-      }
-
-      if (typeof state.tour_step === "number" && state.tour_step >= 0) {
-        const tourBid = state.active_figure_id ?? inspectedBlockIdRef.current;
-        if (tourBid) {
-          setActiveTourBlockId(tourBid);
-          activeTourBlockIdRef.current = tourBid;
-          setActiveTourStepIndex(state.tour_step);
-          activeTourStepIndexRef.current = state.tour_step;
-        }
-      } else if (state.tour_step === null) {
-        setActiveTourBlockId(null);
-        activeTourBlockIdRef.current = null;
-        setActiveTourStepIndex(-1);
-        activeTourStepIndexRef.current = -1;
-      }
-
-      const nextNodePath = normalizeNodePath(state.math_node_path);
-      setExternalMathSync((prev) => ({
-        equationId: state.math_equation_id ?? null,
-        nodePath: nextNodePath,
-        tick: prev.tick + 1,
-      }));
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [applyNewDocument]
-  );
-
-  // Apply deferred figure/tour/page once a synced document finishes loading
-  useEffect(() => {
-    const deferredPage = pendingSyncedPageRef.current;
-    if (deferredPage !== null && doc.pages.length > 0) {
-      const idx = doc.pages.findIndex((p) => p.page_number === deferredPage);
-      if (idx >= 0) {
-        setPageIdx(idx);
-      }
-      pendingSyncedPageRef.current = null;
-    }
-    const deferredFig = pendingSyncedFigureRef.current;
-    if (deferredFig && currentPage?.blocks.some((b) => b.block_id === deferredFig)) {
-      setInspectedBlockId(deferredFig);
-      pendingSyncedFigureRef.current = null;
-    }
-    const deferredTour = pendingSyncedTourStepRef.current;
-    if (deferredTour !== null && deferredTour >= 0) {
-      const bid = deferredFig ?? inspectedBlockIdRef.current;
-      if (bid && currentPage?.blocks.some((b) => b.block_id === bid)) {
-        setActiveTourBlockId(bid);
-        activeTourBlockIdRef.current = bid;
-        setActiveTourStepIndex(deferredTour);
-        activeTourStepIndexRef.current = deferredTour;
-        pendingSyncedTourStepRef.current = null;
-      }
-    }
-  }, [doc, currentPage]);
-
-  const handleOpenPushedQuiz = useCallback(
-    (quiz: PushedQuiz) => {
-      captureFocus();
-      stopPlayback(true, true);
-      setPushedQuizForDialog(quiz);
-      setQuizOpen(true);
-    },
-    [captureFocus, stopPlayback]
-  );
-
   const [editionHomeDismissed, setEditionHomeDismissed] = useState(false);
-  const CLASS_ENDED_NOTICE_KEY = "stemsense.class_ended_notice.v1";
-  const [classEndedNotice, setClassEndedNotice] = useState<string | null>(null);
-  const [classEndingState, setClassEndingState] = useState<"idle" | "saving" | "saved">("idle");
-  const classEndingTimerRef = useRef<number | null>(null);
-  const classEndingReturnBtnRef = useRef<HTMLButtonElement | null>(null);
-  const notesRecorderRef = useRef<UseClassNotesRecorderResult | null>(null);
   const [selfStudyDoubt, setSelfStudyDoubt] = useState<{
     open: boolean;
     question: string;
     aiAnswer: string;
   }>({ open: false, question: "", aiAnswer: "" });
 
-  const finalizeStudentClassEnd = useCallback(() => {
-    if (classEndingTimerRef.current !== null) {
-      window.clearTimeout(classEndingTimerRef.current);
-      classEndingTimerRef.current = null;
-    }
-    const notice =
-      langRef.current === "hi"
-        ? "कक्षा समाप्त हो गई — आपके नोट्स और रिकॉर्डिंग सहेज लिए गए हैं।"
-        : "Class ended — your notes and recording were saved.";
-    try {
-      window.sessionStorage.setItem(CLASS_ENDED_NOTICE_KEY, notice);
-    } catch {
-      // ignore
-    }
-    setClassEndedNotice(notice);
-    setClassEndingState("idle");
-    if (editionInfo.edition === "student") {
-      setEditionHomeDismissed(false);
-      setAppScreen("library");
-    }
-    setStatusMessage(notice);
-  }, [editionInfo.edition]);
-
-  useEffect(() => {
-    return () => {
-      if (classEndingTimerRef.current !== null) {
-        window.clearTimeout(classEndingTimerRef.current);
-        classEndingTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (classEndingState !== "idle") {
-      classEndingReturnBtnRef.current?.focus();
-    }
-  }, [classEndingState]);
-
-  const handleRoomEnded = useCallback(
-    (endedRole?: RoomRole | null) => {
-      const roleNow = endedRole ?? classroomRoleRef.current;
-      if (roleNow === "student") {
-        stopPlayback();
-        setQuizOpen(false);
-        setPushedQuizForDialog(null);
-        setAskOpen(false);
-        const isHiNow = langRef.current === "hi";
-        const savingMsg = isHiNow
-          ? "कक्षा समाप्त हो गई है। आपके कक्षा नोट्स और रिकॉर्डिंग सहेजे जा रहे हैं..."
-          : "Class has ended. Saving your class notes and recording...";
-        setClassEndingState("saving");
-        setStatusMessage(savingMsg);
-        playAlertClip("class_ended", langRef.current, {
-          earcon: "pageEnd",
-          srText: savingMsg,
-          screenReaderMode: screenReaderModeRef.current,
-        });
-
-        const startedAt = Date.now();
-        const rec = notesRecorderRef.current;
-        const flushPromise =
-          rec && (rec.isRecording || rec.autoRecordEnabled)
-            ? Promise.race([
-                rec.flushAndStop().catch(() => {
-                  playAlertClip("note_save_failed", langRef.current, {
-                    earcon: "error",
-                    screenReaderMode: screenReaderModeRef.current,
-                  });
-                }),
-                new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
-              ]).finally(() => {
-                rec.setAutoRecordEnabled(false);
-              })
-            : Promise.resolve();
-
-        void flushPromise.then(() => {
-          const elapsed = Date.now() - startedAt;
-          const remainingSavingMs = Math.max(0, 900 - elapsed);
-          if (classEndingTimerRef.current !== null) {
-            window.clearTimeout(classEndingTimerRef.current);
-          }
-          classEndingTimerRef.current = window.setTimeout(() => {
-            const savedMsg = isHiNow
-              ? "नोट्स सहेज लिए गए हैं। छात्र गृह पर लौट रहे हैं..."
-              : "Notes saved. Returning to Student Home...";
-            setClassEndingState("saved");
-            setStatusMessage(savedMsg);
-            classEndingTimerRef.current = window.setTimeout(() => {
-              finalizeStudentClassEnd();
-            }, 1100);
-          }, remainingSavingMs);
-        });
-      } else if (roleNow === "teacher" && editionInfo.edition === "teacher") {
-        stopPlayback();
-        setEditionHomeDismissed(false);
-        setAppScreen("library");
-        const msg =
-          langRef.current === "hi"
-            ? "कक्षा समाप्त हो गई। डैशबोर्ड पर वापस लौट रहे हैं।"
-            : "Class ended. Returned to Teacher Dashboard.";
-        setStatusMessage(msg);
-        speakAnnouncement(msg);
-      }
-    },
-    [editionInfo.edition, finalizeStudentClassEnd, speakAnnouncement, stopPlayback]
-  );
-
-  const applySyncedSnapshotToStudent = useCallback((snapshot: SyncedPageContent) => {
-    if (!snapshot || !snapshot.doc_id || typeof snapshot.page_number !== "number") return;
-    const key = `${snapshot.doc_id}::${snapshot.page_number}`;
-    syncedPageSnapshotsRef.current.set(key, snapshot);
-    if (classroomRoleRef.current !== "student") return;
-
-    const activeDocId = syncDocKeyRef.current || docRef.current.filename || "demo";
-    const curPageNum =
-      bookSessionRef.current?.currentPage ??
-      docRef.current.pages[pageIdxRef.current]?.page_number ??
-      pageIdxRef.current + 1;
-    if (snapshot.doc_id !== activeDocId) {
-      return;
-    }
-    if (pendingDocSwitchRef.current === snapshot.doc_id) {
-      return;
-    }
-    if (
-      !docRef.current.session_id.startsWith("synced:") &&
-      loadedDocKeyRef.current !== snapshot.doc_id
-    ) {
-      return;
-    }
-    const isPendingSyncedPage =
-      docRef.current.session_id.startsWith("synced:") &&
-      pendingSyncedPageRef.current === snapshot.page_number;
-    if (snapshot.page_number !== curPageNum && !isPendingSyncedPage) {
-      return;
-    }
-
-    const sig = JSON.stringify([
-      key,
-      snapshot.updated_at ?? "",
-      snapshot.blocks?.map((b) => [b.block_id, b.text_en, b.text_hi, b.explanation, b.diagram_summary]),
-      Object.entries(snapshot.narrations ?? {}).map(([id, n]) => [id, n.narration, n.key_concept]),
-    ]);
-    if (sig === lastAppliedSyncedSigRef.current) return;
-    lastAppliedSyncedSigRef.current = sig;
-
-    // Apply Teacher's exact AI explanation / tutor notes (preserving Student theme/font/lang/voice)
-    const syncedNotes = applySyncedNarrationsToTutorNotes(snapshot, langRef.current);
-    if (Object.keys(syncedNotes).length > 0) {
-      const tutorKey = `${docRef.current.session_id}:${snapshot.page_number}:${langRef.current}`;
-      setBoundedMap(prefetchedTutorNotesRef.current, tutorKey, syncedNotes, TUTOR_CACHE_MAX);
-      setTutorNotes(syncedNotes);
-      setIsPreparingTutorPage(false);
-    }
-
-    // Apply Teacher's exact extracted blocks (text_en / text_hi / diagram / equation / table)
-    if (Array.isArray(snapshot.blocks) && snapshot.blocks.length > 0) {
-      if (docRef.current.session_id.startsWith("synced:")) {
-        setAnalysisProgress(null);
-        setIsAnalyzing(false);
-      }
-      setDoc((prev) => {
-        const idx = prev.pages.findIndex((p) => p.page_number === snapshot.page_number);
-        if (idx < 0) {
-          if (!prev.session_id.startsWith("synced:")) return prev;
-          const merged = mergeSyncedPageBlocks([], snapshot.blocks, snapshot.page_number);
-          const nextPages = [
-            ...prev.pages,
-            {
-              page_number: snapshot.page_number,
-              width_px: 0,
-              height_px: 0,
-              clean_page_image_path: "",
-              crops: [],
-              blocks: merged,
-            },
-          ].sort((a, b) => a.page_number - b.page_number);
-          playEarcon("pageLoaded");
-          return {
-            ...prev,
-            page_count: Math.max(prev.page_count, nextPages.length, snapshot.page_number),
-            pages: nextPages,
-          };
-        }
-        const page = prev.pages[idx];
-        const hadNoBlocks = page.blocks.length === 0;
-        const merged = mergeSyncedPageBlocks(page.blocks, snapshot.blocks, snapshot.page_number);
-        if (hadNoBlocks && merged.length > 0 && prev.session_id.startsWith("synced:")) {
-          playEarcon("pageLoaded");
-        }
-        const nextPages = prev.pages.slice();
-        nextPages[idx] = { ...page, blocks: merged };
-        return { ...prev, pages: nextPages };
-      });
-    }
-  }, []);
-
-  applySyncedSnapshotToStudentRef.current = applySyncedSnapshotToStudent;
-
-  const classroom = useClassroomSync({
-    lang,
-    studyLang,
-    screenReaderMode: visionSettings.screenReaderMode,
-    pageContext,
-    hasReadablePage: appScreen === "reader" && blocks.length > 0,
-    teacherSnapshot,
-    onApplyTeacherState: applyTeacherStateToStudent,
-    onOpenPushedQuiz: handleOpenPushedQuiz,
-    onPageContentSynced: applySyncedSnapshotToStudent,
-    onRoomEnded: handleRoomEnded,
-    onNotice: (msg) => {
-      setStatusMessage(msg);
-      if (!screenReaderModeRef.current) {
-        speakAnnouncementRef.current(msg);
-      } else {
-        announceToScreenReader(msg, "polite");
-      }
-    },
-  });
-  classroomRoleRef.current = classroom.role;
-  classroomRoomCodeRef.current = classroom.roomCode;
-  const { publishPageContent, getSyncedPageContent } = classroom;
-  getSyncedPageContentRef.current = getSyncedPageContent;
-
-  useEffect(() => {
-    setIsStudentInLiveRoom(classroom.role === "student");
-  }, [classroom.role]);
-
-  // Hydrate Student's active Teacher serverBaseUrl and display name for self-study doubts & quiz submissions
+  // Hydrate Student's active Teacher serverBaseUrl and display name for self-study doubts
   useEffect(() => {
     if (typeof window === "undefined") return;
     const defaultPort3001Url =
@@ -6301,25 +5272,6 @@ export function WorkspaceShell() {
       active = false;
     };
   }, []);
-
-  // Load saved custom quizzes for the Teacher's active class room
-  useEffect(() => {
-    if (classroom.role !== "teacher" || !classroom.activeClassId) {
-      setSavedQuizzes([]);
-      return;
-    }
-    let active = true;
-    void listClassQuizzes(classroom.activeClassId)
-      .then((items) => {
-        if (active) setSavedQuizzes(items);
-      })
-      .catch(() => {
-        if (active) setSavedQuizzes([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [classroom.role, classroom.activeClassId]);
 
   // Support Chrome extension ?imported=<import_id> deep-link load
   useEffect(() => {
@@ -6365,259 +5317,6 @@ export function WorkspaceShell() {
     })();
   }, [applyNewDocument]);
 
-  // Teacher: publish exact extracted page blocks + AI explanation text to room whenever ready
-  const publishCurrentPageToRoom = useCallback(() => {
-    if (classroom.role !== "teacher" || !classroom.roomCode) return;
-    if (appScreen !== "reader" || blocksRef.current.length === 0) return;
-    const activeDocId = syncDocKeyRef.current || docRef.current.filename || "demo";
-    const pageNum =
-      bookSessionRef.current?.currentPage ??
-      docRef.current.pages[pageIdxRef.current]?.page_number ??
-      pageIdxRef.current + 1;
-    publishPageContent(
-      buildSyncedPageContent(
-        activeDocId,
-        pageNum,
-        docRef.current.filename || null,
-        blocksRef.current,
-        tutorNotesRef.current
-      )
-    );
-  }, [classroom.role, classroom.roomCode, publishPageContent, appScreen]);
-
-  useEffect(() => {
-    if (classroom.role !== "teacher" || !classroom.roomCode) return;
-    if (appScreen !== "reader" || blocks.length === 0) return;
-    publishCurrentPageToRoom();
-  }, [
-    classroom.role,
-    classroom.roomCode,
-    appScreen,
-    syncDocKey,
-    doc.filename,
-    currentPageNumberForSync,
-    blocks,
-    tutorNotes,
-    publishCurrentPageToRoom,
-  ]);
-
-  // Student: apply cached Teacher snapshot immediately when switching/loading the matching page
-  useEffect(() => {
-    if (classroom.role !== "student") return;
-    const activeDocId = syncDocKey || doc.filename || "demo";
-    const snap = getSyncedPageContent(activeDocId, currentPageNumberForSync);
-    if (snap) {
-      applySyncedSnapshotToStudent(snap);
-    }
-  }, [
-    classroom.role,
-    classroom.syncedPagesByKey,
-    getSyncedPageContent,
-    syncDocKey,
-    doc.filename,
-    currentPageNumberForSync,
-    applySyncedSnapshotToStudent,
-  ]);
-
-  const handleEndRoomAndReturn = useCallback(() => {
-    classroom.endRoom();
-    if (editionInfo.edition === "teacher") {
-      stopPlayback();
-      setEditionHomeDismissed(false);
-      setAppScreen("library");
-    }
-  }, [classroom, editionInfo.edition, stopPlayback]);
-
-  const handleLeaveRoomAndReturn = useCallback(() => {
-    const leavingRoom = classroom.roomCode ? sanitizeRoomCode(classroom.roomCode) : "";
-    if (leavingRoom) {
-      try {
-        const key = "stemsense.manually_left_rooms.v1";
-        const raw = window.sessionStorage.getItem(key);
-        const list = raw ? (JSON.parse(raw) as unknown) : [];
-        const next = new Set(Array.isArray(list) ? list.filter((v): v is string => typeof v === "string") : []);
-        next.add(leavingRoom);
-        window.sessionStorage.setItem(key, JSON.stringify([...next]));
-      } catch {
-        // ignore storage errors
-      }
-    }
-    const rec = notesRecorderRef.current;
-    if (rec && (rec.isRecording || rec.autoRecordEnabled)) {
-      void rec.flushAndStop();
-      rec.setAutoRecordEnabled(false);
-    }
-    classroom.leaveRoom();
-    if (editionInfo.edition === "student") {
-      stopPlayback();
-      setEditionHomeDismissed(false);
-      setAppScreen("library");
-    }
-  }, [classroom, editionInfo.edition, stopPlayback]);
-
-  const pushedQuizItems = useMemo(
-    () =>
-      pushedQuizForDialog
-        ? pushedQuizForDialog.questions?.length
-          ? pushedQuizForDialog.questions.map((q) => ({
-              question: q.question,
-              options: q.options,
-              correct_index: q.correct_index ?? 0,
-              explanation: q.explanation || "",
-            }))
-          : [
-              {
-                question: pushedQuizForDialog.question,
-                options: pushedQuizForDialog.options,
-                correct_index: pushedQuizForDialog.correct_index ?? 0,
-                explanation: pushedQuizForDialog.explanation || "",
-              },
-            ]
-        : null,
-    [pushedQuizForDialog]
-  );
-
-  const classEndingModalEl =
-    classEndingState !== "idle" ? (
-      <dialog
-        open
-        aria-modal="true"
-        aria-labelledby="class-ending-title"
-        aria-describedby="class-ending-desc"
-        className="fixed inset-0 z-[100] m-0 border-0 w-screen h-screen max-w-none max-h-none flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 text-left"
-      >
-        <div className="w-full max-w-md lms-card bg-[var(--bg-surface)] border-[1.5px] border-[var(--border-strong)] p-6 space-y-4 text-[var(--ink-primary)] shadow-2xl">
-          <div className="flex items-start gap-3">
-            {classEndingState === "saving" ? (
-              <Loader2
-                className="w-6 h-6 text-[var(--accent)] shrink-0 mt-0.5 motion-safe:animate-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <CheckCircle2
-                className="w-6 h-6 text-[var(--accent)] shrink-0 mt-0.5"
-                aria-hidden="true"
-              />
-            )}
-            <div className="min-w-0 space-y-1">
-              <h2 id="class-ending-title" className="text-lg font-bold tracking-tight">
-                {lang === "hi" ? "कक्षा समाप्त हो गई है" : "Class has ended"}
-              </h2>
-              <p id="class-ending-desc" className="text-sm text-[var(--ink-secondary)] leading-relaxed">
-                {classEndingState === "saving"
-                  ? lang === "hi"
-                    ? "आपके कक्षा नोट्स और रिकॉर्डिंग सहेजे जा रहे हैं। कुछ ही क्षणों में आप वापस लौट आएँगे…"
-                    : "Saving your class notes and recording. You'll return to Student Home in a moment…"
-                  : lang === "hi"
-                    ? "आपके नोट्स और रिकॉर्डिंग सहेज लिए गए हैं। अब वापस लौट रहे हैं…"
-                    : "Your notes and recording were saved. Returning to Student Home…"}
-              </p>
-            </div>
-          </div>
-          <div className="flex justify-end pt-1">
-            <button
-              ref={classEndingReturnBtnRef}
-              type="button"
-              onClick={finalizeStudentClassEnd}
-              className="min-h-10 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold hover:opacity-95 cursor-pointer"
-            >
-              {editionInfo.edition === "student"
-                ? lang === "hi"
-                  ? "अभी छात्र गृह पर जाएँ"
-                  : "Return to Student Home"
-                : lang === "hi"
-                  ? "ठीक है"
-                  : "OK"}
-            </button>
-          </div>
-        </div>
-      </dialog>
-    ) : null;
-
-  const classroomModalEl = (
-    <ClassroomModal
-      open={classroom.modalOpen}
-      lang={lang}
-      edition={editionInfo.edition}
-      screenReaderMode={visionSettings.screenReaderMode}
-      onSpeakText={speakAnnouncement}
-      role={classroom.role}
-      roomCode={classroom.roomCode}
-      joinUrl={classroom.joinUrl}
-      lanEnabled={classroom.lanEnabled}
-      connectionStatus={classroom.connectionStatus}
-      tally={classroom.tally}
-      activePushedQuiz={classroom.activePushedQuiz}
-      hasMoreQueuedQuizQuestions={classroom.hasMoreQueuedQuizQuestions}
-      isBusy={classroom.isBusy}
-      isPushingQuiz={classroom.isPushingQuiz}
-      canPushQuiz={appScreen === "reader" && blocks.length > 0}
-      errorMessage={classroom.errorMessage}
-      initialJoinCode={classroom.initialJoinCode}
-      studentFollowing={classroom.studentFollowing}
-      studentHasBufferedUpdate={classroom.studentHasBufferedUpdate}
-      onClose={classroom.closeModal}
-      onCreateRoom={() => void classroom.createAndHostRoom()}
-      onJoinRoom={(code) => void classroom.joinRoomAsStudent(code)}
-      onPushQuiz={() => void classroom.pushQuizToClass()}
-      savedQuizzes={savedQuizzes}
-      onPushCustomQuiz={(quiz) => {
-        classroom.pushCustomQuizToClass(quiz, classroom.activeClassId);
-      }}
-      onClearRepeatRequests={classroom.clearRepeatRequests}
-      onEndRoom={handleEndRoomAndReturn}
-      onLeaveRoom={handleLeaveRoomAndReturn}
-      onToggleStudentFollowing={classroom.toggleStudentFollowing}
-      onRequestRepeat={classroom.requestRepeat}
-      onClearError={classroom.clearError}
-    />
-  );
-
-  const classroomAudio = useClassroomAudio({
-    role: classroom.role,
-    roomCode: classroom.roomCode,
-    myPeerId: classroom.myPeerId,
-    participants: classroom.participants,
-    lang,
-    screenReaderMode: visionSettings.screenReaderMode,
-    sendSignal: classroom.sendSignalMessage,
-    subscribeSignal: classroom.subscribeSignal,
-  });
-
-  const notesRecorder = useClassNotesRecorder({
-    enabledInRoom: classroom.role === "student" && Boolean(classroom.roomCode),
-    remoteAudioStream: classroomAudio.remoteAudioStream,
-    classId: classroom.activeClassId,
-    sessionId: classroom.sessionId,
-    docId: syncDocKey || doc.filename || null,
-    docTitle: doc.filename || null,
-    pageNumber: currentPage?.page_number ?? null,
-    activeBlockId: classroom.activeBlockId,
-    activeSectionTitle: classroom.activeSectionTitle,
-    textbookContext: pageContext,
-    lang,
-    screenReaderMode: visionSettings.screenReaderMode,
-  });
-  notesRecorderRef.current = notesRecorder;
-
-  const persistentRemoteAudioEl = classroom.roomCode ? (
-    <audio
-      ref={classroomAudio.remoteAudioRef}
-      autoPlay
-      playsInline
-      muted={classroomAudio.teacherMutedLocally}
-      className="sr-only"
-    />
-  ) : null;
-
-  const isTeacherLiveClass =
-    isTeacherEdition && classroom.role === "teacher" && Boolean(classroom.roomCode);
-  const isStudentLiveClass =
-    editionInfo.edition === "student" &&
-    classroom.role === "student" &&
-    Boolean(classroom.roomCode);
-  const isAnyStudentLiveRoom =
-    classroom.role === "student" && Boolean(classroom.roomCode);
   const isStudentHomeActive =
     editionInfo.edition === "student" &&
     !editionHomeDismissed &&
@@ -6632,154 +5331,6 @@ export function WorkspaceShell() {
     }));
     return () => registerCloudSyncAlertContext(null);
   }, []);
-
-  // Async Teacher Event #3: Live quiz pushed (pre-baked non-interrupting clip)
-  useEffect(() => {
-    if (!isAnyStudentLiveRoom) {
-      prevPushedQuizIdRef.current = null;
-      return;
-    }
-    const nextQuizId = classroom.activePushedQuiz?.id ?? null;
-    if (nextQuizId && prevPushedQuizIdRef.current !== nextQuizId) {
-      playAlertClip("live_quiz_pushed", langRef.current, {
-        earcon: "quizAlert",
-        screenReaderMode: screenReaderModeRef.current,
-      });
-    }
-    prevPushedQuizIdRef.current = nextQuizId;
-  }, [classroom.activePushedQuiz, isAnyStudentLiveRoom]);
-
-  // Async Teacher Event #4: Teacher unlocks student mic (pre-baked non-interrupting clip)
-  useEffect(() => {
-    if (!isAnyStudentLiveRoom) {
-      prevMicAllowedRef.current = false;
-      return;
-    }
-    const allowed = Boolean(classroomAudio.micAllowed);
-    if (allowed && !prevMicAllowedRef.current) {
-      playAlertClip("mic_granted", langRef.current, {
-        earcon: "micReady",
-        screenReaderMode: screenReaderModeRef.current,
-      });
-    }
-    prevMicAllowedRef.current = allowed;
-  }, [classroomAudio.micAllowed, isAnyStudentLiveRoom]);
-
-  // Async Teacher Event #1 (Cross-screen): Detect live class while Student is in Library/Reader
-  useEffect(() => {
-    if (
-      isTeacherEdition ||
-      editionInfo.edition !== "student" ||
-      isStudentHomeActive ||
-      isAnyStudentLiveRoom
-    ) {
-      return;
-    }
-    let active = true;
-    const handleFoundLive = (className: string, roomCode: string, serverUrl: string | null) => {
-      if (!active) return;
-      const cleanRoom = sanitizeRoomCode(roomCode);
-      if (!cleanRoom) return;
-      setBgLiveRoom({ className, roomCode: cleanRoom, serverUrl });
-      if (!announcedBgLiveRoomsRef.current.has(cleanRoom)) {
-        announcedBgLiveRoomsRef.current.add(cleanRoom);
-        playAlertClip("class_live_bg", langRef.current, {
-          earcon: "classLive",
-          srText:
-            langRef.current === "hi"
-              ? `${className} लाइव है। Alt+J दबाएँ।`
-              : `${className} live. Press Alt+J.`,
-          screenReaderMode: screenReaderModeRef.current,
-        });
-      }
-    };
-
-    const checkLiveOnce = async () => {
-      if (!active) return;
-      if (typeof document !== "undefined" && document.hidden) return;
-      const defaultPort3001Url =
-        typeof window !== "undefined" && window.location.port === "3001"
-          ? `${window.location.protocol}//${window.location.hostname}:8000`
-          : null;
-      const baseUrl = normalizeServerBaseUrl(activeTeacherServerUrlRef.current) || defaultPort3001Url;
-
-      let localFound = false;
-      try {
-        const raw = window.localStorage.getItem("stemsense.enrolled_class.v1");
-        if (raw) {
-          const parsed = JSON.parse(raw) as { code?: string; name?: string };
-          const classCode = parsed?.code ? sanitizeClassCode(parsed.code) : "";
-          if (classCode && classCode.length >= 4) {
-            const res = await fetch(
-              `${baseUrl ?? ""}/api/v1/classes/by-code/${encodeURIComponent(classCode)}`,
-              { method: "GET", cache: "no-store" }
-            );
-            if (res.ok) {
-              const data = (await res.json()) as {
-                name?: string;
-                active_room_code?: string | null;
-                live_server_url?: string | null;
-              };
-              const rc = typeof data.active_room_code === "string" ? data.active_room_code.trim() : "";
-              if (rc) {
-                localFound = true;
-                handleFoundLive(
-                  data.name || parsed.name || classCode,
-                  rc,
-                  (typeof data.live_server_url === "string" && data.live_server_url.trim()) || baseUrl
-                );
-              }
-            }
-          }
-        }
-      } catch {
-        // Offline or teacher server unreachable — ignore quietly.
-      }
-
-      if (!localFound && navigator.onLine) {
-        try {
-          const classes = await listJoinedCloudClasses();
-          for (const cls of classes) {
-            const rc = cls.active_room_code?.trim() || "";
-            if (rc) {
-              handleFoundLive(cls.name, rc, cls.live_server_url || baseUrl);
-              return;
-            }
-          }
-          if (active) setBgLiveRoom(null);
-        } catch {
-          // ignore
-        }
-      }
-    };
-
-    void checkLiveOnce();
-    const timer = window.setInterval(() => {
-      void checkLiveOnce();
-    }, 10_000);
-
-    const client = getSupabaseClient();
-    const rtChannel = client
-      ? client
-          .channel("student-bg-live-alert")
-          .on(
-            "postgres_changes",
-            { event: "UPDATE", schema: "public", table: "classes" },
-            () => {
-              void checkLiveOnce();
-            }
-          )
-          .subscribe()
-      : null;
-
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      if (client && rtChannel) {
-        void client.removeChannel(rtChannel);
-      }
-    };
-  }, [editionInfo.edition, isAnyStudentLiveRoom, isStudentHomeActive, isTeacherEdition]);
 
   const focusMainLandmark = useCallback(() => {
     window.setTimeout(() => {
@@ -6883,14 +5434,6 @@ export function WorkspaceShell() {
 
   const ensureStudentHomeThen = useCallback(
     (action: () => void) => {
-      if (isAnyStudentLiveRoom) {
-        playEarcon("error");
-        announceToScreenReader(
-          langRef.current === "hi" ? "पहले कक्षा छोड़ें।" : "Leave class first.",
-          "polite"
-        );
-        return;
-      }
       if (isStudentHomeActive) {
         action();
         return;
@@ -6902,11 +5445,11 @@ export function WorkspaceShell() {
         action();
       }, 120);
     },
-    [isAnyStudentLiveRoom, isStudentHomeActive, stopPlayback]
+    [isStudentHomeActive, stopPlayback]
   );
 
-  // Auto-pause hands-free voice command listener while TTS plays or Student mic is live
-  const shouldPauseVoice = isPlaying || isSynthesizing || (isAnyStudentLiveRoom && classroomAudio.micOn);
+  // Auto-pause hands-free voice command listener while TTS plays
+  const shouldPauseVoice = isPlaying || isSynthesizing;
   shouldPauseVoiceRef.current = shouldPauseVoice;
   useEffect(() => {
     if (!voiceCmdsOn || !voiceListenerRef.current) return;
@@ -6919,7 +5462,6 @@ export function WorkspaceShell() {
 
   studentActionsRef.current = {
     isStudentHome: () => isStudentHomeActive,
-    isInLiveRoom: () => isAnyStudentLiveRoom,
     goToStudentHome,
     goToLibrary: goToLibraryScreen,
     openCommandPalette: handleOpenCommandPaletteShared,
@@ -6927,8 +5469,6 @@ export function WorkspaceShell() {
     toggleScreenReaderMode: handleToggleScreenReaderModeShared,
     cycleQuickVisionProfile,
     focusJoinCode: () => ensureStudentHomeThen(() => studentHomeRef.current?.focusJoinCode()),
-    joinLiveClass: () => ensureStudentHomeThen(() => { studentHomeRef.current?.joinLiveClass(); }),
-    toggleGuides: () => ensureStudentHomeThen(() => studentHomeRef.current?.toggleGuides()),
     toggleDoubts: () => ensureStudentHomeThen(() => studentHomeRef.current?.toggleDoubts()),
     openAskTeacher: () => {
       if (isStudentHomeActive && studentHomeRef.current) {
@@ -6944,241 +5484,9 @@ export function WorkspaceShell() {
     focusAssignments: () => ensureStudentHomeThen(() => studentHomeRef.current?.focusAssignments()),
     refreshClasses: () => ensureStudentHomeThen(() => studentHomeRef.current?.refreshClasses()),
     announceHomeStatus: () => ensureStudentHomeThen(() => studentHomeRef.current?.announceHomeStatus()),
-    raiseHand: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      const nextRaised = !Boolean(myStudentParticipant?.hand_raised);
-      playEarcon(nextRaised ? "toggleOn" : "toggleOff");
-      announceToScreenReader(
-        nextRaised
-          ? langRef.current === "hi"
-            ? "हाथ उठाया गया।"
-            : "Hand raised."
-          : langRef.current === "hi"
-            ? "हाथ नीचे किया गया।"
-            : "Hand lowered.",
-        "polite"
-      );
-      classroom.toggleRaiseHand();
-    },
-    toggleMic: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      if (!classroomAudio.micAllowed) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi"
-            ? "शिक्षक ने अभी माइक की अनुमति नहीं दी है।"
-            : "Teacher has not enabled your microphone yet.",
-          "polite"
-        );
-        return;
-      }
-      const nextMicOn = !classroomAudio.micOn;
-      playEarcon(nextMicOn ? "toggleOn" : "toggleOff");
-      announceToScreenReader(
-        nextMicOn
-          ? langRef.current === "hi"
-            ? "माइक चालू।"
-            : "Microphone on."
-          : langRef.current === "hi"
-            ? "माइक बंद।"
-            : "Microphone muted.",
-        "polite"
-      );
-      void classroomAudio.toggleMic();
-    },
-    toggleTeacherMute: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      const nextMuted = !classroomAudio.teacherMutedLocally;
-      playEarcon(nextMuted ? "toggleOff" : "toggleOn");
-      announceToScreenReader(
-        nextMuted
-          ? langRef.current === "hi"
-            ? "शिक्षक ऑडियो म्यूट।"
-            : "Teacher audio muted."
-          : langRef.current === "hi"
-            ? "शिक्षक ऑडियो अनम्यूट।"
-            : "Teacher audio unmuted.",
-        "polite"
-      );
-      classroomAudio.setTeacherMutedLocally(nextMuted);
-    },
-    toggleFollow: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      const nextFollow = !classroom.studentFollowing;
-      playEarcon(nextFollow ? "toggleOn" : "toggleOff");
-      announceToScreenReader(
-        nextFollow
-          ? langRef.current === "hi"
-            ? "शिक्षक का अनुसरण चालू।"
-            : "Following teacher."
-          : langRef.current === "hi"
-            ? "स्वतंत्र अन्वेषण चालू।"
-            : "Exploring independently.",
-        "polite"
-      );
-      classroom.toggleStudentFollowing();
-    },
-    toggleAutoNotes: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      const nextAuto = !notesRecorder.autoRecordEnabled;
-      playEarcon(nextAuto ? "toggleOn" : "toggleOff");
-      announceToScreenReader(
-        nextAuto
-          ? langRef.current === "hi"
-            ? "ऑटो-रिकॉर्ड नोट्स चालू।"
-            : "Auto-record notes on."
-          : langRef.current === "hi"
-            ? "ऑटो-रिकॉर्ड नोट्स बंद।"
-            : "Auto-record notes off.",
-        "polite"
-      );
-      notesRecorder.setAutoRecordEnabled(nextAuto);
-    },
-    saveNoteNow: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      playEarcon("toggleOn");
-      announceToScreenReader(
-        langRef.current === "hi" ? "कक्षा नोट सहेजा जा रहा है।" : "Saving class note.",
-        "polite"
-      );
-      void notesRecorder.saveNoteNow();
-    },
-    requestRepeat: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      playEarcon("toggleOn");
-      classroom.requestRepeat();
-    },
-    openPushedQuiz: () => {
-      if (!isAnyStudentLiveRoom || !classroom.activePushedQuiz) {
-        playEarcon("toggleOff");
-        announceToScreenReader(
-          langRef.current === "hi" ? "अभी कोई लाइव क्विज़ सक्रिय नहीं है।" : "No active pushed quiz right now.",
-          "polite"
-        );
-        return;
-      }
-      classroom.openActivePushedQuiz();
-    },
-    readReply: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      classroomBarRef.current?.readLatestReply();
-    },
-    dismissReply: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      classroomBarRef.current?.dismissReplyBanner();
-    },
-    joinBgLiveClass: () => {
-      if (isAnyStudentLiveRoom) return;
-      const live = bgLiveRoomRef.current;
-      if (live?.roomCode) {
-        const normalized = normalizeServerBaseUrl(live.serverUrl);
-        if (normalized) setActiveTeacherServerUrl(normalized);
-        void classroom
-          .joinRoomAsStudent(live.roomCode, live.serverUrl, {
-            studentId: getOrCreateClientUuid(),
-            displayName: studentDisplayNameRef.current || (langRef.current === "hi" ? "छात्र" : "Student"),
-          })
-          .then((ok) => {
-            if (ok) {
-              setEditionHomeDismissed(true);
-              setAppScreen("reader");
-              speakAnnouncement(
-                langRef.current === "hi"
-                  ? `लाइव कक्षा ${live.roomCode} खुल गई।`
-                  : `Joined live classroom ${live.roomCode}.`
-              );
-              focusMainLandmark();
-            } else {
-              playEarcon("toggleOff");
-              announceToScreenReader(
-                langRef.current === "hi"
-                  ? "लाइव कक्षा समाप्त हो गई या नहीं मिली।"
-                  : "Live class ended or was not found.",
-                "assertive"
-              );
-            }
-          });
-        return;
-      }
-      if (isStudentHomeActive && studentHomeRef.current) {
-        studentHomeRef.current.joinLiveClass();
-        return;
-      }
-      playEarcon("toggleOff");
-      announceToScreenReader(
-        langRef.current === "hi"
-          ? "अभी कोई लाइव कक्षा नहीं चल रही है।"
-          : "No live class is active right now.",
-        "polite"
-      );
-    },
-    leaveClass: () => {
-      if (!isAnyStudentLiveRoom) {
-        playAlertClip("not_in_live_class", langRef.current, {
-          earcon: "error",
-          screenReaderMode: screenReaderModeRef.current,
-        });
-        return;
-      }
-      handleLeaveRoomAndReturn();
-    },
   };
 
-  // Global screen-aware Student keyboard handler (StudentHome, LibraryHub, Reader, Live Class Bar)
+  // Global screen-aware Student keyboard handler (StudentHome, LibraryHub, Reader)
   useEffect(() => {
     if (isTeacherEdition) return;
     const onGlobalStudentKey = (e: KeyboardEvent) => {
@@ -7191,8 +5499,7 @@ export function WorkspaceShell() {
         studyToolsOpen ||
         uploadOpen ||
         samplesOpen ||
-        selfStudyDoubt.open ||
-        classroom.modalOpen
+        selfStudyDoubt.open
       ) {
         return;
       }
@@ -7230,102 +5537,6 @@ export function WorkspaceShell() {
         return;
       }
 
-      // Cross-screen quick join live class (Alt+J) when not already inside a live room
-      if (!isAnyStudentLiveRoom && !isTextTyping && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && lower === "j") {
-        e.preventDefault();
-        e.stopPropagation();
-        studentActionsRef.current.joinBgLiveClass();
-        return;
-      }
-
-      // Live Classroom shortcuts (active whenever Student is inside a live room)
-      if (isAnyStudentLiveRoom && !isTextTyping) {
-        if (e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey) {
-          stopAllAppAudio();
-          if (classroomBarRef.current?.handleEscape()) {
-            e.preventDefault();
-            e.stopPropagation();
-            return;
-          }
-        }
-        if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && lower === "m") {
-          e.preventDefault();
-          e.stopPropagation();
-          studentActionsRef.current.toggleTeacherMute();
-          return;
-        }
-        if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-          if (lower === "r") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.readReply();
-            return;
-          }
-          if (lower === "d") {
-            e.preventDefault();
-            e.stopPropagation();
-            classroomBarRef.current?.toggleDoubts();
-            return;
-          }
-          if (lower === "h") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.raiseHand();
-            return;
-          }
-          if (lower === "m") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.toggleMic();
-            return;
-          }
-          if (lower === "f") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.toggleFollow();
-            return;
-          }
-          if (lower === "n") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.toggleAutoNotes();
-            return;
-          }
-          if (lower === "s") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.saveNoteNow();
-            return;
-          }
-          if (lower === "q") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.openPushedQuiz();
-            return;
-          }
-          if (lower === "l") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.leaveClass();
-            return;
-          }
-          if (lower === "p") {
-            e.preventDefault();
-            e.stopPropagation();
-            studentActionsRef.current.requestRepeat();
-            playEarcon("success");
-            return;
-          }
-          if (lower === "u") {
-            e.preventDefault();
-            e.stopPropagation();
-            void classroomAudio.unlockAudio();
-            playEarcon("success");
-            return;
-          }
-        }
-      }
-
       if (isTextTyping) return;
 
       const modMatch = sr
@@ -7357,18 +5568,10 @@ export function WorkspaceShell() {
       // StudentHome single-key shortcuts (or Alt+Shift+<key> in SR-First mode)
       if (!isStudentHomeActive) return;
       if (!sr && e.shiftKey) return;
-      if (lower === "j") {
-        e.preventDefault();
-        e.stopPropagation();
-        studentActionsRef.current.joinLiveClass();
-      } else if (lower === "l") {
+      if (lower === "l") {
         e.preventDefault();
         e.stopPropagation();
         goToLibraryScreen();
-      } else if (lower === "n") {
-        e.preventDefault();
-        e.stopPropagation();
-        studentActionsRef.current.toggleGuides();
       } else if (lower === "d") {
         e.preventDefault();
         e.stopPropagation();
@@ -7413,11 +5616,9 @@ export function WorkspaceShell() {
     loadBookPage,
     speakAnnouncement,
     selfStudyDoubt.open,
-    classroom.modalOpen,
     visionSettings.screenReaderMode,
     appScreen,
     isStudentHomeActive,
-    isAnyStudentLiveRoom,
     handleOpenCommandPaletteShared,
     handleToggleVoiceCmdsShared,
     openHelpMenu,
@@ -7430,7 +5631,7 @@ export function WorkspaceShell() {
     const isHi = lang === "hi";
     const sr = visionSettings.screenReaderMode;
     const sc = (bare: string) => (sr ? `Alt+Shift+${bare}` : bare);
-    const list: PaletteCommand[] = [
+    return [
       {
         id: "student-go-home",
         group: isHi ? "नेविगेशन" : "Navigation",
@@ -7438,8 +5639,8 @@ export function WorkspaceShell() {
         shortcut: sr ? "Alt+Shift+H" : "Shift+H",
         voicePhrase: isHi ? "होम" : "go home",
         description: isHi
-          ? "लाइव कक्षाओं, असाइनमेंट और सहेजे गए गाइड पर लौटें"
-          : "Return to Student Home with live classes, assignments, and saved guides",
+          ? "कक्षाओं, असाइनमेंट और प्रश्नों पर लौटें"
+          : "Return to Student Home with classes, assignments, and doubts",
         run: () => studentActionsRef.current.goToStudentHome(),
       },
       {
@@ -7452,28 +5653,6 @@ export function WorkspaceShell() {
           ? "NCERT और OpenStax अध्यायों का पुस्तकालय खोलें"
           : "Browse and search NCERT and OpenStax textbook chapters",
         run: () => studentActionsRef.current.goToLibrary(),
-      },
-      {
-        id: "student-join-live",
-        group: isHi ? "छात्र गृह व LMS" : "Student Home & LMS",
-        label: isHi ? "लाइव कक्षा से जुड़ें / कोड बॉक्स" : "Join Live Class / Focus Class Code",
-        shortcut: sc("J"),
-        voicePhrase: isHi ? "लाइव क्लास" : "join live class",
-        description: isHi
-          ? "चल रही लाइव कक्षा से जुड़ें या कक्षा कोड बॉक्स पर जाएँ"
-          : "Join an active live class or focus the Class/Room Code input",
-        run: () => studentActionsRef.current.joinLiveClass(),
-      },
-      {
-        id: "student-study-guides",
-        group: isHi ? "छात्र गृह व LMS" : "Student Home & LMS",
-        label: isHi ? "मेरे सहेजे गए अध्ययन गाइड / नोट्स" : "My Saved Study Guides & Notes",
-        shortcut: sc("N"),
-        voicePhrase: isHi ? "नोट्स" : "study guides",
-        description: isHi
-          ? "ऑफ़लाइन रिवीज़न पैक और सहेजे गए कक्षा नोट्स देखें"
-          : "Toggle saved offline revision packs and recorded class notes",
-        run: () => studentActionsRef.current.toggleGuides(),
       },
       {
         id: "student-my-doubts",
@@ -7515,8 +5694,8 @@ export function WorkspaceShell() {
         shortcut: sc("R"),
         voicePhrase: isHi ? "रीफ्रेश" : "refresh classes",
         description: isHi
-          ? "नई लाइव कक्षाओं और कार्यों की जाँच करें"
-          : "Check for newly live classes, quizzes, and replies",
+          ? "नई कक्षाओं और कार्यों की जाँच करें"
+          : "Check for updated classes, quizzes, and replies",
         run: () => studentActionsRef.current.refreshClasses(),
       },
       {
@@ -7538,171 +5717,12 @@ export function WorkspaceShell() {
         shortcut: sc("I"),
         voicePhrase: isHi ? "मैं कहाँ हूँ" : "where am i",
         description: isHi
-          ? "वर्तमान लाइव कक्षा, लंबित क्विज़ और उत्तर स्थिति सुनें"
-          : "Hear current live class, pending quizzes, and reply status",
+          ? "लंबित क्विज़ और उत्तर स्थिति सुनें"
+          : "Hear pending quizzes and reply status",
         run: () => studentActionsRef.current.announceHomeStatus(),
       },
     ];
-
-    if (isAnyStudentLiveRoom) {
-      list.push(
-        {
-          id: "live-raise-hand",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "हाथ उठाएँ / नीचे करें" : "Raise / Lower Hand",
-          shortcut: "Alt+H",
-          voicePhrase: isHi ? "हाथ उठाओ" : "raise hand",
-          description: isHi ? "लाइव कक्षा में शिक्षक को संकेत दें" : "Raise or lower your hand in the live class",
-          run: () => studentActionsRef.current.raiseHand(),
-        },
-        {
-          id: "live-toggle-mic",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "छात्र माइक चालू / बंद करें" : "Toggle Student Microphone",
-          shortcut: "Alt+M",
-          voicePhrase: isHi ? "माइक" : "toggle mic",
-          description: isHi ? "अनुमति मिलने पर अपना माइक चालू या बंद करें" : "Mute or unmute your microphone when allowed by teacher",
-          run: () => studentActionsRef.current.toggleMic(),
-        },
-        {
-          id: "live-mute-teacher",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "शिक्षक ऑडियो म्यूट / अनम्यूट करें" : "Mute / Unmute Teacher Locally",
-          shortcut: "Ctrl+Shift+M",
-          voicePhrase: isHi ? "टीचर म्यूट" : "mute teacher",
-          description: isHi ? "केवल अपने डिवाइस पर शिक्षक की आवाज़ बंद या चालू करें" : "Locally mute or unmute teacher audio",
-          run: () => studentActionsRef.current.toggleTeacherMute(),
-        },
-        {
-          id: "live-follow-toggle",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "शिक्षक का अनुसरण / स्वतंत्र अन्वेषण" : "Follow Teacher / Explore Independently",
-          shortcut: "Alt+F",
-          voicePhrase: isHi ? "फॉलो" : "follow teacher",
-          description: isHi ? "शिक्षक के पृष्ठ से सिंक रहें या स्वतंत्र पढ़ें" : "Switch between following teacher and exploring independently",
-          run: () => studentActionsRef.current.toggleFollow(),
-        },
-        {
-          id: "live-auto-notes",
-          isSetting: true,
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "ऑटो-रिकॉर्ड कक्षा नोट्स चालू / बंद" : "Toggle Auto-Record Class Notes",
-          shortcut: "Alt+N",
-          voicePhrase: isHi ? "ऑटो नोट्स" : "auto notes",
-          description: isHi ? "लाइव कक्षा ऑडियो से अपने-आप नोट्स सहेजें" : "Automatically record and summarize live class notes",
-          run: () => studentActionsRef.current.toggleAutoNotes(),
-        },
-        {
-          id: "live-save-note",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "कक्षा नोट अभी सहेजें" : "Save Class Note Now",
-          shortcut: "Alt+S",
-          voicePhrase: isHi ? "नोट सेव करो" : "save note",
-          description: isHi ? "वर्तमान रिकॉर्डेड कक्षा नोट तुरंत सहेजें" : "Save the current live class note immediately",
-          run: () => studentActionsRef.current.saveNoteNow(),
-        },
-        {
-          id: "live-read-reply",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "शिक्षक का ताज़ा उत्तर सुनें" : "Read Latest Teacher Reply",
-          shortcut: "Alt+R",
-          voicePhrase: isHi ? "शिक्षक का उत्तर" : "read reply",
-          description: isHi
-            ? "सूचना बंद करने के बाद भी शिक्षक का ताज़ा उत्तर सुनें"
-            : "Read the latest teacher reply aloud anytime during class",
-          run: () => studentActionsRef.current.readReply(),
-        },
-        {
-          id: "live-toggle-doubts",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "लाइव प्रश्न पैनल खोलें / बंद करें" : "Toggle Live Doubts Drawer",
-          shortcut: "Alt+D",
-          voicePhrase: isHi ? "मेरे प्रश्न" : "my doubts",
-          description: isHi
-            ? "सभी लाइव प्रश्न और शिक्षक के उत्तर देखें"
-            : "Open or close the live doubts and replies drawer",
-          run: () => {
-            classroomBarRef.current?.toggleDoubts();
-          },
-        },
-        {
-          id: "live-dismiss-reply",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "उत्तर सूचना या प्रश्न पैनल बंद करें" : "Dismiss Reply Notice / Close Doubts",
-          shortcut: "Escape",
-          voicePhrase: isHi ? "सूचना बंद" : "dismiss reply",
-          description: isHi
-            ? "शिक्षक उत्तर बैनर या प्रश्न पैनल बंद करें"
-            : "Dismiss the reply toast or close the live doubts drawer",
-          run: () => {
-            classroomBarRef.current?.handleEscape();
-          },
-        },
-        {
-          id: "live-open-quiz",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "लाइव शिक्षक क्विज़ खोलें" : "Open Pushed Live Quiz",
-          shortcut: "Alt+Q",
-          voicePhrase: isHi ? "लाइव क्विज़" : "open quiz",
-          description: isHi ? "शिक्षक द्वारा भेजा गया सक्रिय क्विज़ खोलें" : "Open the quiz pushed by your teacher",
-          run: () => studentActionsRef.current.openPushedQuiz(),
-        },
-        {
-          id: "live-leave-class",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "लाइव कक्षा छोड़ें" : "Leave Live Class",
-          shortcut: "Alt+L",
-          voicePhrase: isHi ? "क्लास छोड़ो" : "leave class",
-          description: isHi ? "नोट्स सहेजकर लाइव कक्षा से बाहर निकलें" : "Save notes and leave the live classroom",
-          run: () => studentActionsRef.current.leaveClass(),
-        }
-      );
-    } else {
-      // Keep core live-class shortcuts discoverable even before joining a room
-      list.push(
-        {
-          id: "live-join-any-screen",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "किसी भी स्क्रीन से लाइव कक्षा से जुड़ें" : "Join Live Class from Any Screen",
-          shortcut: "Alt+J",
-          voicePhrase: isHi ? "लाइव क्लास" : "join live class",
-          description: isHi
-            ? "पुस्तकालय या रीडर से चल रही लाइव कक्षा से जुड़ें"
-            : "Jump directly into a live class from Library or Reader",
-          run: () => studentActionsRef.current.joinBgLiveClass(),
-        },
-        {
-          id: "live-raise-hand-hint",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "हाथ उठाएँ (लाइव कक्षा में उपलब्ध)" : "Raise / Lower Hand (Live Class)",
-          shortcut: "Alt+H",
-          voicePhrase: isHi ? "हाथ उठाओ" : "raise hand",
-          description: isHi ? "लाइव कक्षा में शामिल होने के बाद सक्रिय" : "Active while joined in a live class",
-          run: () => studentActionsRef.current.raiseHand(),
-        },
-        {
-          id: "live-unlock-audio-hint",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "शिक्षक ऑडियो चालू करें (लाइव कक्षा में)" : "Enable Teacher Audio (Live Class)",
-          shortcut: "Alt+U",
-          voicePhrase: isHi ? "ऑडियो चालू" : "enable audio",
-          description: isHi ? "ऑडियो रुका हो तो तुरंत चालू करें" : "Unblock teacher audio inside a live class",
-          run: () => dispatchVoiceActionRef.current({ type: "enable_audio" }),
-        },
-        {
-          id: "live-request-repeat-hint",
-          group: isHi ? "लाइव कक्षा" : "Live Classroom",
-          label: isHi ? "दोहराने का अनुरोध (लाइव कक्षा में)" : "Request Repeat from Teacher (Live Class)",
-          shortcut: "Alt+P",
-          voicePhrase: isHi ? "फिर से बताएं" : "repeat please",
-          description: isHi ? "शिक्षक को पिछली बात दोहराने का संकेत भेजें" : "Signal the teacher to repeat the last explanation",
-          run: () => studentActionsRef.current.requestRepeat(),
-        }
-      );
-    }
-
-    return list;
-  }, [isAnyStudentLiveRoom, lang, visionSettings.screenReaderMode]);
+  }, [lang, visionSettings.screenReaderMode]);
 
   const allCommands: PaletteCommand[] = useMemo(() => {
     if (!isTeacherEdition) return [...studentCommands, ...commands];
@@ -7747,140 +5767,16 @@ export function WorkspaceShell() {
     />
   );
 
-  const bgLiveRoomBannerEl =
-    !isTeacherEdition && !isAnyStudentLiveRoom && bgLiveRoom ? (
-      <section
-        aria-label={
-          lang === "hi"
-            ? `लाइव कक्षा जारी है: ${bgLiveRoom.className}`
-            : `Live class active: ${bgLiveRoom.className}`
-        }
-        className="w-full border-b-2 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] px-4 py-2 shrink-0"
-      >
-        <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-bold">
-            {lang === "hi"
-              ? `लाइव कक्षा चालू है: ${bgLiveRoom.className} (कमरा ${bgLiveRoom.roomCode})`
-              : `Live class in progress: ${bgLiveRoom.className} (Room ${bgLiveRoom.roomCode})`}
-          </p>
-          <button
-            type="button"
-            onClick={() => studentActionsRef.current.joinBgLiveClass()}
-            aria-keyshortcuts="Alt+J"
-            className="min-h-8 px-3 py-1 rounded border-[1.5px] border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold mono-data hover:opacity-90 whitespace-nowrap"
-          >
-            {lang === "hi" ? "लाइव कक्षा से जुड़ें (Alt+J)" : "Join Live Class (Alt+J)"}
-          </button>
-        </div>
-      </section>
-    ) : null;
-
-  const classroomMeetBarBottomEl =
-    classroom.role === "teacher" && classroom.roomCode ? (
-      <ClassroomMeetBar
-        placement="bottom"
-        roomCode={classroom.roomCode}
-        lang={lang}
-        micOn={classroomAudio.micOn}
-        audioLevel={classroomAudio.audioLevel}
-        audioError={classroomAudio.audioError}
-        activeSectionTitle={classroom.activeSectionTitle}
-        participants={classroom.participants}
-        liveDoubts={classroom.liveDoubts}
-        onToggleMic={() => void classroomAudio.toggleMic()}
-        onClearAudioError={classroomAudio.clearAudioError}
-        onGrantMic={classroom.grantStudentMic}
-        onRevokeMic={classroom.revokeStudentMic}
-        onResolveDoubt={classroom.resolveLiveDoubt}
-        onOpenQuizModal={classroom.openModal}
-        onEndRoom={handleEndRoomAndReturn}
-      />
-    ) : null;
-
-  const classroomMeetBarEl =
-    classroom.role === "teacher" && classroom.roomCode ? (
-      <ClassroomMeetBar
-        roomCode={classroom.roomCode}
-        lang={lang}
-        micOn={classroomAudio.micOn}
-        audioLevel={classroomAudio.audioLevel}
-        audioError={classroomAudio.audioError}
-        activeSectionTitle={classroom.activeSectionTitle}
-        participants={classroom.participants}
-        liveDoubts={classroom.liveDoubts}
-        onToggleMic={() => void classroomAudio.toggleMic()}
-        onClearAudioError={classroomAudio.clearAudioError}
-        onGrantMic={classroom.grantStudentMic}
-        onRevokeMic={classroom.revokeStudentMic}
-        onResolveDoubt={classroom.resolveLiveDoubt}
-        onOpenQuizModal={classroom.openModal}
-        onEndRoom={handleEndRoomAndReturn}
-      />
-    ) : null;
-
-  const myStudentParticipant = classroom.participants.find(
-    (p) => p.peer_id === classroom.myPeerId
-  );
-
-  const classroomStudentBarEl =
-    classroom.role === "student" && classroom.roomCode ? (
-      <ClassroomStudentBar
-        ref={classroomBarRef}
-        roomCode={classroom.roomCode}
-        lang={lang}
-        connectionStatus={classroom.connectionStatus}
-        following={classroom.studentFollowing}
-        hasBufferedUpdate={classroom.studentHasBufferedUpdate}
-        hasActiveQuiz={Boolean(classroom.activePushedQuiz)}
-        liveAnnouncement={classroom.studentLiveAnnouncement}
-        handRaised={Boolean(myStudentParticipant?.hand_raised)}
-        micAllowed={classroomAudio.micAllowed}
-        micOn={classroomAudio.micOn}
-        teacherMutedLocally={classroomAudio.teacherMutedLocally}
-        activeSectionTitle={classroom.activeSectionTitle}
-        audioError={classroomAudio.audioError || classroomAudio.lastAudioError}
-        syncError={classroom.errorMessage}
-        audioBlocked={classroomAudio.audioBlocked}
-        onUnlockAudio={() => void classroomAudio.unlockAudio()}
-        remoteAudioActive={classroomAudio.remoteAudioActive || classroomAudio.teacherSpeaking}
-        connectionState={classroomAudio.connectionState}
-        onToggleRaiseHand={() => studentActionsRef.current.raiseHand()}
-        onToggleMic={() => studentActionsRef.current.toggleMic()}
-        onToggleTeacherMute={() => studentActionsRef.current.toggleTeacherMute()}
-        onClearAudioError={classroomAudio.clearAudioError}
-        onClearSyncError={classroom.clearError}
-        autoRecordNotes={notesRecorder.autoRecordEnabled}
-        isRecordingNotes={notesRecorder.isRecording}
-        notesSaving={notesRecorder.isSaving}
-        recordingElapsedSec={notesRecorder.recordingElapsedSec}
-        notesStatus={notesRecorder.lastSavedStatus}
-        notesSaveResult={notesRecorder.lastSaveResult}
-        onToggleAutoRecordNotes={() => studentActionsRef.current.toggleAutoNotes()}
-        onSaveNoteNow={() => studentActionsRef.current.saveNoteNow()}
-        liveDoubts={classroom.liveDoubts}
-        onSpeakText={speakAnnouncement}
-        screenReaderMode={visionSettings.screenReaderMode}
-        onToggleFollowing={() => studentActionsRef.current.toggleFollow()}
-        onRequestRepeat={() => studentActionsRef.current.requestRepeat()}
-        onOpenPushedQuiz={classroom.openActivePushedQuiz}
-        onLeaveRoom={handleLeaveRoomAndReturn}
-        compactMode={editionInfo.edition === "student"}
-      />
-    ) : null;
-
   if (!editionInfo.isResolved && appScreen === "library") {
     return (
-      <>
-        {persistentRemoteAudioEl}
-        <main
-          id="reader-main"
-          className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-secondary)] flex items-center justify-center"
-        >
-          <output className="text-sm font-medium">
-            {lang === "hi" ? "STEMSense लोड हो रहा है…" : "Loading STEMSense…"}
-          </output>
-        </main>
-      </>
+      <main
+        id="reader-main"
+        className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-secondary)] flex items-center justify-center"
+      >
+        <output className="text-sm font-medium">
+          {lang === "hi" ? "STEMSense लोड हो रहा है…" : "Loading STEMSense…"}
+        </output>
+      </main>
     );
   }
 
@@ -7891,13 +5787,10 @@ export function WorkspaceShell() {
   ) {
     return (
       <>
-        {persistentRemoteAudioEl}
         <TeacherDashboard
           lang={lang}
           activeVisionProfile={visionSettings.profile}
           screenReaderMode={visionSettings.screenReaderMode}
-          lanIp={editionInfo.lanIp}
-          activeRoomCode={classroom.roomCode}
           onChangeLang={(next) => {
             setLang(next);
             langRef.current = next;
@@ -7925,127 +5818,24 @@ export function WorkspaceShell() {
               magnifierOpenRef.current = false;
             }
           }}
-          onLaunchLiveClass={async (cls, selection) => {
-            if (selection?.sessionEntry?.sessionId) {
-              const entry = selection.sessionEntry;
-              try {
-                const probePage = Math.max(1, entry.lastPage || 1);
-                const probeRes = await fetch(
-                  `/api/v1/sessions/${encodeURIComponent(entry.sessionId)}/prefetch/${probePage}`,
-                  { method: "POST" }
-                );
-                if (probeRes.status === 404) {
-                  const pruned = loadBookShelf().filter((x) => x.sessionId !== entry.sessionId);
-                  try {
-                    window.localStorage.setItem("stemsense.bookshelf.v1", JSON.stringify(pruned));
-                  } catch {
-                    // ignore
-                  }
-                  setBookShelf(pruned);
-                  throw new Error(
-                    langRef.current === "hi"
-                      ? `"${entry.filename}" सत्र समाप्त हो गया है। कृपया PDF पुनः अपलोड करें।`
-                      : `The uploaded session "${entry.filename}" has expired. Please re-upload the PDF.`
-                  );
-                }
-              } catch (err) {
-                if (err instanceof Error && /expired|समाप्त/i.test(err.message)) {
-                  throw err;
-                }
-              }
-            }
-            const created = await classroom.createAndHostRoom({ classId: cls.id });
-            if (created) {
-              setEditionHomeDismissed(true);
-              setAppScreen("reader");
-              if (selection?.file) {
-                void handleFileUpload(selection.file);
-              } else if (selection?.sample) {
-                void handleSampleSelect(selection.sample, { preserveLanguage: true });
-              } else if (selection?.sessionEntry?.sessionId) {
-                const entry = selection.sessionEntry;
-                void loadBookPage(
-                  entry.sessionId,
-                  entry.filename,
-                  entry.totalPages || 1,
-                  entry.lastPage || 1,
-                );
-              } else if (selection?.sessionId) {
-                void loadBookPage(
-                  selection.sessionId,
-                  selection.bookId || "Uploaded Textbook",
-                  1,
-                  1,
-                );
-              } else if (selection?.bookId) {
-                const found = samplesRef.current.find(
-                  (s) => s.sample_id === selection.bookId,
-                );
-                if (found) {
-                  void handleSampleSelect(found, { preserveLanguage: true });
-                } else {
-                  setPendingDocTitle(selection.bookId);
-                  setSyncDocKey(`library:${selection.bookId}`);
-                  void openLibraryPdfSession(selection.bookId, 1)
-                    .then((info) =>
-                      loadBookPage(
-                        info.session_id,
-                        info.filename,
-                        info.page_count,
-                        info.requested_page,
-                      ),
-                    )
-                    .catch(() => {
-                      // keep default document if offline
-                    });
-                }
-              }
-            }
-          }}
-          onReturnToLiveClass={() => {
-            setEditionHomeDismissed(true);
-            setAppScreen("reader");
-          }}
           onOpenLibrary={() => {
             setEditionHomeDismissed(true);
             setAppScreen("library");
           }}
-          onPushQuizLive={async (quiz, cls) => {
-            if (
-              classroom.role === "teacher" &&
-              classroom.roomCode &&
-              (!classroom.activeClassId || classroom.activeClassId === cls.id)
-            ) {
-              const ok = classroom.pushCustomQuizToClass(quiz, cls.id);
-              if (ok) {
-                setEditionHomeDismissed(true);
-                setAppScreen("reader");
-              }
-            } else {
-              const msg =
-                langRef.current === "hi"
-                  ? "क्विज़ लाइव भेजने के लिए पहले इस कक्षा के लिए लाइव कक्षा शुरू करें।"
-                  : "Launch a live class for this class first to push a quiz live.";
-              setStatusMessage(msg);
-              announceToScreenReader(msg, "polite");
-            }
-          }}
         />
-        {classroomModalEl}
-        {classEndingModalEl}
-      <AsyncDoubtDialog
-        open={selfStudyDoubt.open}
-        lang={lang}
-        serverBaseUrl={activeTeacherServerUrl}
-        docId={syncDocKey || doc.filename || null}
-        pageNumber={currentPage?.page_number ?? null}
-        blockId={activeBlockId}
-        initialQuestion={selfStudyDoubt.question}
-        aiAttempt={selfStudyDoubt.aiAnswer}
-        screenReaderMode={visionSettings.screenReaderMode}
-        onSpeakText={speakAnnouncement}
-        onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
-      />
+        <AsyncDoubtDialog
+          open={selfStudyDoubt.open}
+          lang={lang}
+          serverBaseUrl={activeTeacherServerUrl}
+          docId={syncDocKey || doc.filename || null}
+          pageNumber={currentPage?.page_number ?? null}
+          blockId={activeBlockId}
+          initialQuestion={selfStudyDoubt.question}
+          aiAttempt={selfStudyDoubt.aiAnswer}
+          screenReaderMode={visionSettings.screenReaderMode}
+          onSpeakText={speakAnnouncement}
+          onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
+        />
       </>
     );
   }
@@ -8057,7 +5847,6 @@ export function WorkspaceShell() {
   ) {
     return (
       <>
-        {persistentRemoteAudioEl}
         <StudentHome
           ref={studentHomeRef}
           lang={lang}
@@ -8085,72 +5874,35 @@ export function WorkspaceShell() {
           onSelectVisionProfile={(id) => applyVisionProfile(id)}
           onToggleScreenReaderMode={handleToggleScreenReaderModeShared}
           onTeacherServerUrlChange={handleTeacherServerUrlChange}
-          onJoinLiveRoom={async (code, serverBaseUrl, identity) => {
-            const normalized = normalizeServerBaseUrl(serverBaseUrl);
-            if (normalized) setActiveTeacherServerUrl(normalized);
-            if (identity?.displayName) studentDisplayNameRef.current = identity.displayName;
-            const ok = await classroom.joinRoomAsStudent(code, serverBaseUrl, identity);
-            if (ok) {
-              setEditionHomeDismissed(true);
-              setAppScreen("reader");
-              speakAnnouncement(
-                langRef.current === "hi"
-                  ? `लाइव कक्षा ${code} खुल गई।`
-                  : `Joined live classroom ${code}.`
-              );
-              focusMainLandmark();
-            }
-            return ok;
-          }}
           onJoinedClass={(info) => {
             const normalized = normalizeServerBaseUrl(info.serverBaseUrl);
             if (normalized) setActiveTeacherServerUrl(normalized);
             if (info.studentName) studentDisplayNameRef.current = info.studentName;
-            if (info.activeRoomCode) {
-              setEditionHomeDismissed(true);
-              setAppScreen("reader");
-              focusMainLandmark();
-            }
           }}
           onOpenSelfStudy={() => {
             goToLibraryScreen();
           }}
-          classEndedNotice={classEndedNotice}
-          onDismissClassEndedNotice={() => {
-            setClassEndedNotice(null);
-            try {
-              window.sessionStorage.removeItem(CLASS_ENDED_NOTICE_KEY);
-            } catch {
-              // ignore
-            }
-          }}
         />
         {commandPaletteEl}
-        {classroomModalEl}
-        {classEndingModalEl}
-      <AsyncDoubtDialog
-        open={selfStudyDoubt.open}
-        lang={lang}
-        serverBaseUrl={activeTeacherServerUrl}
-        docId={syncDocKey || doc.filename || null}
-        pageNumber={currentPage?.page_number ?? null}
-        blockId={activeBlockId}
-        initialQuestion={selfStudyDoubt.question}
-        aiAttempt={selfStudyDoubt.aiAnswer}
-        screenReaderMode={visionSettings.screenReaderMode}
-        onSpeakText={speakAnnouncement}
-        onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
-      />
+        <AsyncDoubtDialog
+          open={selfStudyDoubt.open}
+          lang={lang}
+          serverBaseUrl={activeTeacherServerUrl}
+          docId={syncDocKey || doc.filename || null}
+          pageNumber={currentPage?.page_number ?? null}
+          blockId={activeBlockId}
+          initialQuestion={selfStudyDoubt.question}
+          aiAttempt={selfStudyDoubt.aiAnswer}
+          screenReaderMode={visionSettings.screenReaderMode}
+          onSpeakText={speakAnnouncement}
+          onClose={() => setSelfStudyDoubt({ open: false, question: "", aiAnswer: "" })}
+        />
       </>
     );
   }
 
   return appScreen === "library" ? (
     <>
-      {persistentRemoteAudioEl}
-      {bgLiveRoomBannerEl}
-      {classroomMeetBarEl}
-      {classroomStudentBarEl}
       <LibraryHub
         lang={lang}
         studyLang={studyLang}
@@ -8236,9 +5988,6 @@ export function WorkspaceShell() {
           setParityTab("math");
           setParityOpen(true);
         }}
-        onOpenClassroom={classroom.openModal}
-        classroomActive={Boolean(classroom.roomCode)}
-        classroomCode={classroom.roomCode}
         onOpenSearchPage={(pgNum) => {
           setAppScreen("reader");
           if (bookSession) {
@@ -8361,8 +6110,6 @@ export function WorkspaceShell() {
         }}
       />
       {commandPaletteEl}
-      {classroomModalEl}
-      {classEndingModalEl}
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}
@@ -8379,9 +6126,7 @@ export function WorkspaceShell() {
     </>
   ) : (
     <>
-    {persistentRemoteAudioEl}
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      {bgLiveRoomBannerEl}
       {/* Top Utility Header */}
       <header
         aria-label={lang === "hi" ? "रीडर शीर्ष पट्टी" : "Reader header"}
@@ -8454,7 +6199,6 @@ export function WorkspaceShell() {
                 </span>
               </button>
             )}
-            {(!isStudentLiveClass || isTeacherEdition) && (
             <button
               type="button"
               onClick={() => {
@@ -8467,8 +6211,6 @@ export function WorkspaceShell() {
                       ? "शिक्षक डैशबोर्ड खुल गया।"
                       : "Returned to Teacher Dashboard.",
                   );
-                } else if (isStudentLiveClass) {
-                  handleLeaveRoomAndReturn();
                 } else {
                   returnToLibrary();
                 }
@@ -8478,13 +6220,9 @@ export function WorkspaceShell() {
                   ? lang === "hi"
                     ? "शिक्षक डैशबोर्ड पर वापस जाएँ"
                     : "Back to Dashboard"
-                  : isStudentLiveClass
-                    ? lang === "hi"
-                      ? "छात्र गृह पर वापस जाएँ"
-                      : "Back to Home"
-                    : lang === "hi"
-                      ? "पुस्तकालय पर वापस जाएँ"
-                      : "Back to Library"
+                  : lang === "hi"
+                    ? "पुस्तकालय पर वापस जाएँ"
+                    : "Back to Library"
               }
               className="h-9 px-2.5 inline-flex items-center gap-1 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] mono-data text-xs font-bold hover:bg-[var(--accent-soft)] whitespace-nowrap shrink-0"
             >
@@ -8494,16 +6232,11 @@ export function WorkspaceShell() {
                   ? lang === "hi"
                     ? "डैशबोर्ड"
                     : "Dashboard"
-                  : isStudentLiveClass
-                    ? lang === "hi"
-                      ? "गृह"
-                      : "Home"
-                    : lang === "hi"
-                      ? "पुस्तकालय"
-                      : "Library"}
+                  : lang === "hi"
+                    ? "पुस्तकालय"
+                    : "Library"}
               </span>
             </button>
-            )}
             <h1 className="text-lg lg:text-xl font-bold tracking-tight text-[var(--ink-primary)] flex items-center gap-2 shrink-0">
               <BookOpen className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
               <span>STEMSense</span>
@@ -8545,8 +6278,6 @@ export function WorkspaceShell() {
             </button>
             )}
 
-            {!isTeacherLiveClass && !isStudentLiveClass && (
-              <>
             <button
               type="button"
               onClick={openQuizDialog}
@@ -8585,8 +6316,6 @@ export function WorkspaceShell() {
               <Search className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{lang === "hi" ? "लेंस" : "Lens"}</span>
             </button>
-              </>
-            )}
 
             {/* Single consolidated Voice (V) toggle promoted into top bar (Student & both modes) */}
             {!isTeacherEdition && (
@@ -8631,9 +6360,7 @@ export function WorkspaceShell() {
                 }
                 e.currentTarget.blur();
               }}
-              className={`h-9 px-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs mono-data font-bold max-w-[140px] shrink-0 ${
-                !isTeacherEdition && isStudentLiveClass ? "max-w-[112px] lg:max-w-[140px]" : ""
-              }`}
+              className="h-9 px-2 border-[1.5px] border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs mono-data font-bold max-w-[140px] shrink-0"
             >
               <option value="en">English</option>
               <option value="hi">हिन्दी (Hindi)</option>
@@ -8646,7 +6373,6 @@ export function WorkspaceShell() {
             </select>
 
             {/* Upload & Samples live in Menu (0) and ← Library; keep Theme & Text Size at 2xl+ */}
-            {!isTeacherLiveClass && !isStudentLiveClass && (
             <div className="hidden 2xl:inline-flex items-center gap-1.5">
               <button
                 type="button"
@@ -8707,51 +6433,24 @@ export function WorkspaceShell() {
                 <span>{textScale}%</span>
               </button>
             </div>
-            )}
 
-            {!isTeacherLiveClass && !isStudentLiveClass && (
+            {editionInfo.edition === "student" && (
             <button
               type="button"
-              onClick={
-                editionInfo.edition === "student" ? goToStudentHome : classroom.openModal
-              }
+              onClick={goToStudentHome}
               aria-label={
-                editionInfo.edition === "student"
-                  ? lang === "hi"
-                    ? "छात्र गृह — लाइव कक्षा से जुड़ें या होम पर लौटें"
-                    : "Student Home — Join live class or return home"
-                  : classroom.roomCode
-                    ? lang === "hi"
-                      ? `कक्षा सिंक — कमरा ${classroom.roomCode} खोलें`
-                      : `Classroom Sync — Room ${classroom.roomCode}`
-                    : lang === "hi"
-                      ? "कक्षा सिंक खोलें — शिक्षक या छात्र के रूप में जुड़ें"
-                      : "Open Classroom Sync — Host as teacher or join as student"
+                lang === "hi"
+                  ? "छात्र गृह — कक्षाओं और असाइनमेंट पर लौटें"
+                  : "Student Home — Return to classes and assignments"
               }
-              aria-haspopup={editionInfo.edition === "student" ? undefined : "dialog"}
-              className={`h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors whitespace-nowrap ${
-                classroom.roomCode
-                  ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                  : "bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-              }`}
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 border-[1.5px] border-[var(--border-strong)] mono-data text-xs font-bold transition-colors whitespace-nowrap bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
             >
               <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">
-                {editionInfo.edition === "student"
-                  ? lang === "hi"
-                    ? "छात्र गृह"
-                    : "Student Home"
-                  : classroom.roomCode
-                    ? lang === "hi"
-                      ? `कमरा ${classroom.roomCode}`
-                      : `Room ${classroom.roomCode}`
-                    : lang === "hi"
-                      ? "कक्षा"
-                      : "Classroom"}
+                {lang === "hi" ? "छात्र गृह" : "Student Home"}
               </span>
             </button>
             )}
-            {!isStudentLiveClass && (
             <button
               type="button"
               onClick={() => {
@@ -8769,7 +6468,6 @@ export function WorkspaceShell() {
               <span className="hidden sm:inline">{lang === "hi" ? "ब्रेल व निर्यात" : "Braille & Export"}</span>
               <span className="sm:hidden" aria-hidden="true">★</span>
             </button>
-            )}
             <button
               ref={menuBtnRef}
               type="button"
@@ -8792,8 +6490,6 @@ export function WorkspaceShell() {
           </div>
         </div>
       </header>
-      {!isTeacherEdition && classroomMeetBarEl}
-      {classroomStudentBarEl}
 
       {/* Hidden file input always mounted so Menu -> Upload works on all screen sizes */}
       <label htmlFor="stemsense-file-upload" className="sr-only">
@@ -9276,24 +6972,6 @@ export function WorkspaceShell() {
                 externalMathEquationId={externalMathSync.equationId}
                 externalMathNodePath={externalMathSync.nodePath}
                 externalMathSyncTick={externalMathSync.tick}
-                onMathTreeStateChange={(equationId, nodePath) => {
-                  setMathTreeState((prev) =>
-                    prev.equationId === equationId && prev.nodePath === nodePath
-                      ? prev
-                      : { equationId, nodePath }
-                  );
-                }}
-                isTeacherHosting={classroom.role === "teacher" && Boolean(classroom.roomCode)}
-                activeSectionBlockId={classroom.activeBlockId}
-                isStudentFollowing={classroom.role === "student" && classroom.studentFollowing}
-                onTeachBlock={(blockId, title, figureId) => {
-                  setActiveBlockId(blockId);
-                  if (figureId) {
-                    setInspectedBlockId(figureId);
-                  }
-                  publishCurrentPageToRoom();
-                  classroom.broadcastActiveSection(blockId, title, figureId);
-                }}
               />
             </div>
 
@@ -9468,9 +7146,6 @@ export function WorkspaceShell() {
       </div>
       )}
 
-      {/* Teacher Bottom Classroom Dock (replaces AI reader controls on Teacher Edition) */}
-      {isTeacherEdition && classroomMeetBarBottomEl}
-
       {/* Bottom Sticky Synchronized Playback Dock */}
       {!isTeacherEdition && (
       <ReaderDock
@@ -9585,28 +7260,14 @@ export function WorkspaceShell() {
           reannouncePostDialogState(wasPageComplete, wasTourCompleteBid);
         }}
         onSpeakText={speakAnnouncement}
-        canEscalateToTeacher={classroom.role !== "teacher"}
+        canEscalateToTeacher={!isTeacherEdition}
         escalateLabel={
-          classroom.role === "student" && classroom.roomCode
-            ? lang === "hi"
-              ? "अस्पष्ट है? शिक्षक से पूछें"
-              : "Still unclear? Raise Doubt to Teacher"
-            : lang === "hi"
-              ? "अस्पष्ट है? शिक्षक को भेजें"
-              : "Still unclear? Send Doubt to Teacher"
+          lang === "hi"
+            ? "अस्पष्ट है? शिक्षक को भेजें"
+            : "Still unclear? Send Doubt to Teacher"
         }
         onEscalateDoubt={({ question: q, aiAnswer }) => {
-          if (classroom.role === "student" && classroom.roomCode) {
-            classroom.raiseLiveDoubt({
-              question_text: q,
-              ai_attempt: aiAnswer,
-              doc_id: syncDocKey || doc.filename || null,
-              page_number: currentPage?.page_number ?? null,
-              block_id: activeBlockId,
-            });
-          } else {
-            setSelfStudyDoubt({ open: true, question: q, aiAnswer });
-          }
+          setSelfStudyDoubt({ open: true, question: q, aiAnswer });
         }}
         onAnswerReceived={(q, ans) => {
           // Match Q&A back to the closest diagram/equation Guided Tour step so the UI highlights it live
@@ -9655,61 +7316,11 @@ export function WorkspaceShell() {
         studyLang={studyLang}
         screenReaderMode={visionSettings.screenReaderMode}
         pageContext={pageContext}
-        pushedQuestions={pushedQuizItems}
-        pushedQuizId={pushedQuizForDialog?.id ?? null}
-        isTeacherPushed={Boolean(pushedQuizForDialog)}
-        quizTitle={pushedQuizForDialog?.title}
-        timeLimitSec={pushedQuizForDialog?.time_limit_sec ?? null}
-        onComplete={(result) => {
-          if (!pushedQuizForDialog) return;
-          const studentId = getOrCreateClientUuid();
-          const studentName = studentDisplayNameRef.current || "Student";
-          const serverBase = activeTeacherServerUrlRef.current;
-          if (pushedQuizForDialog.custom_quiz_id) {
-            void submitQuizAnswers(
-              pushedQuizForDialog.custom_quiz_id,
-              {
-                student_id: studentId,
-                student_name: studentName,
-                answers: result.answers,
-              },
-              serverBase
-            ).catch((err) => {
-              console.warn("submitQuizAnswers failed:", err);
-              playAlertClip("quiz_save_failed", langRef.current, {
-                earcon: "error",
-                screenReaderMode: screenReaderModeRef.current,
-              });
-            });
-          } else if (pushedQuizForDialog.class_id) {
-            void submitClassWork(
-              pushedQuizForDialog.class_id,
-              {
-                student_id: studentId,
-                student_name: studentName,
-                answers: result.answers,
-              },
-              serverBase
-            ).catch((err) => {
-              console.warn("submitClassWork failed:", err);
-              playAlertClip("quiz_save_failed", langRef.current, {
-                earcon: "error",
-                screenReaderMode: screenReaderModeRef.current,
-              });
-            });
-          }
-        }}
-        onAnswerSubmitted={(_idx, correct) => {
-          if (pushedQuizForDialog) {
-            classroom.submitQuizAnswer(correct, pushedQuizForDialog.id);
-          }
-        }}
         onClose={() => {
           const wasPageComplete = pageCompleteRef.current;
           const wasTourCompleteBid = tourCompleteBlockIdRef.current;
           stopPlayback(true, wasPageComplete || Boolean(wasTourCompleteBid));
           setQuizOpen(false);
-          setPushedQuizForDialog(null);
           restoreFocus();
           reannouncePostDialogState(wasPageComplete, wasTourCompleteBid);
         }}
@@ -9928,8 +7539,6 @@ export function WorkspaceShell() {
           }
         }}
       />
-      {classroomModalEl}
-      {classEndingModalEl}
       <AsyncDoubtDialog
         open={selfStudyDoubt.open}
         lang={lang}

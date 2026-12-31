@@ -61,30 +61,14 @@ export type VoiceCommandAction =
   | { type: "voice_off" }
   // Student Home & LMS
   | { type: "focus_join_code" }
-  | { type: "join_live_class" }
-  | { type: "open_study_guides" }
   | { type: "open_doubts" }
   | { type: "ask_teacher" }
   | { type: "open_assignments" }
   | { type: "refresh_classes" }
-  | { type: "toggle_auto_join" }
   | { type: "sync_doubts" }
   | { type: "toggle_auto_speak" }
   | { type: "upload_file" }
   | { type: "voice_search" }
-  // Live classroom bar
-  | { type: "raise_hand" }
-  | { type: "toggle_mic" }
-  | { type: "toggle_teacher_mute" }
-  | { type: "toggle_follow" }
-  | { type: "toggle_auto_notes" }
-  | { type: "save_note_now" }
-  | { type: "request_repeat" }
-  | { type: "open_pushed_quiz" }
-  | { type: "read_reply" }
-  | { type: "dismiss_reply" }
-  | { type: "enable_audio" }
-  | { type: "leave_class" }
   // In-quiz commands
   | { type: "quiz_option"; option: number }
   | { type: "quiz_repeat" }
@@ -117,9 +101,6 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   if (hasTerm("stop listening|voice off|disable voice|वॉइस बंद")) return { type: "voice_off" };
   if (hasTerm("command palette|search commands|कमांड")) return { type: "open_palette" };
   if (hasTerm("screen reader mode|स्क्रीन रीडर मोड")) return { type: "toggle_sr_mode" };
-  if (hasTerm("enable audio|unlock audio|unblock audio|ऑडियो चालू|ऑडियो शुरू")) {
-    return { type: "enable_audio" };
-  }
   if (hasTerm("sign in|log in|account|साइन इन|खाता")) return { type: "open_auth" };
   if (hasTerm("dismiss notice|close notice|clear notice|सूचना हटाएं|सूचना हटाओ")) {
     return { type: "dismiss_notice" };
@@ -210,35 +191,7 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   if (hasTerm("next equation|equation|अगला समीकरण|समीकरण")) return { type: "next_equation" };
   if (hasTerm("next table|अगली तालिका|तालिका")) return { type: "next_table" };
 
-  // Live Classroom Bar (specific multi-word phrases before shorter reader verbs).
-  if (hasTerm("open live quiz|pushed quiz|लाइव क्विज़|लाइव क्विज")) {
-    return { type: "open_pushed_quiz" };
-  }
-  if (hasTerm("dismiss reply|close reply|सूचना बंद")) {
-    return { type: "dismiss_reply" };
-  }
-  if (hasTerm("read reply|teacher reply|what did the teacher say|शिक्षक का उत्तर")) {
-    return { type: "read_reply" };
-  }
-  if (hasTerm("say again teacher|repeat please|फिर से बताएं|फिर से बतायें")) {
-    return { type: "request_repeat" };
-  }
-  if (hasTerm("leave class|exit class|कक्षा छोड़ें|कक्षा छोडें|क्लास छोड़ो")) return { type: "leave_class" };
-  if (hasTerm("mute teacher|unmute teacher|शिक्षक म्यूट|टीचर म्यूट")) {
-    return { type: "toggle_teacher_mute" };
-  }
-  if (hasTerm("toggle mic|unmute mic|mute mic|माइक")) return { type: "toggle_mic" };
-  if (hasTerm("raise hand|lower hand|हाथ उठाओ|हाथ नीचे")) return { type: "raise_hand" };
-  if (hasTerm("follow teacher|explore independently|शिक्षक का अनुसरण|फॉलो")) {
-    return { type: "toggle_follow" };
-  }
-  if (hasTerm("auto record|record notes|auto notes|ऑटो रिकॉर्ड|ऑटो नोट्स")) {
-    return { type: "toggle_auto_notes" };
-  }
-  if (hasTerm("save note|नोट सहेजो|नोट सेव करो")) return { type: "save_note_now" };
-
   // Student Home & LMS (specific phrases before "ask", "question", "home", etc.).
-  if (hasTerm("toggle auto join|auto join|ऑटो जॉइन")) return { type: "toggle_auto_join" };
   if (hasTerm("sync doubts|सिंक प्रश्न|संदेह सिंक")) return { type: "sync_doubts" };
   if (hasTerm("toggle auto speak|auto speak|स्वतः पढ़ें")) return { type: "toggle_auto_speak" };
   if (hasTerm("upload file|open file|import file|फ़ाइल अपलोड|फाइल अपलोड")) {
@@ -248,13 +201,7 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
     return { type: "voice_search" };
   }
   if (hasTerm("ask teacher|new doubt|शिक्षक से पूछें")) return { type: "ask_teacher" };
-  if (hasTerm("join live class|join live|लाइव कक्षा जुड़ें|लाइव कक्षा जुडें|लाइव क्लास")) {
-    return { type: "join_live_class" };
-  }
   if (hasTerm("enter code|class code|कोड")) return { type: "focus_join_code" };
-  if (hasTerm("study guides|saved notes|my notes|अध्ययन गाइड|नोट्स")) {
-    return { type: "open_study_guides" };
-  }
   if (hasTerm("my doubts|doubts|मेरे प्रश्न|डाउट|डाउट्स")) return { type: "open_doubts" };
   if (
     hasTerm(

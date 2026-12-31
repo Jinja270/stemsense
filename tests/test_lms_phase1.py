@@ -1,4 +1,4 @@
-"""Tests for persistent LMS SQLite schema, edition config, profile, classes, and room linking."""
+"""Tests for persistent LMS SQLite schema, edition config, profile, and classes."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import re
 import sqlite3
 import tempfile
 from pathlib import Path
-from typing import Any
 
 from fastapi.testclient import TestClient
 import pytest
@@ -27,17 +26,6 @@ LMS_TABLES = {
     "local_profile",
 }
 EXISTING_TABLES = {"users", "annotations"}
-
-
-def _receive_until_type(ws: Any, target_type: str, max_messages: int = 10) -> dict[str, Any]:
-    seen: list[str] = []
-    for _ in range(max_messages):
-        msg = ws.receive_json()
-        msg_type = str(msg.get("type"))
-        seen.append(msg_type)
-        if msg_type == target_type:
-            return msg
-    raise AssertionError(f"Expected message type {target_type!r}, saw {seen!r}")
 
 
 def _list_tables(db_path: Path) -> set[str]:
@@ -233,28 +221,6 @@ def test_class_crud_idempotent_join_roster_cascade_and_room_linking(
     assert roster["students"][0]["attendance_count"] == 1
     assert roster["students"][0]["submission_count"] == 1
     assert client.get("/api/v1/classes/missing-id/roster").status_code == 404
-
-    # Link ephemeral live room to class_id -> updates active_room_code -> clears on end_room.
-    room_resp = client.post("/api/rooms", json={"class_id": class_id})
-    assert room_resp.status_code == 201, room_resp.text
-    room = room_resp.json()
-    room_code = room["code"]
-    teacher_token = room["teacher_token"]
-
-    linked = client.get(f"/api/v1/classes/by-code/{code}")
-    assert linked.status_code == 200
-    assert linked.json()["active_room_code"] == room_code
-
-    with client.websocket_connect(
-        f"/ws/rooms/{room_code}?role=teacher&token={teacher_token}"
-    ) as tws:
-        _receive_until_type(tws, "state_sync")
-        tws.send_json({"type": "end_room"})
-        _receive_until_type(tws, "room_ended")
-
-    cleared = client.get(f"/api/v1/classes/by-code/{code}")
-    assert cleared.status_code == 200
-    assert cleared.json()["active_room_code"] is None
 
     # Persistence across fresh client reconnect.
     fresh = TestClient(app)

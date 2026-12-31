@@ -1,27 +1,15 @@
-"""Regression tests for product overhaul fixes (roster, quiz submit, text assignments, DELETE room)."""
+"""Regression tests for product overhaul fixes (roster, quiz submit, text assignments)."""
 
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import Any
 
 from fastapi.testclient import TestClient
 import pytest
 
 from api.app.main import app
 from api.app.storage.classroom_db import init_classroom_db
-
-
-def _receive_until_type(ws: Any, target_type: str, max_messages: int = 10) -> dict[str, Any]:
-    seen: list[str] = []
-    for _ in range(max_messages):
-        msg = ws.receive_json()
-        msg_type = str(msg.get("type"))
-        seen.append(msg_type)
-        if msg_type == target_type:
-            return msg
-    raise AssertionError(f"Expected message type {target_type!r}, saw {seen!r}")
 
 
 def _use_isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -332,39 +320,3 @@ def test_text_assignment_submit_list_grade_and_student_work(
     assert asn_item["submission"]["status"] == "graded"
     assert asn_item["submission"]["score"] == 9.5
     assert asn_item["submission"]["feedback"] == "Clear explanation and accurate formula."
-
-
-def test_delete_room_auth_errors_and_room_closed_broadcast() -> None:
-    client = TestClient(app)
-
-    # Unknown room -> 404
-    not_found = client.delete("/api/rooms/9999?token=doesnotmatter")
-    assert not_found.status_code == 404
-
-    created = client.post("/api/rooms")
-    assert created.status_code == 201, created.text
-    code = created.json()["code"]
-    teacher_token = created.json()["teacher_token"]
-
-    # Missing or invalid token -> 403
-    assert client.delete(f"/api/rooms/{code}").status_code == 403
-    assert client.delete(f"/api/rooms/{code}?token=wrong-token").status_code == 403
-
-    with client.websocket_connect(f"/ws/rooms/{code}?role=student&name=Alice") as student_ws:
-        _receive_until_type(student_ws, "state_sync")
-
-        del_res = client.delete(f"/api/rooms/{code}?token={teacher_token}")
-        assert del_res.status_code == 200, del_res.text
-        assert del_res.json()["closed"] is True
-        assert del_res.json()["room_code"] == code
-
-        closed_msg = _receive_until_type(student_ws, "room_closed")
-        assert closed_msg["room_code"] == code
-        assert closed_msg["reason"] == "teacher_ended"
-
-        ended_msg = _receive_until_type(student_ws, "room_ended")
-        assert ended_msg["reason"] == "teacher_ended"
-
-    # Room is gone afterward
-    assert client.get(f"/api/rooms/{code}").status_code == 404
-    assert client.delete(f"/api/rooms/{code}?token={teacher_token}").status_code == 404

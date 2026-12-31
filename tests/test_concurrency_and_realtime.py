@@ -1,8 +1,7 @@
-"""Concurrency, runtime cloud config safety, async offload, and migration verification tests."""
+"""Concurrency, runtime cloud config safety, and migration verification tests."""
 
 from __future__ import annotations
 
-import ast
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -177,50 +176,6 @@ def test_edition_returns_safe_supabase_config_and_rejects_service_role(
     assert set(cfg.keys()) == {"supabase_url", "supabase_publishable_key"}
     assert "service_role" not in json.dumps(cfg).lower()
     assert cfg["supabase_publishable_key"].startswith("sb_publishable_")
-
-
-def test_rooms_py_offloads_db_calls_via_asyncio_to_thread() -> None:
-    rooms_path = REPO_ROOT / "api" / "app" / "rooms.py"
-    source = rooms_path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(rooms_path))
-
-    db_fn_names = {
-        "set_class_active_room",
-        "record_attendance_join",
-        "record_attendance_leave",
-        "db_create_doubt",
-        "db_resolve_live_doubt",
-    }
-
-    offloaded: set[str] = set()
-    unwrapped: list[str] = []
-
-    def _is_to_thread_call(node: ast.AST) -> bool:
-        return (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "asyncio"
-            and node.func.attr == "to_thread"
-        )
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.AsyncFunctionDef):
-            continue
-        for sub in ast.walk(node):
-            if _is_to_thread_call(sub) and sub.args:
-                first_arg = sub.args[0]
-                if isinstance(first_arg, ast.Name) and first_arg.id in db_fn_names:
-                    offloaded.add(first_arg.id)
-            elif (
-                isinstance(sub, ast.Call)
-                and isinstance(sub.func, ast.Name)
-                and sub.func.id in db_fn_names
-            ):
-                unwrapped.append(f"{node.name}:{sub.lineno} -> {sub.func.id}()")
-
-    assert not unwrapped, f"Unwrapped synchronous DB calls inside async def: {unwrapped}"
-    assert db_fn_names.issubset(offloaded), f"Missing to_thread offload for: {db_fn_names - offloaded}"
 
 
 def test_supabase_migration_contains_required_rls_rpc_and_realtime() -> None:

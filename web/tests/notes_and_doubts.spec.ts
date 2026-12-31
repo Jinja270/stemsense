@@ -25,20 +25,18 @@ function summarizeViolations(violations: Awaited<ReturnType<typeof runAxe>>) {
   );
 }
 
-test.describe("STEMSense Phase 4 Notes Recorder, Study Guides & Bidirectional Doubts", () => {
-  test("study note Read Aloud/Export, async doubt -> teacher reply -> student Read Aloud, 0 WCAG 2.2 AA violations", async ({
+test.describe("STEMSense Phase 4 Bidirectional Async Doubts", () => {
+  test("async doubt -> teacher reply -> student Read Aloud, 0 WCAG 2.2 AA violations", async ({
     browser,
   }) => {
     test.setTimeout(90_000);
 
     const teacherContext = await browser.newContext();
     const studentContext = await browser.newContext();
-    const testClassName = `PW Phase4 Notes ${Date.now()}`;
-    const testSection = `Huygens Principle ${Date.now()}`;
+    const testClassName = `PW Phase4 Doubts ${Date.now()}`;
     const testDoubtText = `Why do secondary wavelets interfere ${Date.now()}?`;
     const testReplyText = "Because coherent sources keep a constant phase difference.";
     let classId = "";
-    let createdNoteId = "";
 
     try {
       const teacher = await teacherContext.newPage();
@@ -92,61 +90,8 @@ test.describe("STEMSense Phase 4 Notes Recorder, Study Guides & Bidirectional Do
       );
       expect(joinRes.status()).toBe(200);
 
-      // 2. Generate a class study note via backend API (simulating live recorder completion)
-      const noteRes = await student.request.post("http://127.0.0.1:8000/api/v1/study-notes/generate", {
-        data: {
-          class_id: classId,
-          doc_id: "demo",
-          doc_title: "NCERT Wave Optics",
-          page_number: 3,
-          section_title: testSection,
-          textbook_context: "Every point on a wavefront is a source of secondary wavelets.",
-          transcript_text: "Secondary wavelets spread out forward at wave speed.",
-          lang: "en",
-        },
-      });
-      expect(noteRes.status()).toBe(201);
-      createdNoteId = ((await noteRes.json()) as { id: string }).id;
-
-      // 3. Student views Saved Study Guides, triggers Read Aloud, verifies Export .md link
+      // 2. Student opens Student Home -> My Doubts -> Ask Teacher (AsyncDoubtDialog) -> submits doubt
       await student.goto("/?edition=student", { waitUntil: "domcontentloaded" });
-      await student.getByRole("button", { name: /My Saved Study Guides/i }).click();
-      const noteItem = student.locator("li", { hasText: testSection });
-      await expect(noteItem).toBeVisible();
-
-      // Verify Export .md link
-      const exportHref = await noteItem.getByRole("link", { name: /Export \.md/i }).getAttribute("href");
-      expect(exportHref).toContain(`/api/v1/study-notes/${createdNoteId}/export.md`);
-      const expRes = await student.request.get(exportHref!);
-      expect(expRes.status()).toBe(200);
-      expect(await expRes.text()).toContain(testSection);
-
-      // Axe check on StudentNotesPanel (paper + dark + 320px) + screenshot
-      const notesPaper = await runAxe(student);
-      expect(notesPaper, `StudentNotesPanel (paper):\n${summarizeViolations(notesPaper).join("\n")}`).toEqual([]);
-      await student.screenshot({
-        path: path.join(ARTIFACT_DIR, "student_notes_panel.png"),
-        fullPage: true,
-      });
-
-      const [noteTtsRes] = await Promise.all([
-        student
-          .waitForResponse((r) => r.url().includes("/api/v1/tts") && r.request().method() === "POST", {
-            timeout: 15_000,
-          })
-          .catch(() => null),
-        noteItem.getByRole("button", { name: /Read Aloud/i }).click(),
-      ]);
-      const noteTtsPayload = noteTtsRes?.request().postData() ?? "";
-      const spokenNotes = await student.evaluate(
-        () => (window as unknown as { __spoken: string[] }).__spoken,
-      );
-      expect(
-        (noteTtsRes?.status() === 200 && noteTtsPayload.includes(testSection)) ||
-          spokenNotes.some((t) => t.includes(testSection)),
-      ).toBe(true);
-
-      // 4. Student opens My Doubts -> Ask Teacher (AsyncDoubtDialog) -> submits doubt
       await student.getByRole("button", { name: /My Doubts/i }).click();
       await student.getByRole("button", { name: /Ask Teacher/i }).click();
       const doubtDialog = student.getByRole("dialog", { name: /Send Doubt to Teacher/i });
@@ -231,10 +176,7 @@ test.describe("STEMSense Phase 4 Notes Recorder, Study Guides & Bidirectional Do
           spokenReplies.some((t) => t.includes(testReplyText)),
       ).toBe(true);
 
-      // 7. Clean up created study note and class (cascades doubts)
-      if (createdNoteId) {
-        await student.request.delete(`http://127.0.0.1:8000/api/v1/study-notes/${createdNoteId}`);
-      }
+      // 5. Clean up created class (cascades doubts)
       if (classId) {
         await teacher.request.delete(`http://127.0.0.1:8000/api/v1/classes/${classId}`);
       }
