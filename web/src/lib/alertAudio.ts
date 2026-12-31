@@ -525,6 +525,19 @@ function enqueueClip(entry: QueuedAlertEntry): void {
   drainQueue();
 }
 
+let alertAudioEnabled = true;
+
+export function setAlertAudioEnabled(enabled: boolean): void {
+  alertAudioEnabled = enabled;
+  if (!enabled) {
+    stopAlertAudio();
+  }
+}
+
+export function isAlertAudioEnabled(): boolean {
+  return alertAudioEnabled;
+}
+
 export function isAlertAudioPlaying(): boolean {
   return isPlayingQueue || clipQueue.length > 0;
 }
@@ -540,6 +553,7 @@ export function playAlertClip(
   lang: "en" | "hi" | string,
   opts: PlayAlertClipOptions
 ): void {
+  if (!alertAudioEnabled) return;
   const normLang = normalizeAlertLang(lang);
   let earconPlayed = false;
   if (opts.earcon) {

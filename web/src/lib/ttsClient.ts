@@ -851,6 +851,17 @@ const MAX_PRELOADED_AUDIO = 12;
 let nextSpeechControllerId = 0;
 let activeSpeechControllerId: number | null = null;
 let activeSpeechControllerPreempt: (() => void) | null = null;
+let speechPlaybackEnabled = true;
+
+export function setSpeechPlaybackEnabled(enabled: boolean): void {
+  speechPlaybackEnabled = enabled;
+  if (!enabled && activeSpeechControllerPreempt) {
+    const preempt = activeSpeechControllerPreempt;
+    activeSpeechControllerId = null;
+    activeSpeechControllerPreempt = null;
+    preempt();
+  }
+}
 
 export function isAnySpeechControllerActive(): boolean {
   return activeSpeechControllerId !== null;
@@ -1048,6 +1059,10 @@ export class UnifiedSpeechController {
   }
 
   async play(req: PlayRequest, callbacks: PlayCallbacks): Promise<void> {
+    if (!speechPlaybackEnabled) {
+      callbacks.onEnd?.();
+      return;
+    }
     if (activeSpeechControllerId !== null && activeSpeechControllerId !== this.controllerId) {
       const preempt = activeSpeechControllerPreempt;
       activeSpeechControllerId = null;

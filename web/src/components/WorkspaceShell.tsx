@@ -75,7 +75,7 @@ import { useEdition } from "@/lib/useEdition";
 import { openLibraryPdfSession } from "@/lib/parityClient";
 import { StudyToolsModal, type StudyToolsTab } from "@/components/StudyToolsModal";
 import { TextbookPageView } from "@/components/TextbookPageView";
-import { playAlertClip } from "@/lib/alertAudio";
+import { playAlertClip, setAlertAudioEnabled } from "@/lib/alertAudio";
 import { registerCloudSyncAlertContext } from "@/lib/cloudSync";
 import {
   playEarcon,
@@ -146,6 +146,7 @@ import {
   getFirstSpeechChunk,
   isLocalOfflineVoice,
   prefetchSpeech,
+  setSpeechPlaybackEnabled,
   splitIntoSpeechChunks,
   stopAllAppAudio,
   synthesizeSpeech,
@@ -507,6 +508,14 @@ export function WorkspaceShell() {
   const isTeacherEditionRef = useRef(isTeacherEdition);
   isTeacherEditionRef.current = isTeacherEdition;
   useEffect(() => {
+    if (editionInfo.edition === "teacher") {
+      setAlertAudioEnabled(false);
+      setEarconsEnabled(false);
+      setSpeechPlaybackEnabled(false);
+    } else if (editionInfo.isResolved) {
+      setAlertAudioEnabled(true);
+      setSpeechPlaybackEnabled(true);
+    }
     if (typeof document === "undefined") return;
     if (editionInfo.edition === "teacher") {
       document.title = "STEMSense Teacher — Classroom Console";
@@ -515,7 +524,7 @@ export function WorkspaceShell() {
     } else {
       document.title = "STEMSense — Interactive Textbook Reader & Diagram Explorer";
     }
-  }, [editionInfo.edition]);
+  }, [editionInfo.edition, editionInfo.isResolved]);
 
   const [doc, setDoc] = useState<DocumentAnalysisResponse>(SAMPLE_DOCUMENT);
   const [pageIdx, setPageIdx] = useState(0);
@@ -690,6 +699,9 @@ export function WorkspaceShell() {
   const [jumpPageOpen, setJumpPageOpen] = useState(false);
   const [magnifierOpen, setMagnifierOpen] = useState(false);
   const [earconsOn, setEarconsOn] = useState(true);
+  useEffect(() => {
+    setEarconsEnabled(isTeacherEdition ? false : earconsOn);
+  }, [isTeacherEdition, earconsOn]);
   const [numberShortcutsOn, setNumberShortcutsOn] = useState(true);
 
   const controllerRef = useRef<UnifiedSpeechController | null>(null);
@@ -846,14 +858,14 @@ export function WorkspaceShell() {
   const prevOfflineErrorRef = useRef(false);
   useEffect(() => {
     const isOffline = Boolean(editionInfo.offlineError);
-    if (isOffline && !prevOfflineErrorRef.current) {
+    if (isOffline && !prevOfflineErrorRef.current && editionInfo.edition === "student") {
       playAlertClip("sync_dropped", langRef.current, {
         earcon: "error",
         screenReaderMode: screenReaderModeRef.current,
       });
     }
     prevOfflineErrorRef.current = isOffline;
-  }, [editionInfo.offlineError]);
+  }, [editionInfo.edition, editionInfo.offlineError]);
   const pausedAtDiagramRef = useRef(pausedAtDiagram);
   pausedAtDiagramRef.current = pausedAtDiagram;
   const isPlayingRef = useRef(isPlaying);
@@ -4258,6 +4270,10 @@ export function WorkspaceShell() {
   );
 
   const handleToggleEarcons = useCallback(() => {
+    if (isTeacherEditionRef.current) {
+      setEarconsEnabled(false);
+      return;
+    }
     setEarconsOn((prev) => {
       const next = !prev;
       setEarconsEnabled(next);
