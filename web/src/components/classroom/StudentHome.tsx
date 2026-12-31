@@ -5,8 +5,6 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Command,
   Copy,
   Eye,
@@ -15,7 +13,6 @@ import {
   MessageSquare,
   Mic,
   MicOff,
-  Server,
   Users,
 } from "lucide-react";
 import { type FormEvent, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -133,7 +130,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
   const [codeInput, setCodeInput] = useState("");
   const [studentName, setStudentName] = useState("");
   const [serverAddress, setServerAddress] = useState("");
-  const [showServerOptions, setShowServerOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -661,7 +657,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       const msg = isHi
         ? "अमान्य शिक्षक सर्वर पता। उदाहरण: http://192.168.1.42:8000"
         : "Invalid teacher server address. Use format http://192.168.1.42:8000.";
-      setShowServerOptions(true);
       setErrorMsg(msg);
       playEarcon("error");
       speakOrAnnounce(msg, "assertive");
@@ -1342,13 +1337,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                       ? "6-अक्षर का कक्षा कोड दर्ज करें।"
                       : "Enter your 6-character Class Code."}
                   </p>
-                  {enrolledClass && (
-                    <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 lms-pill px-2.5 py-1 text-[11px] font-bold bg-[var(--accent-soft)] text-[var(--ink-primary)] border border-[var(--accent)]">
-                      <span>{isHi ? "जुड़ी कक्षा:" : "Enrolled:"}</span>
-                      <span>{enrolledClass.name}</span>
-                      <span className="mono-data">({enrolledClass.code})</span>
-                    </div>
-                  )}
                 </div>
               </div>
 
@@ -1392,56 +1380,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                         {cloudProfile.email}
                       </span>
                     </p>
-                  )}
-                </div>
-
-                <div className="pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowServerOptions((prev) => !prev);
-                      playEarcon("tick");
-                    }}
-                    aria-expanded={showServerOptions}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] py-1"
-                  >
-                    <Server className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {isHi
-                        ? "शिक्षक सर्वर पता (वैकल्पिक, स्कूल वाई-फ़ाई के लिए)"
-                        : "Teacher Server Address (optional, for school Wi-Fi)"}
-                    </span>
-                    {showServerOptions ? (
-                      <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                  </button>
-
-                  {showServerOptions && (
-                    <div className="mt-2 space-y-1">
-                      <label htmlFor="student-server-url" className="sr-only">
-                        {isHi ? "शिक्षक सर्वर पता" : "Teacher Server Address"}
-                      </label>
-                      <input
-                        id="student-server-url"
-                        type="url"
-                        value={serverAddress}
-                        onChange={(e) => setServerAddress(e.target.value)}
-                        placeholder="http://192.168.1.42:8000"
-                        className="w-full min-h-10 px-3 lms-control border border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] text-xs mono-data"
-                      />
-                      <p className="text-[11px] text-[var(--ink-secondary)]">
-                        {(typeof window !== "undefined" && window.location.port === "3001") ||
-                        serverAddress.includes(":8000")
-                          ? isHi
-                            ? "इस कंप्यूटर पर पोर्ट 8000 वाले शिक्षक ऐप का डिफ़ॉल्ट पता है। स्कूल वाई-फ़ाई के लिए शिक्षक का LAN पता दर्ज करें।"
-                            : "Defaults to your teacher app on port 8000 on this computer. Enter the teacher's LAN address for school Wi-Fi."
-                          : isHi
-                            ? "एक ही डिवाइस पर परीक्षण के लिए खाली छोड़ दें।"
-                            : "Leave blank when running on the same computer as your teacher."}
-                      </p>
-                    </div>
                   )}
                 </div>
 

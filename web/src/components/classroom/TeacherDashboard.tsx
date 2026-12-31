@@ -5,9 +5,7 @@ import {
   Check,
   ClipboardList,
   Copy,
-  Eye,
   GraduationCap,
-  Headphones,
   Inbox,
   Plus,
   Trash2,
@@ -62,11 +60,6 @@ interface TeacherDashboardProps {
 
 export function TeacherDashboard({
   lang,
-  activeVisionProfile,
-  screenReaderMode,
-  onChangeLang,
-  onSelectVisionProfile,
-  onToggleScreenReaderMode,
 }: TeacherDashboardProps) {
   const isHi = lang === "hi";
   const [activeTab, setActiveTab] = useState<TeacherTab>("classes");
@@ -514,68 +507,6 @@ export function TeacherDashboard({
 
           <div className="flex flex-wrap items-center gap-2">
             <CloudAuthButton defaultRole="teacher" lang={lang} onAuthChange={handleCloudAuthChange} />
-            <button
-              type="button"
-              onClick={onToggleScreenReaderMode}
-              aria-pressed={screenReaderMode}
-              className={`min-h-9 px-3 py-1 lms-pill text-xs font-bold mono-data border inline-flex items-center gap-1.5 transition-colors ${
-                screenReaderMode
-                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-ink)]"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-              }`}
-            >
-              <Headphones className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{isHi ? `SR: ${screenReaderMode ? "चालू" : "बंद"}` : `SR First: ${screenReaderMode ? "ON" : "OFF"}`}</span>
-            </button>
-
-            <div className="inline-flex items-center gap-1.5">
-              <Eye className="w-3.5 h-3.5 text-[var(--ink-secondary)] shrink-0" aria-hidden="true" />
-              <label htmlFor="teacher-vision-profile" className="sr-only">
-                {isHi ? "दृष्टि प्रोफ़ाइल" : "Vision Profile"}
-              </label>
-              <select
-                id="teacher-vision-profile"
-                value={activeVisionProfile}
-                onChange={(e) => onSelectVisionProfile(e.target.value as VisionProfileId)}
-                className="min-h-9 h-9 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-bold mono-data max-w-full"
-              >
-                {QUICK_VISION_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {isHi ? opt.labelHi : opt.labelEn}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <fieldset
-              aria-label={isHi ? "इंटरफ़ेस भाषा चुनें" : "Select interface language"}
-              className="inline-flex lms-control overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0 m-0"
-            >
-              <button
-                type="button"
-                onClick={() => onChangeLang("en")}
-                aria-pressed={lang === "en"}
-                className={`px-2.5 min-h-9 h-9 text-xs font-bold mono-data transition-colors ${
-                  lang === "en"
-                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                    : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                }`}
-              >
-                EN
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeLang("hi")}
-                aria-pressed={lang === "hi"}
-                className={`px-2.5 min-h-9 h-9 text-xs font-bold mono-data transition-colors ${
-                  lang === "hi"
-                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                    : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                }`}
-              >
-                हिन्दी
-              </button>
-            </fieldset>
           </div>
         </div>
       </header>
