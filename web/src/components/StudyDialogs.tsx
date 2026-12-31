@@ -1214,6 +1214,39 @@ export function QuizDialog({
   const pushedQuestionsRef = useRef(pushedQuestions);
   const pageContextRef = useRef(pageContext);
   const initializedKeyRef = useRef<string | null>(null);
+  const prefetchTimerRef = useRef<number | null>(null);
+
+  const clearScheduledPrefetch = useCallback(() => {
+    if (prefetchTimerRef.current !== null) {
+      window.clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleQuizPrefetch = useCallback(
+    (items: QuizQuestionItem[], idx: number, targetLang: LanguageCode) => {
+      clearScheduledPrefetch();
+      const currentItem = items[idx];
+      if (!currentItem) return;
+      // Defer slightly so the active question's high/normal chunks start first;
+      // prefetchAnnouncement enqueues each item sequentially at priority "low".
+      prefetchTimerRef.current = window.setTimeout(() => {
+        prefetchTimerRef.current = null;
+        const prefetch = onPrefetchSpeechRef.current;
+        if (!prefetch) return;
+        prefetch(formatQuizFeedbackCorrect(currentItem, targetLang));
+        prefetch(formatQuizFeedbackWrong(currentItem, targetLang));
+        if (idx + 1 < items.length) {
+          prefetch(formatQuizQuestionSpeech(items[idx + 1], idx + 1, items.length, targetLang));
+        }
+      }, 150);
+    },
+    [clearScheduledPrefetch]
+  );
+
+  useEffect(() => {
+    return () => clearScheduledPrefetch();
+  }, [clearScheduledPrefetch]);
 
   useEffect(() => {
     onSpeakTextRef.current = onSpeakText;
@@ -1239,6 +1272,7 @@ export function QuizDialog({
   useEffect(() => {
     if (!open) {
       initializedKeyRef.current = null;
+      clearScheduledPrefetch();
       return;
     }
     const onWinEscape = (e: KeyboardEvent) => {
@@ -1292,16 +1326,10 @@ export function QuizDialog({
       onSpeakTextRef.current(
         formatQuizQuestionSpeech(frozen[0], 0, frozen.length, lang)
       );
-      const prefetch = onPrefetchSpeechRef.current;
-      if (prefetch) {
-        prefetch(formatQuizFeedbackCorrect(frozen[0], lang));
-        prefetch(formatQuizFeedbackWrong(frozen[0], lang));
-        if (frozen.length > 1) {
-          prefetch(formatQuizQuestionSpeech(frozen[1], 1, frozen.length, lang));
-        }
-      }
+      scheduleQuizPrefetch(frozen, 0, lang);
       return () => {
         window.clearTimeout(focusTimer);
+        clearScheduledPrefetch();
         window.removeEventListener("keydown", onWinEscape, true);
         controller.abort();
       };
@@ -1333,15 +1361,7 @@ export function QuizDialog({
         }
         setQuestions(list);
         onSpeakTextRef.current(formatQuizQuestionSpeech(list[0], 0, list.length, lang));
-        const prefetch = onPrefetchSpeechRef.current;
-        if (prefetch) {
-          // Prefetch feedback for Q1 immediately so pressing 1–4 responds with zero delay.
-          prefetch(formatQuizFeedbackCorrect(list[0], lang));
-          prefetch(formatQuizFeedbackWrong(list[0], lang));
-          if (list.length > 1) {
-            prefetch(formatQuizQuestionSpeech(list[1], 1, list.length, lang));
-          }
-        }
+        scheduleQuizPrefetch(list, 0, lang);
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted || (e instanceof Error && e.name === "AbortError")) {
@@ -1362,6 +1382,7 @@ export function QuizDialog({
 
     return () => {
       window.clearTimeout(focusTimer);
+      clearScheduledPrefetch();
       window.removeEventListener("keydown", onWinEscape, true);
       controller.abort();
     };
@@ -1437,11 +1458,13 @@ export function QuizDialog({
 
   const repeatCurrentQuestion = () => {
     if (!current) return;
+    clearScheduledPrefetch();
     onSpeakTextRef.current(formatQuizQuestionSpeech(current, qIdx, questions.length, lang));
   };
 
   const pickOption = (optIdx: number) => {
     if (!current || selected !== null) return;
+    clearScheduledPrefetch();
     setSelected(optIdx);
     answersRef.current[qIdx] = optIdx;
     const correct = optIdx === current.correct_index;
@@ -1463,19 +1486,13 @@ export function QuizDialog({
     setSelected(null);
     setQIdx(nextIdx);
     if (nextIdx >= questions.length) {
+      clearScheduledPrefetch();
       playEarcon("pageEnd");
       onSpeakTextRef.current(formatQuizScoreSummary(scoreRef.current, questions.length, lang));
       finishQuizOnce(false, questions);
     } else {
       onSpeakTextRef.current(formatQuizQuestionSpeech(questions[nextIdx], nextIdx, questions.length, lang));
-      const prefetch = onPrefetchSpeechRef.current;
-      if (prefetch) {
-        prefetch(formatQuizFeedbackCorrect(questions[nextIdx], lang));
-        prefetch(formatQuizFeedbackWrong(questions[nextIdx], lang));
-        if (nextIdx + 1 < questions.length) {
-          prefetch(formatQuizQuestionSpeech(questions[nextIdx + 1], nextIdx + 1, questions.length, lang));
-        }
-      }
+      scheduleQuizPrefetch(questions, nextIdx, lang);
     }
   };
 

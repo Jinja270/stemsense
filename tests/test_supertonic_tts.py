@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from api.app.config import Settings
-from api.app.main import app
+from api.app.main import TtsRequest, app, get_tts_dependencies
 from api.app.tts import engine
 from api.app.tts import supertonic_engine
 from api.app.tts.engine import (
@@ -26,16 +26,22 @@ from api.app.tts.engine import (
     get_effective_tts_provider,
     list_supported_voices,
     synthesize_speech,
+    synthesize_speech_async,
 )
 from api.app.tts.supertonic_engine import (
+    PRIORITY_RANKS,
     SUPERTONIC_PRESETS,
     SUPERTONIC_SAMPLE_RATE,
     clamp_speed,
+    get_executor,
     get_supertonic_model,
     is_supertonic_runtime_ready,
     map_lang_code,
+    normalize_tts_priority,
     parse_supertonic_voice_id,
     reset_supertonic_cache,
+    run_supertonic_priority_async,
+    schedule_supertonic_warm,
     synthesize_wav_bytes_async,
     synthesize_wav_bytes_sync,
     synthesize_waveform_sync,
@@ -545,4 +551,336 @@ def test_synthesize_supertonic_block_sync_returns_wav_without_ffmpeg() -> None:
         assert wf.getnchannels() == 1
         assert wf.getsampwidth() == 2
         assert wf.getframerate() == SUPERTONIC_SAMPLE_RATE
+
+
+def test_normalize_tts_priority_defaults_invalid_to_normal() -> None:
+    assert PRIORITY_RANKS["high"] < PRIORITY_RANKS["normal"] < PRIORITY_RANKS["low"]
+    assert normalize_tts_priority(None) == "normal"
+    assert normalize_tts_priority("") == "normal"
+    assert normalize_tts_priority("   ") == "normal"
+    assert normalize_tts_priority("urgent") == "normal"
+    assert normalize_tts_priority("CRITICAL") == "normal"
+    assert normalize_tts_priority("high") == "high"
+    assert normalize_tts_priority(" HIGH ") == "high"
+    assert normalize_tts_priority("normal") == "normal"
+    assert normalize_tts_priority("low") == "low"
+    assert normalize_tts_priority(" LOW ") == "low"
+    assert isinstance(get_executor(), ThreadPoolExecutor)
+    assert get_executor() is supertonic_engine._EXECUTOR
+
+
+def test_supertonic_priority_queue_orders_high_before_low_and_keeps_fifo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order: list[str] = []
+    order_lock = threading.Lock()
+    state = {"active": 0, "max_active": 0}
+    blocker_started = threading.Event()
+    release_blocker = threading.Event()
+
+    def _record(label: str) -> str:
+        with order_lock:
+            state["active"] += 1
+            state["max_active"] = max(state["max_active"], state["active"])
+            order.append(label)
+        try:
+            if label == "blocker-low":
+                blocker_started.set()
+                release_blocker.wait(timeout=5.0)
+            else:
+                time.sleep(0.01)
+            return label
+        finally:
+            with order_lock:
+                state["active"] -= 1
+
+    monkeypatch.setattr(supertonic_engine, "is_supertonic_runtime_ready", lambda: True)
+    monkeypatch.setattr(
+        supertonic_engine,
+        "warm_supertonic_sync",
+        lambda voice="F1": _record("warm") == "warm",
+    )
+
+    async def _run() -> list[str]:
+        blocker_task = asyncio.create_task(
+            run_supertonic_priority_async(lambda: _record("blocker-low"), priority="low")
+        )
+        while not blocker_started.is_set():
+            await asyncio.sleep(0.005)
+
+        queued_tasks = [
+            asyncio.create_task(
+                run_supertonic_priority_async(lambda: _record("low-1"), priority="low")
+            ),
+            asyncio.create_task(
+                run_supertonic_priority_async(lambda: _record("normal-1"), priority="normal")
+            ),
+            asyncio.create_task(
+                run_supertonic_priority_async(lambda: _record("low-2"), priority="low")
+            ),
+            asyncio.create_task(
+                run_supertonic_priority_async(lambda: _record("high-1"), priority="high")
+            ),
+            asyncio.create_task(
+                run_supertonic_priority_async(lambda: _record("high-2"), priority="high")
+            ),
+            asyncio.create_task(
+                run_supertonic_priority_async(lambda: _record("normal-2"), priority="normal")
+            ),
+        ]
+        # Let all tasks enqueue while blocker holds the single worker.
+        await asyncio.sleep(0.02)
+        schedule_supertonic_warm("supertonic:F1")
+        await asyncio.sleep(0.02)
+        release_blocker.set()
+        results = await asyncio.gather(blocker_task, *queued_tasks)
+        # Wait briefly for low-priority warm job to finish.
+        deadline = time.monotonic() + 3.0
+        while "warm" not in order and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        return list(results)
+
+    results = asyncio.run(_run())
+    assert set(results) == {
+        "blocker-low",
+        "low-1",
+        "normal-1",
+        "low-2",
+        "high-1",
+        "high-2",
+        "normal-2",
+    }
+    assert order == [
+        "blocker-low",
+        "high-1",
+        "high-2",
+        "normal-1",
+        "normal-2",
+        "low-1",
+        "low-2",
+        "warm",
+    ]
+    assert state["max_active"] == 1
+
+    # reset_supertonic_cache() must not break subsequent priority queue execution.
+    reset_supertonic_cache()
+    assert (
+        asyncio.run(run_supertonic_priority_async(lambda: "after-reset", priority="high"))
+        == "after-reset"
+    )
+
+
+def test_cancelled_queued_low_job_skips_onnx_inference() -> None:
+    invoked: list[str] = []
+    blocker_started = threading.Event()
+    release_blocker = threading.Event()
+
+    class _FakeTTS:
+        sample_rate = SUPERTONIC_SAMPLE_RATE
+
+        def get_voice_style(self, preset: str) -> str:
+            return preset
+
+        def synthesize(self, text: str, **kwargs):
+            invoked.append(text)
+            if text == "blocker":
+                blocker_started.set()
+                release_blocker.wait(timeout=5.0)
+            return np.zeros(SUPERTONIC_SAMPLE_RATE // 20, dtype=np.float32), 0.05
+
+    async def _run() -> None:
+        with patch("api.app.tts.supertonic_engine.get_supertonic_model", return_value=_FakeTTS()):
+            blocker = asyncio.create_task(
+                synthesize_wav_bytes_async("blocker", voice="supertonic:F1", lang="en", priority="low")
+            )
+            while not blocker_started.is_set():
+                await asyncio.sleep(0.005)
+
+            cancelled_low = asyncio.create_task(
+                synthesize_wav_bytes_async("skip-cancelled", voice="supertonic:F1", lang="en", priority="low")
+            )
+            disconnected_low = asyncio.create_task(
+                synthesize_wav_bytes_async(
+                    "skip-disconnected",
+                    voice="supertonic:F1",
+                    lang="en",
+                    priority="low",
+                    cancel_check=lambda: True,
+                )
+            )
+            high_ok = asyncio.create_task(
+                synthesize_wav_bytes_async("run-high", voice="supertonic:F1", lang="en", priority="high")
+            )
+            await asyncio.sleep(0.02)
+            cancelled_low.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await cancelled_low
+
+            release_blocker.set()
+            await blocker
+            with pytest.raises(asyncio.CancelledError):
+                await disconnected_low
+            wav_bytes, sr, _dur, _preset = await high_ok
+            assert wav_bytes[:4] == b"RIFF"
+            assert sr == SUPERTONIC_SAMPLE_RATE
+
+    asyncio.run(_run())
+    assert invoked == ["blocker", "run-high"]
+
+
+def test_inflight_low_job_promoted_by_high_and_cancelled_when_unawaited(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    samples = np.zeros(SUPERTONIC_SAMPLE_RATE // 20, dtype=np.float32)
+    invoked: list[str] = []
+    blocker_started = threading.Event()
+    release_blocker = threading.Event()
+
+    def _fake_waveform(text: str, **kwargs):
+        invoked.append(text)
+        return samples, SUPERTONIC_SAMPLE_RATE, 50.0, "F1"
+
+    def _blocker() -> str:
+        blocker_started.set()
+        release_blocker.wait(timeout=5.0)
+        return "done"
+
+    monkeypatch.setattr(engine, "is_supertonic_runtime_ready", lambda: True)
+    monkeypatch.setattr(engine, "_synthesize_supertonic_waveform_sync", _fake_waveform)
+
+    async def _run() -> None:
+        blocker = asyncio.create_task(run_supertonic_priority_async(_blocker, priority="low"))
+        while not blocker_started.is_set():
+            await asyncio.sleep(0.005)
+
+        low_x = asyncio.create_task(
+            synthesize_speech_async(
+                "Shared sentence X.",
+                lang="en",
+                voice="supertonic:F1",
+                cache_dir=tmp_path,
+                priority="low",
+            )
+        )
+        normal_y = asyncio.create_task(
+            synthesize_speech_async(
+                "Other sentence Y.",
+                lang="en",
+                voice="supertonic:F1",
+                cache_dir=tmp_path,
+                priority="normal",
+            )
+        )
+        cancelled_z = asyncio.create_task(
+            synthesize_speech_async(
+                "Dropped prefetch Z.",
+                lang="en",
+                voice="supertonic:F1",
+                cache_dir=tmp_path,
+                priority="low",
+            )
+        )
+        await asyncio.sleep(0.02)
+        # High foreground request for X coalesces and promotes X above normal_y.
+        high_x = asyncio.create_task(
+            synthesize_speech_async(
+                "Shared sentence X.",
+                lang="en",
+                voice="supertonic:F1",
+                cache_dir=tmp_path,
+                priority="high",
+            )
+        )
+        await asyncio.sleep(0.02)
+        cancelled_z.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_z
+
+        release_blocker.set()
+        await blocker
+        res_low_x, res_high_x, res_normal_y = await asyncio.gather(low_x, high_x, normal_y)
+        assert res_low_x.cache_key == res_high_x.cache_key
+        assert res_normal_y.cache_key != res_high_x.cache_key
+
+    asyncio.run(_run())
+    assert invoked == ["Shared sentence X.", "Other sentence Y."]
+
+
+def test_tts_endpoint_priority_validation_and_cache_key_independence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert TtsRequest(text="Hello").priority == "normal"
+    samples = np.zeros(SUPERTONIC_SAMPLE_RATE // 20, dtype=np.float32)
+    synth_calls: list[str] = []
+
+    def _fake_waveform(text: str, **kwargs):
+        synth_calls.append(text)
+        return samples, SUPERTONIC_SAMPLE_RATE, 50.0, "F1"
+
+    monkeypatch.setattr(engine, "is_supertonic_runtime_ready", lambda: True)
+    monkeypatch.setattr(engine, "_synthesize_supertonic_waveform_sync", _fake_waveform)
+
+    app.dependency_overrides[get_tts_dependencies] = lambda: {
+        "synthesize_fn": synthesize_speech_async,
+        "cache_dir": tmp_path,
+    }
+    try:
+        client = TestClient(app)
+
+        # Invalid priority is rejected by Pydantic schema validation (422).
+        bad_resp = client.post(
+            "/api/v1/tts",
+            json={"text": "Priority validation test.", "lang": "en", "priority": "urgent"},
+        )
+        assert bad_resp.status_code == 422
+
+        # Low prefetch populates cache; high, normal, and default hit the exact same cache_key.
+        r_low = client.post(
+            "/api/v1/tts",
+            json={"text": "Cache key parity sentence.", "lang": "en", "voice": "supertonic:F1", "priority": "low"},
+        )
+        r_high = client.post(
+            "/api/v1/tts",
+            json={"text": "Cache key parity sentence.", "lang": "en", "voice": "supertonic:F1", "priority": "high"},
+        )
+        r_normal = client.post(
+            "/api/v1/tts",
+            json={"text": "Cache key parity sentence.", "lang": "en", "voice": "supertonic:F1", "priority": "normal"},
+        )
+        r_default = client.post(
+            "/api/v1/tts",
+            json={"text": "Cache key parity sentence.", "lang": "en", "voice": "supertonic:F1"},
+        )
+        assert r_low.status_code == 200
+        assert r_high.status_code == 200
+        assert r_normal.status_code == 200
+        assert r_default.status_code == 200
+
+        j_low, j_high, j_normal, j_default = r_low.json(), r_high.json(), r_normal.json(), r_default.json()
+        assert j_low["cached"] is False
+        assert j_high["cached"] is True
+        assert j_normal["cached"] is True
+        assert j_default["cached"] is True
+        assert j_low["cache_key"] == j_high["cache_key"] == j_normal["cache_key"] == j_default["cache_key"]
+        assert len(synth_calls) == 1
+
+        # Verify endpoint forwards explicit priority kwargs ("high"/"low") to synth_fn.
+        seen_priorities: list[str | None] = []
+
+        async def _spy_synth(**kwargs):
+            seen_priorities.append(kwargs.get("priority"))
+            return {"cache_key": "a" * 32, "cached": False}
+
+        app.dependency_overrides[get_tts_dependencies] = lambda: {
+            "synthesize_fn": _spy_synth,
+            "cache_dir": tmp_path,
+        }
+        client.post("/api/v1/tts", json={"text": "Spy 1", "priority": "high"})
+        client.post("/api/v1/tts", json={"text": "Spy 2", "priority": "low"})
+        client.post("/api/v1/tts", json={"text": "Spy 3"})
+        assert seen_priorities == ["high", "low", None]
+    finally:
+        app.dependency_overrides.clear()
 

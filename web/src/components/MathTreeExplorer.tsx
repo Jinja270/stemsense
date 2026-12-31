@@ -18,7 +18,7 @@ import { createPortal } from "react-dom";
 import { MathView } from "@/components/MathView";
 import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
 import { buildMathTree } from "@/lib/mathTree";
-import { getDefaultVoice, synthesizeSpeech } from "@/lib/ttsClient";
+import { getDefaultVoice, UnifiedSpeechController } from "@/lib/ttsClient";
 import type { LanguageCode, StudyLanguageCode } from "@/types/stemsense";
 
 interface MathTreeExplorerProps {
@@ -54,8 +54,7 @@ export function MathTreeExplorer({
   const descId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const ttsAbortRef = useRef<AbortController | null>(null);
+  const speechCtrlRef = useRef<UnifiedSpeechController | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
   const tree = useMemo(
@@ -78,20 +77,12 @@ export function MathTreeExplorer({
   const firstChild = tree.getFirstChild(activeNode.id);
 
   const stopSpeech = useCallback(() => {
-    if (ttsAbortRef.current) {
-      ttsAbortRef.current.abort();
-      ttsAbortRef.current = null;
-    }
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = "";
-      audioRef.current = null;
-    }
+    speechCtrlRef.current?.stop();
     setIsSpeaking(false);
   }, []);
 
   const speakText = useCallback(
-    async (text: string) => {
+    (text: string) => {
       const cleaned = text.trim();
       if (!cleaned) return;
       if (onSpeakText) {
@@ -99,41 +90,33 @@ export function MathTreeExplorer({
         return;
       }
       stopSpeech();
+      if (!speechCtrlRef.current) {
+        speechCtrlRef.current = new UnifiedSpeechController();
+      }
       setIsSpeaking(true);
 
-      const controller = new AbortController();
-      ttsAbortRef.current = controller;
-
-      try {
-        const res = await synthesizeSpeech({
+      void speechCtrlRef.current.play(
+        {
           text: cleaned,
           lang: activeSpeechLang,
           voice: getDefaultVoice(activeSpeechLang),
           rate: 1.0,
           skipTimestamps: true,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        const audio = new Audio(res.audio_url);
-        audioRef.current = audio;
-        audio.onended = () => {
-          if (audioRef.current === audio) {
-            audioRef.current = null;
+          fastFirstChunk: true,
+        },
+        {
+          onStart: () => {
+            setIsSpeaking(true);
+          },
+          onEnd: () => {
             setIsSpeaking(false);
-          }
-        };
-        audio.onerror = () => {
-          if (audioRef.current === audio) {
-            audioRef.current = null;
+          },
+          onError: (_err, code) => {
+            if (code === "cancelled") return;
             setIsSpeaking(false);
-          }
-        };
-        await audio.play();
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setIsSpeaking(false);
-      }
+          },
+        }
+      );
     },
     [activeSpeechLang, onSpeakText, stopSpeech]
   );
@@ -187,6 +170,7 @@ export function MathTreeExplorer({
 
     return () => {
       stopSpeech();
+      speechCtrlRef.current = null;
       const target = previouslyFocusedRef.current;
       if (target && typeof target.focus === "function" && document.body.contains(target)) {
         target.focus();

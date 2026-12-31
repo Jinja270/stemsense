@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import asyncio
 import json
 import logging
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from api.app.config import Settings, get_settings
@@ -146,6 +147,10 @@ class TtsRequest(BaseModel):
     skip_timestamps: bool = Field(
         default=False,
         description="Skip Whisper word-alignment pass for faster announcements without word highlighting",
+    )
+    priority: Literal["high", "normal", "low"] = Field(
+        default="normal",
+        description="Synthesis queue priority: 'high' (foreground), 'normal' (default), or 'low' (prefetch/warm)",
     )
     pronunciation_map: dict[str, str] = Field(
         default_factory=dict,
@@ -1027,11 +1032,12 @@ async def stt_transcribe_endpoint(
     ) from last_exc
 
 
-@app.post("/api/v1/tts")
+@app.post("/api/v1/tts", response_model=None)
 async def synthesize_tts_endpoint(
     payload: TtsRequest,
+    request: Request,
     deps: dict[str, Any] = Depends(get_tts_dependencies),
-) -> dict[str, Any]:
+) -> dict[str, Any] | Response:
     """Synthesize humanized neural speech with sentence pauses and word-level timestamps."""
     text = _apply_pronunciation_map(payload.text.strip(), payload.pronunciation_map)
     if not text:
@@ -1040,26 +1046,55 @@ async def synthesize_tts_endpoint(
             detail="Text must not be empty.",
         )
 
+    if await request.is_disconnected():
+        return Response(status_code=499)
+
     synth_fn = deps.get("synthesize_fn", synthesize_speech_async)
     cache_dir = deps.get("cache_dir", DEFAULT_CACHE_DIR)
+    synth_kwargs: dict[str, Any] = {
+        "text": text,
+        "lang": payload.lang,
+        "voice": payload.voice,
+        "rate": payload.rate,
+        "cache_dir": cache_dir,
+    }
+    if payload.skip_timestamps:
+        synth_kwargs["skip_timestamps"] = True
+    if payload.priority != "normal":
+        synth_kwargs["priority"] = payload.priority
+
     try:
-        if payload.skip_timestamps:
-            result = await synth_fn(
-                text=text,
-                lang=payload.lang,
-                voice=payload.voice,
-                rate=payload.rate,
-                cache_dir=cache_dir,
-                skip_timestamps=True,
+        synth_task = asyncio.create_task(synth_fn(**synth_kwargs))
+        disconnect_task: asyncio.Task[bool] | None = None
+
+        async def _watch_disconnect() -> bool:
+            while not synth_task.done():
+                if await request.is_disconnected():
+                    return True
+                await asyncio.sleep(0.15)
+            return False
+
+        disconnect_task = asyncio.create_task(_watch_disconnect())
+        try:
+            done, _pending = await asyncio.wait(
+                {synth_task, disconnect_task},
+                return_when=asyncio.FIRST_COMPLETED,
             )
-        else:
-            result = await synth_fn(
-                text=text,
-                lang=payload.lang,
-                voice=payload.voice,
-                rate=payload.rate,
-                cache_dir=cache_dir,
-            )
+            if disconnect_task in done and disconnect_task.result() and not synth_task.done():
+                synth_task.cancel()
+                try:
+                    await synth_task
+                except asyncio.CancelledError:
+                    pass
+                return Response(status_code=499)
+            result = await synth_task
+        finally:
+            if disconnect_task is not None and not disconnect_task.done():
+                disconnect_task.cancel()
+                try:
+                    await disconnect_task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

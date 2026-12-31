@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { announceToScreenReader, useBackgroundInert } from "@/components/SrAnnouncer";
-import { getDefaultVoice } from "@/lib/ttsClient";
+import { getDefaultVoice, UnifiedSpeechController } from "@/lib/ttsClient";
 import type { LanguageCode } from "@/types/stemsense";
 
 export interface AssignmentDetailSubmission {
@@ -232,8 +232,7 @@ export function AssignmentDetailModal({
 
   useBackgroundInert(open && Boolean(assignment));
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const ttsAbortRef = useRef<AbortController | null>(null);
+  const speechCtrlRef = useRef<UnifiedSpeechController | null>(null);
   const onSpeakTextRef = useRef(onSpeakText);
   const onStopSpeechRef = useRef(onStopSpeech);
   const screenReaderModeRef = useRef(screenReaderMode);
@@ -271,19 +270,7 @@ export function AssignmentDetailModal({
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
 
   const stopSpeech = useCallback(() => {
-    if (ttsAbortRef.current) {
-      ttsAbortRef.current.abort();
-      ttsAbortRef.current = null;
-    }
-    if (audioRef.current) {
-      try {
-        audioRef.current.pause();
-        audioRef.current.src = "";
-      } catch {
-        // ignore audio teardown errors
-      }
-      audioRef.current = null;
-    }
+    speechCtrlRef.current?.stop();
     onStopSpeechRef.current?.();
     setTtsState("idle");
   }, []);
@@ -291,9 +278,10 @@ export function AssignmentDetailModal({
   // Stop speech when unmounting
   useEffect(() => {
     return () => {
-      stopSpeech();
+      speechCtrlRef.current?.stop();
+      speechCtrlRef.current = null;
     };
-  }, [stopSpeech]);
+  }, []);
 
   // Open/close native <dialog> cleanly + restore focus
   useEffect(() => {
@@ -405,7 +393,7 @@ export function AssignmentDetailModal({
     }
   };
 
-  const handleReadAloud = useCallback(async () => {
+  const handleReadAloud = useCallback(() => {
     if (!assignment) return;
     setTtsNotice(null);
 
@@ -426,100 +414,63 @@ export function AssignmentDetailModal({
       return;
     }
 
-    if (ttsState === "playing") {
-      if (audioRef.current) {
-        audioRef.current.pause();
-        setTtsState("paused");
-        return;
-      }
+    if (ttsState === "playing" && speechCtrlRef.current) {
+      speechCtrlRef.current.pause();
+      setTtsState("paused");
+      return;
     }
 
-    if (ttsState === "paused") {
-      if (audioRef.current) {
-        try {
-          await audioRef.current.play();
-          setTtsState("playing");
-          return;
-        } catch {
-          stopSpeech();
-        }
-      }
+    if (ttsState === "paused" && speechCtrlRef.current) {
+      speechCtrlRef.current.resume();
+      setTtsState("playing");
+      return;
     }
 
     stopSpeech();
-    const controller = new AbortController();
-    ttsAbortRef.current = controller;
+    if (!speechCtrlRef.current) {
+      speechCtrlRef.current = new UnifiedSpeechController();
+    }
     setTtsState("loading");
 
-    try {
-      const ttsLang = isHi ? "hi" : "en";
-      const base = (serverBaseUrl || "").replace(/\/+$/, "");
-      const res = await fetch(`${base}/api/v1/tts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          text: textToSpeak,
-          lang: ttsLang,
-          voice: getDefaultVoice(ttsLang),
-          rate: 1.0,
-          skip_timestamps: true,
-        }),
-      });
+    const ttsLang = isHi ? "hi" : "en";
+    const base = (serverBaseUrl || "").replace(/\/+$/, "");
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
-      const data = (await res.json()) as { audio_url?: string };
-      if (!data?.audio_url) {
-        throw new Error("Missing audio_url");
-      }
-
-      if (controller.signal.aborted) return;
-
-      const resolvedUrl =
-        data.audio_url.startsWith("http") || !base
-          ? data.audio_url
-          : `${base}${data.audio_url.startsWith("/") ? "" : "/"}${data.audio_url}`;
-      const audio = new Audio(resolvedUrl);
-      audioRef.current = audio;
-      audio.onended = () => {
-        if (audioRef.current === audio) {
-          audioRef.current = null;
+    void speechCtrlRef.current.play(
+      {
+        text: textToSpeak,
+        lang: ttsLang,
+        voice: getDefaultVoice(ttsLang),
+        rate: 1.0,
+        skipTimestamps: true,
+        fastFirstChunk: true,
+        baseUrl: base || undefined,
+      },
+      {
+        onStart: () => {
+          setTtsState("playing");
+        },
+        onBuffering: () => {
+          setTtsState("loading");
+        },
+        onEnd: () => {
           setTtsState("idle");
-        }
-      };
-      audio.onerror = () => {
-        if (audioRef.current === audio) {
-          audioRef.current = null;
+        },
+        onError: (_err, code) => {
+          if (code === "cancelled") return;
           setTtsState("idle");
-          const msg = isHi
-            ? "ऑडियो सुनाया नहीं जा सका।"
-            : "Could not play read aloud audio.";
+          const msg =
+            code === "autoplay_blocked"
+              ? isHi
+                ? "ऑडियो स्वतः चलना रुका है — सुनने के लिए दोबारा क्लिक करें।"
+                : "Audio autoplay was blocked — press Read Aloud again to listen."
+              : isHi
+                ? "ऑडियो इंजन उपलब्ध नहीं है।"
+                : "Read aloud service is currently unavailable.";
           setTtsNotice(msg);
           announceToScreenReader(msg, "assertive");
-        }
-      };
-      await audio.play();
-      if (!controller.signal.aborted) {
-        setTtsState("playing");
+        },
       }
-    } catch (err) {
-      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
-        return;
-      }
-      setTtsState("idle");
-      const msg = isHi
-        ? "ऑडियो इंजन उपलब्ध नहीं है।"
-        : "Read aloud service is currently unavailable.";
-      setTtsNotice(msg);
-      announceToScreenReader(msg, "assertive");
-    } finally {
-      if (ttsAbortRef.current === controller) {
-        ttsAbortRef.current = null;
-      }
-    }
+    );
   }, [assignment, isHi, lang, serverBaseUrl, stopSpeech, ttsState]);
 
   const handleClose = () => {

@@ -11,14 +11,18 @@ Fresh-clone parity:
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 import importlib.util
 import io
+import itertools
 import logging
 import os
 from pathlib import Path
+import queue
 import threading
-from typing import Any
+from typing import Any, Callable, Literal
 
 import numpy as np
 
@@ -52,11 +56,233 @@ SUPERTONIC_SUPPORTED_LANGS: frozenset[str] = frozenset(
     }
 )
 
+TtsPriority = Literal["high", "normal", "low"]
+PRIORITY_RANKS: dict[TtsPriority, int] = {"high": 0, "normal": 1, "low": 2}
+
+
+def normalize_tts_priority(priority: str | None) -> TtsPriority:
+    """Normalize a TTS queue priority string, defaulting None/invalid values to 'normal'."""
+    if not isinstance(priority, str):
+        return "normal"
+    cleaned = priority.strip().lower()
+    if cleaned in PRIORITY_RANKS:
+        return cleaned  # type: ignore[return-value]
+    return "normal"
+
+
+@dataclass
+class _QueuedSupertonicJob:
+    rank: int
+    seq: int
+    fn: Callable[[], Any]
+    future: concurrent.futures.Future[Any] | None = None
+    loop: asyncio.AbstractEventLoop | None = None
+    async_future: asyncio.Future[Any] | None = None
+    cancel_check: Callable[[], bool] | None = None
+    started: bool = False
+    done: bool = False
+    cancelled: bool = False
+
+
 _MODEL_INSTANCE: Any | None = None
 _STYLE_CACHE: dict[str, Any] = {}
 _INSTANCE_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="supertonic-tts")
+_PRIORITY_QUEUE: queue.PriorityQueue[tuple[int, int, _QueuedSupertonicJob]] = queue.PriorityQueue()
+_QUEUE_SEQ = itertools.count()
+_WORKER_LOCK = threading.Lock()
+_WORKER_THREAD: threading.Thread | None = None
+
+
+def _safe_cancel_check(cancel_check: Callable[[], bool] | None) -> bool:
+    if cancel_check is None:
+        return False
+    try:
+        return bool(cancel_check())
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Supertonic cancel_check failed: %s", exc)
+        return False
+
+
+def _resolve_async_future_cancel(
+    loop: asyncio.AbstractEventLoop | None,
+    fut: asyncio.Future[Any] | None,
+) -> None:
+    if loop is None or fut is None or loop.is_closed():
+        return
+
+    def _cancel() -> None:
+        if not fut.done():
+            fut.cancel()
+
+    try:
+        loop.call_soon_threadsafe(_cancel)
+    except RuntimeError:
+        pass
+
+
+def _resolve_async_future_result(
+    loop: asyncio.AbstractEventLoop | None,
+    fut: asyncio.Future[Any] | None,
+    value: Any,
+) -> None:
+    if loop is None or fut is None or loop.is_closed():
+        return
+
+    def _set() -> None:
+        if not fut.done():
+            fut.set_result(value)
+
+    try:
+        loop.call_soon_threadsafe(_set)
+    except RuntimeError:
+        pass
+
+
+def _resolve_async_future_exception(
+    loop: asyncio.AbstractEventLoop | None,
+    fut: asyncio.Future[Any] | None,
+    exc: BaseException,
+) -> None:
+    if loop is None or fut is None or loop.is_closed():
+        return
+
+    def _set_exc() -> None:
+        if not fut.done():
+            fut.set_exception(exc)
+
+    try:
+        loop.call_soon_threadsafe(_set_exc)
+    except RuntimeError:
+        pass
+
+
+def _priority_worker_loop() -> None:
+    """Single daemon worker draining Supertonic jobs strictly in (priority_rank, seq) order."""
+    while True:
+        _rank, _seq, job = _PRIORITY_QUEUE.get()
+        try:
+            with _WORKER_LOCK:
+                if job.started or job.done or job.cancelled:
+                    continue
+                if (
+                    (job.future is not None and job.future.cancelled())
+                    or (job.async_future is not None and job.async_future.cancelled())
+                    or _safe_cancel_check(job.cancel_check)
+                ):
+                    job.cancelled = True
+                    job.done = True
+                    should_cancel = True
+                elif job.future is not None and not job.future.set_running_or_notify_cancel():
+                    job.cancelled = True
+                    job.done = True
+                    should_cancel = True
+                else:
+                    job.started = True
+                    should_cancel = False
+
+            if should_cancel:
+                if job.future is not None and not job.future.done():
+                    job.future.cancel()
+                _resolve_async_future_cancel(job.loop, job.async_future)
+                continue
+
+            try:
+                result = job.fn()
+            except concurrent.futures.CancelledError:
+                with _WORKER_LOCK:
+                    job.cancelled = True
+                    job.done = True
+                if job.future is not None and not job.future.done():
+                    job.future.cancel()
+                _resolve_async_future_cancel(job.loop, job.async_future)
+            except Exception as exc:  # noqa: BLE001
+                with _WORKER_LOCK:
+                    job.done = True
+                if job.future is not None and not job.future.done():
+                    job.future.set_exception(exc)
+                _resolve_async_future_exception(job.loop, job.async_future, exc)
+            else:
+                with _WORKER_LOCK:
+                    job.done = True
+                if job.future is not None and not job.future.done():
+                    job.future.set_result(result)
+                _resolve_async_future_result(job.loop, job.async_future, result)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Supertonic priority worker recovered from error: %s", exc)
+        finally:
+            _PRIORITY_QUEUE.task_done()
+
+
+def _ensure_worker_locked() -> None:
+    global _WORKER_THREAD
+    if _WORKER_THREAD is None or not _WORKER_THREAD.is_alive():
+        _WORKER_THREAD = threading.Thread(
+            target=_priority_worker_loop,
+            name="supertonic-priority-tts",
+            daemon=True,
+        )
+        _WORKER_THREAD.start()
+
+
+def _enqueue_supertonic_job(
+    fn: Callable[[], Any],
+    *,
+    priority: TtsPriority = "normal",
+    future: concurrent.futures.Future[Any] | None = None,
+    loop: asyncio.AbstractEventLoop | None = None,
+    async_future: asyncio.Future[Any] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+) -> _QueuedSupertonicJob:
+    norm_priority = normalize_tts_priority(priority)
+    rank = PRIORITY_RANKS[norm_priority]
+    job = _QueuedSupertonicJob(
+        rank=rank,
+        seq=next(_QUEUE_SEQ),
+        fn=fn,
+        future=future,
+        loop=loop,
+        async_future=async_future,
+        cancel_check=cancel_check,
+    )
+    with _WORKER_LOCK:
+        _ensure_worker_locked()
+        _PRIORITY_QUEUE.put((rank, job.seq, job))
+    return job
+
+
+def _promote_supertonic_job(job: _QueuedSupertonicJob, priority: TtsPriority) -> None:
+    norm_priority = normalize_tts_priority(priority)
+    new_rank = PRIORITY_RANKS[norm_priority]
+    with _WORKER_LOCK:
+        if job.started or job.done or job.cancelled or new_rank >= job.rank:
+            return
+        job.rank = new_rank
+        _ensure_worker_locked()
+        _PRIORITY_QUEUE.put((new_rank, next(_QUEUE_SEQ), job))
+
+
+async def run_supertonic_priority_async(
+    fn: Callable[[], Any],
+    *,
+    priority: TtsPriority = "normal",
+    cancel_check: Callable[[], bool] | None = None,
+    on_job_created: Callable[[Callable[[TtsPriority], None]], None] | None = None,
+) -> Any:
+    """Run a blocking Supertonic job on the single-worker priority queue."""
+    loop = asyncio.get_running_loop()
+    async_future: asyncio.Future[Any] = loop.create_future()
+    job = _enqueue_supertonic_job(
+        fn,
+        priority=priority,
+        loop=loop,
+        async_future=async_future,
+        cancel_check=cancel_check,
+    )
+    if on_job_created is not None:
+        on_job_created(lambda new_priority: _promote_supertonic_job(job, new_priority))
+    return await async_future
 
 
 def get_model_cache_dir(model_name: str = SUPERTONIC_MODEL_NAME) -> Path:
@@ -314,11 +540,14 @@ def warm_supertonic_sync(voice: str = SUPERTONIC_DEFAULT_EN_PRESET) -> bool:
 
 
 def schedule_supertonic_warm(voice: str = SUPERTONIC_DEFAULT_EN_PRESET) -> None:
-    """Schedule non-blocking background warmup on the serialized Supertonic executor."""
+    """Schedule non-blocking low-priority background warmup on the Supertonic priority queue."""
     if not is_supertonic_runtime_ready():
         return
     try:
-        _EXECUTOR.submit(warm_supertonic_sync, voice)
+        _enqueue_supertonic_job(
+            lambda: warm_supertonic_sync(voice),
+            priority="low",
+        )
     except Exception as exc:  # noqa: BLE001
         logger.debug("Supertonic background warm scheduling failed: %s", exc)
 
@@ -344,11 +573,11 @@ async def synthesize_wav_bytes_async(
     speed: float = 1.0,
     steps: int = SUPERTONIC_DEFAULT_STEPS,
     silence_duration: float = 0.2,
+    priority: TtsPriority = "normal",
+    cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bytes, int, float, str]:
-    """Asynchronously synthesize 16-bit PCM WAV bytes on the serialized Supertonic executor."""
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        _EXECUTOR,
+    """Asynchronously synthesize 16-bit PCM WAV bytes on the serialized Supertonic priority queue."""
+    return await run_supertonic_priority_async(
         lambda: synthesize_wav_bytes_sync(
             text,
             voice=voice,
@@ -357,10 +586,13 @@ async def synthesize_wav_bytes_async(
             steps=steps,
             silence_duration=silence_duration,
         ),
+        priority=priority,
+        cancel_check=cancel_check,
     )
 
 
 __all__ = [
+    "PRIORITY_RANKS",
     "SUPERTONIC_DEFAULT_EN_PRESET",
     "SUPERTONIC_DEFAULT_HI_PRESET",
     "SUPERTONIC_DEFAULT_STEPS",
@@ -375,6 +607,7 @@ __all__ = [
     "SUPERTONIC_SAMPLE_RATE",
     "SUPERTONIC_SUPPORTED_LANGS",
     "SUPERTONIC_TARGET_PEAK",
+    "TtsPriority",
     "clamp_speed",
     "get_executor",
     "get_model_cache_dir",
@@ -383,9 +616,11 @@ __all__ = [
     "is_supertonic_runtime_ready",
     "is_supertonic_voice_id",
     "map_lang_code",
+    "normalize_tts_priority",
     "normalize_waveform",
     "parse_supertonic_voice_id",
     "reset_supertonic_cache",
+    "run_supertonic_priority_async",
     "schedule_supertonic_warm",
     "synthesize_wav_bytes_async",
     "synthesize_wav_bytes_sync",

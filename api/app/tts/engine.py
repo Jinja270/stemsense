@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor
+import contextvars
 from dataclasses import asdict, dataclass
 import hashlib
 import io
@@ -18,7 +20,7 @@ import struct
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 import unicodedata
 import uuid
 import wave
@@ -55,11 +57,15 @@ edge_tts: Any = _LazyEdgeTtsProxy()
 
 from .humanizer import SentenceChunk, split_into_sentences
 from .supertonic_engine import (
+    PRIORITY_RANKS as _SUPERTONIC_PRIORITY_RANKS,
     SUPERTONIC_SAMPLE_RATE,
+    TtsPriority,
     get_executor as _get_supertonic_executor,
     is_supertonic_runtime_ready,
     is_supertonic_voice_id,
+    normalize_tts_priority,
     parse_supertonic_voice_id,
+    run_supertonic_priority_async,
     schedule_supertonic_warm,
     synthesize_waveform_sync as _synthesize_supertonic_waveform_sync,
 )
@@ -120,11 +126,37 @@ _ORPHEUS_RETRY_AFTER_RE = re.compile(
 )
 _DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(h|ms|m|s)", re.IGNORECASE)
 
+class _InflightMeta:
+    """Tracks active waiters and optional priority-promotion callback for an in-flight TTS task."""
+
+    def __init__(self, priority: TtsPriority) -> None:
+        self.priority: TtsPriority = priority
+        self.waiters: int = 1
+        self._promote_fn: Callable[[TtsPriority], None] | None = None
+
+    def set_promote_fn(self, fn: Callable[[TtsPriority], None]) -> None:
+        self._promote_fn = fn
+        if _SUPERTONIC_PRIORITY_RANKS[self.priority] < _SUPERTONIC_PRIORITY_RANKS["low"]:
+            fn(self.priority)
+
+    def promote(self, new_priority: TtsPriority) -> None:
+        if _SUPERTONIC_PRIORITY_RANKS[new_priority] < _SUPERTONIC_PRIORITY_RANKS[self.priority]:
+            self.priority = new_priority
+            if self._promote_fn is not None:
+                self._promote_fn(new_priority)
+
+
 # Per-event-loop in-flight synthesis deduplication so concurrent/prefetched calls coalesce cleanly.
 _INFLIGHT_SYNTHESIS: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop,
     dict[tuple[str, str], asyncio.Task[TtsResult]],
 ] = weakref.WeakKeyDictionary()
+_INFLIGHT_META: weakref.WeakKeyDictionary[asyncio.Task[Any], _InflightMeta] = (
+    weakref.WeakKeyDictionary()
+)
+_CURRENT_PROMOTE_CB: contextvars.ContextVar[Callable[[Callable[[TtsPriority], None]], None] | None] = (
+    contextvars.ContextVar("_CURRENT_PROMOTE_CB", default=None)
+)
 
 SUPPORTED_VOICES: tuple[dict[str, Any], ...] = (
     {
@@ -1477,6 +1509,7 @@ def _synthesize_supertonic_block_sync(
     voice_id: str,
     norm_lang: str,
     rate: float,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bytes, float, list[SentenceTiming], list[WordTiming], str]:
     """Synthesize sentence chunks offline using Supertonic 3 ONNX with real pauses and word timings."""
     import numpy as np
@@ -1490,6 +1523,8 @@ def _synthesize_supertonic_block_sync(
     output_sr = SUPERTONIC_SAMPLE_RATE
 
     for idx, chunk in enumerate(chunks):
+        if cancel_check is not None and cancel_check():
+            raise concurrent.futures.CancelledError()
         text = chunk.text.strip()
         if not text:
             continue
@@ -1570,15 +1605,22 @@ async def _synthesize_supertonic_block_async(
     voice_id: str,
     norm_lang: str,
     rate: float,
+    priority: TtsPriority = "normal",
+    cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bytes, float, list[SentenceTiming], list[WordTiming], str]:
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        _get_supertonic_executor(),
-        _synthesize_supertonic_block_sync,
-        chunks,
-        voice_id,
-        norm_lang,
-        rate,
+    norm_priority = normalize_tts_priority(priority)
+    promote_cb = _CURRENT_PROMOTE_CB.get()
+    return await run_supertonic_priority_async(
+        lambda: _synthesize_supertonic_block_sync(
+            chunks,
+            voice_id,
+            norm_lang,
+            rate,
+            cancel_check=cancel_check,
+        ),
+        priority=norm_priority,
+        cancel_check=cancel_check,
+        on_job_created=promote_cb,
     )
 
 
@@ -2050,6 +2092,7 @@ async def _synthesize_speech_uncached_async(
     cache_key: str,
     *,
     skip_timestamps: bool = False,
+    priority: TtsPriority = "normal",
 ) -> TtsResult:
     """Synthesize uncached speech, respecting the Orpheus circuit breaker and caching fallback."""
     chunks = split_into_sentences(text, lang=norm_lang)
@@ -2071,15 +2114,29 @@ async def _synthesize_speech_uncached_async(
             if meta and meta.get("fallback")
             else _default_voice_for_provider(norm_lang, "edge")
         )
+        norm_priority = normalize_tts_priority(priority)
         try:
-            mp3_out, total_duration_ms, sentences, word_timings, spoken_text = (
-                await _synthesize_supertonic_block_async(
-                    chunks,
-                    requested_voice,
-                    norm_lang,
-                    clamped_rate,
+            if norm_priority != "normal":
+                mp3_out, total_duration_ms, sentences, word_timings, spoken_text = (
+                    await _synthesize_supertonic_block_async(
+                        chunks,
+                        requested_voice,
+                        norm_lang,
+                        clamped_rate,
+                        priority=norm_priority,
+                    )
                 )
-            )
+            else:
+                mp3_out, total_duration_ms, sentences, word_timings, spoken_text = (
+                    await _synthesize_supertonic_block_async(
+                        chunks,
+                        requested_voice,
+                        norm_lang,
+                        clamped_rate,
+                    )
+                )
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             logger.warning(
                 "Supertonic TTS (%s) failed (%s); falling back down provider chain.",
@@ -2264,13 +2321,15 @@ async def synthesize_speech_async(
     rate: float = 1.0,
     cache_dir: Path | None = None,
     skip_timestamps: bool = False,
+    priority: TtsPriority = "normal",
 ) -> TtsResult:
-    """Asynchronously synthesize expressive neural speech (Groq Orpheus EN, Edge TTS HI/fallback)."""
+    """Asynchronously synthesize expressive neural speech (Supertonic 3 / Kokoro / Orpheus / Edge)."""
     if not text or not text.strip():
         raise ValueError("Cannot synthesize empty text.")
 
     norm_lang = _normalize_lang(lang)
     clamped_rate = _clamp_rate(rate)
+    norm_priority = normalize_tts_priority(priority)
     requested_voice = _pick_candidate_voice(norm_lang, voice)
     target_cache_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
     target_cache_dir.mkdir(parents=True, exist_ok=True)
@@ -2294,10 +2353,25 @@ async def synthesize_speech_async(
     loop_inflight = _INFLIGHT_SYNTHESIS.setdefault(loop, {})
     inflight_key = (str(target_cache_dir.resolve()), cache_key)
     existing_task = loop_inflight.get(inflight_key)
-    if existing_task is not None and not existing_task.done():
-        return await asyncio.shield(existing_task)
+    if existing_task is not None and not existing_task.done() and not existing_task.cancelled():
+        meta = _INFLIGHT_META.get(existing_task)
+        if meta is not None:
+            meta.waiters += 1
+            meta.promote(norm_priority)
+        try:
+            return await asyncio.shield(existing_task)
+        finally:
+            if meta is not None:
+                meta.waiters -= 1
+                if meta.waiters <= 0 and not existing_task.done():
+                    if loop_inflight.get(inflight_key) is existing_task:
+                        loop_inflight.pop(inflight_key, None)
+                    existing_task.cancel()
+
+    meta = _InflightMeta(norm_priority)
 
     async def _run_and_clear() -> TtsResult:
+        token = _CURRENT_PROMOTE_CB.set(meta.set_promote_fn)
         try:
             return await _synthesize_speech_uncached_async(
                 text=text,
@@ -2307,13 +2381,24 @@ async def synthesize_speech_async(
                 target_cache_dir=target_cache_dir,
                 cache_key=cache_key,
                 skip_timestamps=skip_timestamps,
+                priority=norm_priority,
             )
         finally:
-            loop_inflight.pop(inflight_key, None)
+            _CURRENT_PROMOTE_CB.reset(token)
+            if loop_inflight.get(inflight_key) is task:
+                loop_inflight.pop(inflight_key, None)
 
     task = loop.create_task(_run_and_clear())
     loop_inflight[inflight_key] = task
-    return await asyncio.shield(task)
+    _INFLIGHT_META[task] = meta
+    try:
+        return await asyncio.shield(task)
+    finally:
+        meta.waiters -= 1
+        if meta.waiters <= 0 and not task.done():
+            if loop_inflight.get(inflight_key) is task:
+                loop_inflight.pop(inflight_key, None)
+            task.cancel()
 
 
 def synthesize_speech(
@@ -2323,6 +2408,7 @@ def synthesize_speech(
     rate: float = 1.0,
     cache_dir: Path | None = None,
     skip_timestamps: bool = False,
+    priority: TtsPriority = "normal",
 ) -> TtsResult:
     """Synchronously synthesize humanized neural speech with exact word timestamps and pauses."""
     coro = synthesize_speech_async(
@@ -2332,6 +2418,7 @@ def synthesize_speech(
         rate=rate,
         cache_dir=cache_dir,
         skip_timestamps=skip_timestamps,
+        priority=priority,
     )
     try:
         asyncio.get_running_loop()
