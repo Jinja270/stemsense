@@ -7988,6 +7988,10 @@ export function WorkspaceShell() {
               }
             }
           }}
+          onReturnToLiveClass={() => {
+            setEditionHomeDismissed(true);
+            setAppScreen("reader");
+          }}
           onOpenLibrary={() => {
             setEditionHomeDismissed(true);
             setAppScreen("library");

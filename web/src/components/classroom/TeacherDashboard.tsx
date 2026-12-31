@@ -70,6 +70,7 @@ interface TeacherDashboardProps {
   onSelectVisionProfile: (id: VisionProfileId) => void;
   onToggleScreenReaderMode: () => void;
   onLaunchLiveClass: (cls: ClassRecord, selection?: StartClassSelection) => Promise<void>;
+  onReturnToLiveClass?: () => void;
   onOpenLibrary?: () => void;
   onPushQuizLive?: (quiz: CustomQuizRecord, cls: ClassRecord) => Promise<void>;
 }
@@ -84,6 +85,7 @@ export function TeacherDashboard({
   onSelectVisionProfile,
   onToggleScreenReaderMode,
   onLaunchLiveClass,
+  onReturnToLiveClass,
   onPushQuizLive,
 }: TeacherDashboardProps) {
   const isHi = lang === "hi";
@@ -585,6 +587,16 @@ export function TeacherDashboard({
                 <span>LAN: {lanIp}</span>
               </span>
             )}
+            {activeRoomCode && onReturnToLiveClass && (
+              <button
+                type="button"
+                onClick={onReturnToLiveClass}
+                className="min-h-9 px-3 py-1 lms-pill text-xs font-bold mono-data bg-[var(--accent)] text-[var(--accent-ink)] inline-flex items-center gap-1.5 hover:opacity-90"
+              >
+                <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isHi ? `रूम ${activeRoomCode} पर लौटें` : `Return to Room ${activeRoomCode}`}</span>
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -926,23 +938,38 @@ export function TeacherDashboard({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            disabled={launchingId === cls.id}
-                            onClick={() => setStartClassTarget(cls)}
-                            className="flex-1 min-w-[140px] min-h-9 px-3 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                          >
-                            <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>
-                              {launchingId === cls.id
-                                ? isHi
-                                  ? "शुरू हो रहा..."
-                                  : "Launching..."
-                                : isHi
-                                  ? "लाइव कक्षा शुरू करें"
-                                  : "Launch Live Class"}
-                            </span>
-                          </button>
+                          {activeRoomCode && cls.active_room_code === activeRoomCode && onReturnToLiveClass ? (
+                            <button
+                              type="button"
+                              onClick={onReturnToLiveClass}
+                              className="flex-1 min-w-[140px] min-h-9 px-3 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-90"
+                            >
+                              <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                {isHi
+                                  ? `लाइव कक्षा पर लौटें (${activeRoomCode})`
+                                  : `Return to Live Class (${activeRoomCode})`}
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={launchingId === cls.id}
+                              onClick={() => setStartClassTarget(cls)}
+                              className="flex-1 min-w-[140px] min-h-9 px-3 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                            >
+                              <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                {launchingId === cls.id
+                                  ? isHi
+                                    ? "शुरू हो रहा..."
+                                    : "Launching..."
+                                  : isHi
+                                    ? "लाइव कक्षा शुरू करें"
+                                    : "Launch Live Class"}
+                              </span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
