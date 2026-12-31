@@ -1,6 +1,5 @@
 "use client";
 
-import { normalizeServerBaseUrl } from "@/lib/classroomSync";
 import {
   deleteClassFromCloud,
   enqueueCloudSync,
@@ -11,7 +10,6 @@ import { getSupabaseClient } from "@/lib/supabaseClient";
 export {
   joinCloudClassByCode,
   listJoinedCloudClasses,
-  publishClassLiveState,
   type JoinedCloudClass,
 } from "@/lib/cloudSync";
 import {
@@ -19,15 +17,21 @@ import {
   mergeRoster,
   pullCloudAssignmentSubmissions,
   pullCloudAssignments,
-  pullCloudAttendance,
   pullCloudClasses,
   pullCloudDoubts,
   pullCloudGradebook,
   pullCloudQuizzes,
   pullCloudRoster,
   pullCloudStudentWork,
-  pullCloudStudyNotes,
 } from "@/lib/cloudPull";
+
+export function normalizeServerBaseUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `http://${trimmed}`;
+}
 
 export type AppEdition = "both" | "teacher" | "student";
 
@@ -62,7 +66,7 @@ export interface ClassRecord {
   name: string;
   subject: string;
   teacher_name: string;
-  active_room_code: string | null;
+  active_room_code?: string | null;
   live_server_url?: string | null;
   created_at: string;
   updated_at: string;
@@ -112,7 +116,7 @@ export interface JoinClassResponse {
     status?: "invited" | "joined";
     joined_at: string;
   };
-  active_room_code: string | null;
+  active_room_code?: string | null;
 }
 
 export interface QuizQuestionRecord {
@@ -268,39 +272,6 @@ export interface QuizSubmitResponse extends SubmissionRecord {
   results: QuestionBreakdownItem[];
 }
 
-export type AttendanceStatus = "present" | "late" | "excused" | "absent";
-
-export interface AttendanceSession {
-  session_id: string;
-  room_code: string;
-  started_at: string;
-  student_count: number;
-}
-
-export interface AttendanceLog {
-  id: string;
-  class_id: string;
-  session_id: string;
-  room_code: string;
-  student_id: string;
-  student_name: string;
-  joined_at: string;
-  left_at: string | null;
-  duration_sec: number | null;
-  status: AttendanceStatus;
-}
-
-export interface AttendanceResponse {
-  class_id: string;
-  sessions: AttendanceSession[];
-  logs: AttendanceLog[];
-  summary: {
-    total_sessions: number;
-    unique_students: number;
-    avg_duration_sec: number;
-  };
-}
-
 export interface LiveDoubtItem {
   id: string;
   class_id: string | null;
@@ -324,36 +295,6 @@ export interface LiveDoubtItem {
 }
 
 export type DoubtRecord = LiveDoubtItem;
-
-export interface StudyNoteRecord {
-  id: string;
-  class_id: string | null;
-  session_id: string | null;
-  doc_id: string | null;
-  doc_title: string | null;
-  page_number: number | null;
-  block_id: string | null;
-  section_title: string | null;
-  transcript_text: string;
-  summary_md: string;
-  key_points: string[];
-  created_at: string;
-}
-
-export interface GenerateStudyNotePayload {
-  class_id?: string | null;
-  session_id?: string | null;
-  doc_id?: string | null;
-  doc_title?: string | null;
-  page_number?: number | null;
-  block_id?: string | null;
-  section_title?: string | null;
-  textbook_context?: string;
-  transcript_text?: string;
-  lang?: "en" | "hi";
-  audio?: Blob | null;
-  audioFilename?: string;
-}
 
 export interface OfflinePendingDoubt {
   local_id: string;
@@ -718,7 +659,6 @@ export async function createClass(
     name: created.name,
     subject: created.subject ?? null,
     teacher_name: created.teacher_name ?? null,
-    active_room_code: created.active_room_code ?? null,
     created_at: created.created_at,
     updated_at: created.updated_at,
   });
@@ -2100,128 +2040,6 @@ export async function listStudentWork(
   return Array.from(merged.values());
 }
 
-export async function getClassAttendance(
-  classId: string,
-  options?: { sessionId?: string | null; serverBaseUrl?: string | null }
-): Promise<AttendanceResponse> {
-  const qs = options?.sessionId ? `?session_id=${encodeURIComponent(options.sessionId)}` : "";
-  const path = `/api/v1/classes/${encodeURIComponent(classId)}/attendance${qs}`;
-  const [localRes, remote] = await Promise.all([
-    settleLocal(
-      (async () => {
-        const res = await fetch(buildApiUrl(path, options?.serverBaseUrl), {
-          method: "GET",
-          cache: "no-store",
-          headers: withTeacherHeaders(undefined, options?.serverBaseUrl),
-        });
-        if (!res.ok) {
-          throw new LmsApiError(
-            res.status,
-            await parseErrorDetail(res, `Failed to load attendance (HTTP ${res.status})`)
-          );
-        }
-        return (await res.json()) as AttendanceResponse;
-      })()
-    ),
-    pullCloudAttendance(classId),
-  ]);
-  if (!localRes.ok) {
-    if (remote !== null) return remote;
-    throw localRes.error;
-  }
-  const local = localRes.value;
-  if (!remote) return local;
-
-  const logs = mergeById(local.logs || [], remote.logs || []);
-  const sessionMap = new Map<string, AttendanceSession>();
-  for (const s of remote.sessions || []) {
-    sessionMap.set(s.session_id, { ...s });
-  }
-  for (const s of local.sessions || []) {
-    const prev = sessionMap.get(s.session_id);
-    if (!prev) {
-      sessionMap.set(s.session_id, { ...s });
-    } else {
-      sessionMap.set(s.session_id, {
-        ...prev,
-        ...s,
-        student_count: Math.max(prev.student_count || 0, s.student_count || 0),
-      });
-    }
-  }
-  const countBySession = new Map<string, number>();
-  const uniqueStudents = new Set<string>();
-  let totalDur = 0;
-  for (const log of logs) {
-    if (log.student_id) uniqueStudents.add(log.student_id);
-    totalDur += typeof log.duration_sec === "number" ? log.duration_sec : 0;
-    const sk = log.session_id || log.room_code || "default";
-    countBySession.set(sk, (countBySession.get(sk) || 0) + 1);
-    if (!sessionMap.has(sk)) {
-      sessionMap.set(sk, {
-        session_id: sk,
-        room_code: log.room_code || "",
-        started_at: log.joined_at,
-        student_count: 1,
-      });
-    }
-  }
-  for (const [sk, count] of countBySession.entries()) {
-    const sess = sessionMap.get(sk);
-    if (sess) sess.student_count = Math.max(sess.student_count || 0, count);
-  }
-  const sessions = Array.from(sessionMap.values());
-
-  return {
-    ...local,
-    logs,
-    sessions,
-    summary: {
-      total_sessions: sessions.length,
-      unique_students: uniqueStudents.size,
-      avg_duration_sec: logs.length > 0 ? Math.round(totalDur / logs.length) : 0,
-    },
-  };
-}
-
-export async function updateAttendanceStatus(
-  attendanceId: string,
-  status: AttendanceStatus,
-  serverBaseUrl?: string | null
-): Promise<AttendanceLog> {
-  const res = await fetch(
-    buildApiUrl(`/api/v1/attendance/${encodeURIComponent(attendanceId)}`, serverBaseUrl),
-    {
-      method: "PATCH",
-      headers: withTeacherHeaders({ "Content-Type": "application/json" }, serverBaseUrl),
-      body: JSON.stringify({ status }),
-    }
-  );
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to update attendance (HTTP ${res.status})`)
-    );
-  }
-  const updated = (await res.json()) as AttendanceLog;
-  enqueueCloudSync("upsert_attendance", {
-    id: updated.id,
-    status: updated.status,
-  });
-  return updated;
-}
-
-export function getAttendanceCsvUrl(classId: string, serverBaseUrl?: string | null): string {
-  const url = buildApiUrl(
-    `/api/v1/classes/${encodeURIComponent(classId)}/attendance.csv`,
-    serverBaseUrl
-  );
-  if (teacherApiToken && !normalizeServerBaseUrl(serverBaseUrl)) {
-    return appendQueryParam(url, "teacher_token", teacherApiToken);
-  }
-  return url;
-}
-
 export async function createClassDoubt(
   classId: string,
   payload: CreateDoubtPayload,
@@ -2380,140 +2198,6 @@ export function resolveDoubtAudioUrl(
     return appendQueryParam(resolved, "teacher_token", teacherApiToken);
   }
   return resolved;
-}
-
-export function getStudyNoteExportUrl(noteId: string, serverBaseUrl?: string | null): string {
-  const url = buildApiUrl(
-    `/api/v1/study-notes/${encodeURIComponent(noteId)}/export.md`,
-    serverBaseUrl
-  );
-  if (teacherApiToken && !normalizeServerBaseUrl(serverBaseUrl)) {
-    return appendQueryParam(url, "teacher_token", teacherApiToken);
-  }
-  return url;
-}
-
-export async function generateStudyNote(
-  payload: GenerateStudyNotePayload,
-  serverBaseUrl?: string | null
-): Promise<StudyNoteRecord> {
-  const endpoint = buildApiUrl("/api/v1/study-notes/generate", serverBaseUrl);
-  let res: Response;
-  if (payload.audio) {
-    const fd = new FormData();
-    if (payload.class_id) fd.append("class_id", payload.class_id);
-    if (payload.session_id) fd.append("session_id", payload.session_id);
-    if (payload.doc_id) fd.append("doc_id", payload.doc_id);
-    if (payload.doc_title) fd.append("doc_title", payload.doc_title);
-    if (payload.page_number !== null && payload.page_number !== undefined) {
-      fd.append("page_number", String(payload.page_number));
-    }
-    if (payload.block_id) fd.append("block_id", payload.block_id);
-    if (payload.section_title) fd.append("section_title", payload.section_title);
-    if (payload.textbook_context) fd.append("textbook_context", payload.textbook_context);
-    if (payload.transcript_text) fd.append("transcript_text", payload.transcript_text);
-    fd.append("lang", payload.lang || "en");
-    fd.append("audio", payload.audio, payload.audioFilename || "lecture-chunk.webm");
-    res = await fetch(endpoint, { method: "POST", body: fd });
-  } else {
-    res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        class_id: payload.class_id ?? null,
-        session_id: payload.session_id ?? null,
-        doc_id: payload.doc_id ?? null,
-        doc_title: payload.doc_title ?? null,
-        page_number: payload.page_number ?? null,
-        block_id: payload.block_id ?? null,
-        section_title: payload.section_title ?? null,
-        textbook_context: payload.textbook_context ?? "",
-        transcript_text: payload.transcript_text ?? "",
-        lang: payload.lang || "en",
-      }),
-    });
-  }
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to generate study note (HTTP ${res.status})`)
-    );
-  }
-  const note = (await res.json()) as StudyNoteRecord;
-  enqueueCloudSync("upsert_study_note", {
-    id: note.id,
-    class_id: note.class_id ?? null,
-    session_id: note.session_id ?? null,
-    doc_id: note.doc_id ?? null,
-    doc_title: note.doc_title ?? null,
-    page_number: note.page_number ?? null,
-    block_id: note.block_id ?? null,
-    section_title: note.section_title ?? null,
-    transcript_text: note.transcript_text || "",
-    summary_md: note.summary_md || "",
-    key_points_json: note.key_points || [],
-    created_at: note.created_at,
-  });
-  return note;
-}
-
-export async function listStudyNotes(
-  options?: { docId?: string | null; classId?: string | null; sessionId?: string | null; serverBaseUrl?: string | null }
-): Promise<StudyNoteRecord[]> {
-  const params = new URLSearchParams();
-  if (options?.docId) params.set("doc_id", options.docId);
-  if (options?.classId) params.set("class_id", options.classId);
-  if (options?.sessionId) params.set("session_id", options.sessionId);
-  const qs = params.toString();
-  const [localRes, remote] = await Promise.all([
-    settleLocal(
-      (async () => {
-        const res = await fetch(
-          buildApiUrl(`/api/v1/study-notes${qs ? `?${qs}` : ""}`, options?.serverBaseUrl),
-          { method: "GET", cache: "no-store" }
-        );
-        if (!res.ok) {
-          throw new LmsApiError(
-            res.status,
-            await parseErrorDetail(res, `Failed to load study notes (HTTP ${res.status})`)
-          );
-        }
-        const data = (await res.json()) as { notes?: StudyNoteRecord[] };
-        return Array.isArray(data.notes) ? data.notes : [];
-      })()
-    ),
-    pullCloudStudyNotes({
-      docId: options?.docId,
-      classId: options?.classId,
-      sessionId: options?.sessionId,
-    }),
-  ]);
-  if (!localRes.ok) {
-    if (remote !== null) return remote;
-    throw localRes.error;
-  }
-  return remote ? mergeById(localRes.value, remote) : localRes.value;
-}
-
-export async function deleteStudyNote(
-  noteId: string,
-  serverBaseUrl?: string | null
-): Promise<{ deleted: boolean; id: string }> {
-  const res = await fetch(buildApiUrl(`/api/v1/study-notes/${encodeURIComponent(noteId)}`, serverBaseUrl), {
-    method: "DELETE",
-    headers: withTeacherHeaders(undefined, serverBaseUrl),
-  });
-  if (!res.ok) {
-    throw new LmsApiError(
-      res.status,
-      await parseErrorDetail(res, `Failed to delete study note (HTTP ${res.status})`)
-    );
-  }
-  const deleted = (await res.json()) as { deleted: boolean; id: string };
-  if (deleted.deleted) {
-    enqueueCloudSync("delete_study_note", { id: noteId });
-  }
-  return deleted;
 }
 
 export async function submitAudioDoubt(

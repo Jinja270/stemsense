@@ -10,31 +10,23 @@ import {
   Headphones,
   Inbox,
   Plus,
-  Radio,
   Trash2,
   Users,
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
-import { AttendancePanel } from "@/components/classroom/AttendancePanel";
 import { CloudAuthButton } from "@/components/classroom/CloudAuthModal";
 import {
   type CloudUserProfile,
-  publishClassLiveState,
   syncAllTeacherLocalDataToCloud,
 } from "@/lib/cloudSync";
 import { getSupabaseClient } from "@/lib/supabaseClient";
 import { CustomQuizBuilder } from "@/components/classroom/CustomQuizBuilder";
 import { GradebookPanel } from "@/components/classroom/GradebookPanel";
-import {
-  StartClassModal,
-  type StartClassSelection,
-} from "@/components/classroom/StartClassModal";
 import { TeacherDoubtInbox } from "@/components/classroom/TeacherDoubtInbox";
 import {
   type ClassRecord,
-  type CustomQuizRecord,
   LmsApiError,
   type RosterEntryInput,
   type RosterStudent,
@@ -49,8 +41,6 @@ import {
 import { type VisionProfileId } from "@/lib/visionProfiles";
 import type { LanguageCode } from "@/types/stemsense";
 
-export type { StartClassSelection };
-
 type TeacherTab = "classes" | "assignments" | "gradebook" | "doubts";
 
 const QUICK_VISION_OPTIONS: Array<{ id: VisionProfileId; labelEn: string; labelHi: string }> = [
@@ -64,33 +54,22 @@ interface TeacherDashboardProps {
   lang: LanguageCode;
   activeVisionProfile: VisionProfileId;
   screenReaderMode: boolean;
-  lanIp?: string | null;
-  activeRoomCode?: string | null;
   onChangeLang: (lang: LanguageCode) => void;
   onSelectVisionProfile: (id: VisionProfileId) => void;
   onToggleScreenReaderMode: () => void;
-  onLaunchLiveClass: (cls: ClassRecord, selection?: StartClassSelection) => Promise<void>;
-  onReturnToLiveClass?: () => void;
   onOpenLibrary?: () => void;
-  onPushQuizLive?: (quiz: CustomQuizRecord, cls: ClassRecord) => Promise<void>;
 }
 
 export function TeacherDashboard({
   lang,
   activeVisionProfile,
   screenReaderMode,
-  lanIp,
-  activeRoomCode,
   onChangeLang,
   onSelectVisionProfile,
   onToggleScreenReaderMode,
-  onLaunchLiveClass,
-  onReturnToLiveClass,
-  onPushQuizLive,
 }: TeacherDashboardProps) {
   const isHi = lang === "hi";
   const [activeTab, setActiveTab] = useState<TeacherTab>("classes");
-  const [gradebookSubTab, setGradebookSubTab] = useState<"grades" | "attendance">("grades");
   const [classes, setClasses] = useState<ClassRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -103,8 +82,6 @@ export function TeacherDashboard({
   const [subject, setSubject] = useState("Physics");
   const [teacherName, setTeacherName] = useState("");
   const [creating, setCreating] = useState(false);
-  const [launchingId, setLaunchingId] = useState<string | null>(null);
-  const [startClassTarget, setStartClassTarget] = useState<ClassRecord | null>(null);
 
   // Roster drawer & Google Classroom-style enrollment management
   const [rosterClass, setRosterClass] = useState<ClassRecord | null>(null);
@@ -126,36 +103,7 @@ export function TeacherDashboard({
     if (!silent) setErrorMsg(null);
     try {
       const items = await listClasses();
-      const stale = items.filter(
-        (c) => Boolean(c.active_room_code) && c.active_room_code !== activeRoomCode
-      );
-      if (stale.length > 0) {
-        const deadIds = new Set<string>();
-        await Promise.all(
-          stale.map(async (c) => {
-            const code = c.active_room_code;
-            if (!code) return;
-            try {
-              const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`, {
-                cache: "no-store",
-              });
-              if (res.status === 404) {
-                deadIds.add(c.id);
-                void publishClassLiveState(c.id, null, null);
-              }
-            } catch {
-              // Keep existing value if backend is momentarily unreachable.
-            }
-          })
-        );
-        setClasses(
-          deadIds.size > 0
-            ? items.map((c) => (deadIds.has(c.id) ? { ...c, active_room_code: null } : c))
-            : items
-        );
-      } else {
-        setClasses(items);
-      }
+      setClasses(items);
     } catch (err) {
       if (!silent) {
         const msg =
@@ -169,7 +117,7 @@ export function TeacherDashboard({
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [activeRoomCode, isHi]);
+  }, [isHi]);
 
   useEffect(() => {
     void loadClasses();
@@ -418,25 +366,6 @@ export function TeacherDashboard({
     }
   };
 
-  const handleConfirmStartClass = async (cls: ClassRecord, selection: StartClassSelection) => {
-    setLaunchingId(cls.id);
-    setErrorMsg(null);
-    try {
-      await onLaunchLiveClass(cls, selection);
-      setStartClassTarget(null);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : isHi
-            ? "लाइव कक्षा शुरू नहीं हो सकी।"
-            : "Could not launch live class."
-      );
-    } finally {
-      setLaunchingId(null);
-    }
-  };
-
   const totalStudents = classes.reduce((sum, c) => sum + (c.enrolled_count || 0), 0);
   const totalAssignments = classes.reduce((sum, c) => sum + (c.assignments_count || 0), 0);
   const totalQuizzes = classes.reduce((sum, c) => sum + (c.quizzes_count || 0), 0);
@@ -459,8 +388,8 @@ export function TeacherDashboard({
     },
     {
       id: "gradebook",
-      labelEn: "Gradebook & Attendance",
-      labelHi: "ग्रेडबुक व उपस्थिति",
+      labelEn: "Gradebook",
+      labelHi: "ग्रेडबुक",
       icon: GraduationCap,
       badge: totalStudents,
     },
@@ -581,22 +510,6 @@ export function TeacherDashboard({
                 {isHi ? "शिक्षक कंसोल" : "Teacher Console"}
               </p>
             </div>
-            {lanIp && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 lms-pill px-2.5 py-1 text-[11px] font-bold mono-data bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                <Radio className="w-3 h-3 text-[var(--accent)]" aria-hidden="true" />
-                <span>LAN: {lanIp}</span>
-              </span>
-            )}
-            {activeRoomCode && onReturnToLiveClass && (
-              <button
-                type="button"
-                onClick={onReturnToLiveClass}
-                className="min-h-9 px-3 py-1 lms-pill text-xs font-bold mono-data bg-[var(--accent)] text-[var(--accent-ink)] inline-flex items-center gap-1.5 hover:opacity-90"
-              >
-                <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{isHi ? `रूम ${activeRoomCode} पर लौटें` : `Return to Room ${activeRoomCode}`}</span>
-              </button>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -736,8 +649,8 @@ export function TeacherDashboard({
                   </h2>
                   <p className="text-sm text-[var(--ink-secondary)]">
                     {isHi
-                      ? "कक्षा बनाएँ, 6-अक्षर कोड साझा करें और लाइव पाठ शुरू करें।"
-                      : "Create classes, share 6-character join codes, and launch live lessons."}
+                      ? "कक्षा बनाएँ, 6-अक्षर कोड साझा करें और असाइनमेंट प्रबंधित करें।"
+                      : "Create classes, share 6-character join codes, and manage assignments."}
                   </p>
                 </div>
 
@@ -848,8 +761,8 @@ export function TeacherDashboard({
                   </h3>
                   <p className="text-sm text-[var(--ink-secondary)] max-w-md mx-auto">
                     {isHi
-                      ? "अपनी पहली कक्षा बनाएँ ताकि आपको 6-अक्षर का जॉइन कोड और लाइव रूम मिल सके।"
-                      : "Create your first class to get a 6-character join code and link live classroom sessions."}
+                      ? "छात्रों के लिए 6-अक्षर का जॉइन कोड पाने के लिए अपनी पहली कक्षा बनाएँ।"
+                      : "Create your first class to get a 6-character join code for your students."}
                   </p>
                   <button
                     type="button"
@@ -862,135 +775,80 @@ export function TeacherDashboard({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {classes.map((cls) => {
-                    const isLive = Boolean(
-                      cls.active_room_code || (activeRoomCode && cls.active_room_code === activeRoomCode)
-                    );
-                    return (
-                      <article
-                        key={cls.id}
-                        className="lms-card bg-[var(--bg-surface)] p-5 flex flex-col justify-between gap-4"
-                      >
-                        <div className="space-y-3">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <h3 className="text-lg font-bold tracking-tight truncate">
-                                {cls.name}
-                              </h3>
-                              <p className="text-xs text-[var(--ink-secondary)]">
-                                {cls.subject}
-                                {cls.teacher_name ? ` · ${cls.teacher_name}` : ""}
-                              </p>
-                            </div>
-                            {isLive && (
-                              <span className="inline-flex items-center gap-1.5 lms-pill px-2.5 py-0.5 text-[11px] font-extrabold mono-data border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] shrink-0 max-w-full">
-                                <span
-                                  aria-hidden="true"
-                                  className="inline-block h-2 w-2 rounded-full bg-current motion-safe:animate-pulse shrink-0"
-                                />
-                                <span className="truncate">
-                                  {cls.active_room_code
-                                    ? isHi
-                                      ? `LIVE · रूम ${cls.active_room_code}`
-                                      : `LIVE · Room ${cls.active_room_code}`
-                                    : isHi
-                                      ? "लाइव"
-                                      : "Live"}
-                                </span>
-                              </span>
+                  {classes.map((cls) => (
+                    <article
+                      key={cls.id}
+                      className="lms-card bg-[var(--bg-surface)] p-5 flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h3 className="text-lg font-bold tracking-tight truncate">
+                              {cls.name}
+                            </h3>
+                            <p className="text-xs text-[var(--ink-secondary)]">
+                              {cls.subject}
+                              {cls.teacher_name ? ` · ${cls.teacher_name}` : ""}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 lms-surface bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                          <div>
+                            <span className="block text-[10px] font-bold mono-data uppercase text-[var(--ink-secondary)]">
+                              {isHi ? "कक्षा कोड" : "Class Code"}
+                            </span>
+                            <span className="text-base font-bold mono-data tracking-widest">
+                              {cls.code}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCode(cls)}
+                            className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1 hover:bg-[var(--accent-soft)]"
+                          >
+                            {copiedId === cls.id ? (
+                              <Check className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                             )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 lms-surface bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                            <div>
-                              <span className="block text-[10px] font-bold mono-data uppercase text-[var(--ink-secondary)]">
-                                {isHi ? "कक्षा कोड" : "Class Code"}
-                              </span>
-                              <span className="text-base font-bold mono-data tracking-widest">
-                                {cls.code}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyCode(cls)}
-                              className="min-h-8 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1 hover:bg-[var(--accent-soft)]"
-                            >
-                              {copiedId === cls.id ? (
-                                <Check className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                              )}
-                              <span>{copiedId === cls.id ? (isHi ? "कॉपी हुआ" : "Copied") : isHi ? "कॉपी" : "Copy Code"}</span>
-                            </button>
-                          </div>
-
-                          <div className="flex flex-wrap gap-3 text-xs font-semibold text-[var(--ink-secondary)] mono-data">
-                            <span>
-                              {cls.enrolled_count} {isHi ? "छात्र" : "students"}
-                            </span>
-                            <span>
-                              {cls.assignments_count + cls.quizzes_count} {isHi ? "कार्य/क्विज़" : "tasks"}
-                            </span>
-                            <span>
-                              {cls.open_doubts_count} {isHi ? "खुले प्रश्न" : "open doubts"}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          {activeRoomCode && cls.active_room_code === activeRoomCode && onReturnToLiveClass ? (
-                            <button
-                              type="button"
-                              onClick={onReturnToLiveClass}
-                              className="flex-1 min-w-[140px] min-h-9 px-3 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-90"
-                            >
-                              <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              <span>
-                                {isHi
-                                  ? `लाइव कक्षा पर लौटें (${activeRoomCode})`
-                                  : `Return to Live Class (${activeRoomCode})`}
-                              </span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={launchingId === cls.id}
-                              onClick={() => setStartClassTarget(cls)}
-                              className="flex-1 min-w-[140px] min-h-9 px-3 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                            >
-                              <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              <span>
-                                {launchingId === cls.id
-                                  ? isHi
-                                    ? "शुरू हो रहा..."
-                                    : "Launching..."
-                                  : isHi
-                                    ? "लाइव कक्षा शुरू करें"
-                                    : "Launch Live Class"}
-                              </span>
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => void handleViewRoster(cls)}
-                            className="min-h-9 px-3 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-bold hover:bg-[var(--accent-soft)]"
-                          >
-                            {isHi ? "छात्र सूची" : "View Roster"}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteClass(cls)}
-                            aria-label={isHi ? `${cls.name} हटाएँ` : `Delete ${cls.name}`}
-                            className="min-h-9 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--danger-ink)] hover:bg-[var(--danger-bg)]"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{copiedId === cls.id ? (isHi ? "कॉपी हुआ" : "Copied") : isHi ? "कॉपी" : "Copy Code"}</span>
                           </button>
                         </div>
-                      </article>
-                    );
-                  })}
+
+                        <div className="flex flex-wrap gap-3 text-xs font-semibold text-[var(--ink-secondary)] mono-data">
+                          <span>
+                            {cls.enrolled_count} {isHi ? "छात्र" : "students"}
+                          </span>
+                          <span>
+                            {cls.assignments_count + cls.quizzes_count} {isHi ? "कार्य/क्विज़" : "tasks"}
+                          </span>
+                          <span>
+                            {cls.open_doubts_count} {isHi ? "खुले प्रश्न" : "open doubts"}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleViewRoster(cls)}
+                          className="flex-1 min-w-[140px] min-h-9 px-3 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-bold hover:bg-[var(--accent-soft)]"
+                        >
+                          {isHi ? "छात्र सूची" : "View Roster"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteClass(cls)}
+                          aria-label={isHi ? `${cls.name} हटाएँ` : `Delete ${cls.name}`}
+                          className="min-h-9 px-2.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--danger-ink)] hover:bg-[var(--danger-bg)]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </article>
+                  ))}
                 </div>
               )}
 
@@ -1171,7 +1029,6 @@ export function TeacherDashboard({
                             <th className="py-2 pr-3 font-bold">{isHi ? "छात्र का नाम" : "Student Name"}</th>
                             <th className="py-2 pr-3 font-bold">{isHi ? "ईमेल" : "Email"}</th>
                             <th className="py-2 pr-3 font-bold">{isHi ? "स्थिति" : "Status"}</th>
-                            <th className="py-2 pr-3 font-bold">{isHi ? "उपस्थिति" : "Attendance"}</th>
                             <th className="py-2 pr-3 font-bold">{isHi ? "जमा कार्य" : "Submissions"}</th>
                             <th className="py-2 text-right font-bold">{isHi ? "कार्रवाई" : "Action"}</th>
                           </tr>
@@ -1220,7 +1077,6 @@ export function TeacherDashboard({
                                     </span>
                                   </span>
                                 </td>
-                                <td className="py-2.5 pr-3 mono-data">{stu.attendance_count}</td>
                                 <td className="py-2.5 pr-3 mono-data">{stu.submission_count}</td>
                                 <td className="py-2.5 text-right whitespace-nowrap">
                                   {isConfirming ? (
@@ -1310,50 +1166,11 @@ export function TeacherDashboard({
               lang={lang}
               classes={classes}
               onCountsChanged={() => void loadClasses()}
-              onPushQuizLive={onPushQuizLive}
             />
           )}
 
           {activeTab === "gradebook" && (
-            <div className="space-y-4">
-              <div
-                role="tablist"
-                aria-label={isHi ? "ग्रेडबुक अनुभाग" : "Gradebook sections"}
-                className="inline-flex lms-control overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 gap-0.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={gradebookSubTab === "grades"}
-                  onClick={() => setGradebookSubTab("grades")}
-                  className={`min-h-8 px-3.5 lms-control text-xs font-bold ${
-                    gradebookSubTab === "grades"
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                      : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                  }`}
-                >
-                  {isHi ? "ग्रेड" : "Grades"}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={gradebookSubTab === "attendance"}
-                  onClick={() => setGradebookSubTab("attendance")}
-                  className={`min-h-8 px-3.5 lms-control text-xs font-bold ${
-                    gradebookSubTab === "attendance"
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                      : "text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                  }`}
-                >
-                  {isHi ? "उपस्थिति" : "Attendance"}
-                </button>
-              </div>
-              {gradebookSubTab === "grades" ? (
-                <GradebookPanel lang={lang} classes={classes} />
-              ) : (
-                <AttendancePanel lang={lang} classes={classes} />
-              )}
-            </div>
+            <GradebookPanel lang={lang} classes={classes} />
           )}
 
           {activeTab === "doubts" && (
@@ -1365,17 +1182,6 @@ export function TeacherDashboard({
           )}
         </main>
       </div>
-
-      <StartClassModal
-        open={Boolean(startClassTarget)}
-        lang={lang}
-        classRecord={startClassTarget}
-        launching={Boolean(startClassTarget && launchingId === startClassTarget.id)}
-        onClose={() => {
-          if (!launchingId) setStartClassTarget(null);
-        }}
-        onStartClass={handleConfirmStartClass}
-      />
     </div>
   );
 }

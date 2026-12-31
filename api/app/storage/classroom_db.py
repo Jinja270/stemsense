@@ -401,18 +401,6 @@ def list_student_enrolled_classes(
         return [_class_with_counts_row(conn, row) for row in rows]
 
 
-def clear_all_active_rooms(db_path: Path | None = None) -> int:
-    """Clear stale active_room_code pointers left over from prior server processes."""
-    init_classroom_db(db_path)
-    now = _utc_now_iso()
-    with _classroom_conn(db_path) as conn:
-        cursor = conn.execute(
-            "UPDATE classes SET active_room_code = NULL, updated_at = ? WHERE active_room_code IS NOT NULL",
-            (now,),
-        )
-        return int(cursor.rowcount)
-
-
 def list_classes(db_path: Path | None = None) -> list[dict[str, Any]]:
     """Return all classes ordered by creation time descending, with aggregate counts."""
     init_classroom_db(db_path)
@@ -819,24 +807,6 @@ def delete_class(class_id: str, db_path: Path | None = None) -> bool:
     init_classroom_db(db_path)
     with _classroom_conn(db_path) as conn:
         cursor = conn.execute("DELETE FROM classes WHERE id = ?", (class_id,))
-        return cursor.rowcount > 0
-
-
-def set_class_active_room(
-    class_id: str | None,
-    room_code: str | None,
-    db_path: Path | None = None,
-) -> bool:
-    """Link or clear the active ephemeral live room code on a class row."""
-    if not class_id:
-        return False
-    init_classroom_db(db_path)
-    now = _utc_now_iso()
-    with _classroom_conn(db_path) as conn:
-        cursor = conn.execute(
-            "UPDATE classes SET active_room_code = ?, updated_at = ? WHERE id = ?",
-            (room_code, now, class_id),
-        )
         return cursor.rowcount > 0
 
 
@@ -1805,27 +1775,11 @@ def grade_assignment_submission(
 
 
 # ---------------------------------------------------------------------------
-# Phase 3: Attendance Logs & Live/Async Doubts
+# Phase 3: Doubts
 # ---------------------------------------------------------------------------
 
-VALID_ATTENDANCE_STATUSES = {"present", "late", "excused", "absent"}
 VALID_DOUBT_MODES = {"live", "async"}
 VALID_DOUBT_STATUSES = {"open", "answered"}
-
-
-def _serialize_attendance_row(row: sqlite3.Row) -> dict[str, Any]:
-    return {
-        "id": row["id"],
-        "class_id": row["class_id"],
-        "session_id": row["session_id"],
-        "room_code": row["room_code"],
-        "student_id": row["student_id"],
-        "student_name": row["student_name"],
-        "joined_at": row["joined_at"],
-        "left_at": row["left_at"],
-        "duration_sec": int(row["duration_sec"] or 0),
-        "status": row["status"] or "present",
-    }
 
 
 def _serialize_doubt_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -1857,175 +1811,6 @@ def _serialize_doubt_row(row: sqlite3.Row) -> dict[str, Any]:
     if "class_name" in keys and row["class_name"] is not None:
         data["class_name"] = row["class_name"]
     return data
-
-
-def record_attendance_join(
-    *,
-    class_id: str,
-    session_id: str,
-    room_code: str,
-    student_id: str,
-    student_name: str,
-    db_path: Path | None = None,
-) -> str | None:
-    """Insert a live attendance join row and return attendance_id (None if class missing)."""
-    init_classroom_db(db_path)
-    attendance_id = uuid.uuid4().hex
-    now = _utc_now_iso()
-    with _classroom_conn(db_path) as conn:
-        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
-        if cls_row is None:
-            return None
-        conn.execute(
-            """
-            INSERT INTO attendance_logs (
-                id, class_id, session_id, room_code, student_id, student_name,
-                joined_at, left_at, duration_sec, status
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, 'present')
-            """,
-            (attendance_id, class_id, session_id, room_code, student_id, student_name, now),
-        )
-    return attendance_id
-
-
-def record_attendance_leave(
-    attendance_id: str | None,
-    db_path: Path | None = None,
-) -> dict[str, Any] | None:
-    """Set left_at and compute non-negative duration_sec from joined_at."""
-    if not attendance_id:
-        return None
-    init_classroom_db(db_path)
-    now_dt = datetime.now(timezone.utc)
-    now_iso = now_dt.isoformat()
-    with _classroom_conn(db_path) as conn:
-        existing = conn.execute(
-            "SELECT * FROM attendance_logs WHERE id = ?",
-            (attendance_id,),
-        ).fetchone()
-        if existing is None:
-            return None
-        duration_sec = 0
-        joined_raw = existing["joined_at"]
-        if isinstance(joined_raw, str) and joined_raw:
-            try:
-                joined_dt = datetime.fromisoformat(joined_raw.replace("Z", "+00:00"))
-                if joined_dt.tzinfo is None:
-                    joined_dt = joined_dt.replace(tzinfo=timezone.utc)
-                duration_sec = max(0, int((now_dt - joined_dt).total_seconds()))
-            except ValueError:
-                duration_sec = 0
-        conn.execute(
-            "UPDATE attendance_logs SET left_at = ?, duration_sec = ? WHERE id = ?",
-            (now_iso, duration_sec, attendance_id),
-        )
-        row = conn.execute(
-            "SELECT * FROM attendance_logs WHERE id = ?",
-            (attendance_id,),
-        ).fetchone()
-        return _serialize_attendance_row(row)
-
-
-def update_attendance_status(
-    attendance_id: str,
-    status_value: str,
-    db_path: Path | None = None,
-) -> dict[str, Any] | None:
-    """Update an attendance row's status (present/late/excused/absent)."""
-    if status_value not in VALID_ATTENDANCE_STATUSES:
-        raise ValueError(f"Invalid attendance status: {status_value}")
-    init_classroom_db(db_path)
-    with _classroom_conn(db_path) as conn:
-        existing = conn.execute(
-            "SELECT id FROM attendance_logs WHERE id = ?",
-            (attendance_id,),
-        ).fetchone()
-        if existing is None:
-            return None
-        conn.execute(
-            "UPDATE attendance_logs SET status = ? WHERE id = ?",
-            (status_value, attendance_id),
-        )
-        row = conn.execute(
-            "SELECT * FROM attendance_logs WHERE id = ?",
-            (attendance_id,),
-        ).fetchone()
-        return _serialize_attendance_row(row)
-
-
-def list_class_attendance(
-    class_id: str,
-    *,
-    session_id: str | None = None,
-    db_path: Path | None = None,
-) -> dict[str, Any] | None:
-    """Return sessions, attendance logs, and summary KPIs for a class."""
-    init_classroom_db(db_path)
-    with _classroom_conn(db_path) as conn:
-        cls_row = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
-        if cls_row is None:
-            return None
-
-        all_rows = conn.execute(
-            "SELECT * FROM attendance_logs WHERE class_id = ? ORDER BY joined_at DESC",
-            (class_id,),
-        ).fetchall()
-
-        sessions_map: dict[str, dict[str, Any]] = {}
-        for r in all_rows:
-            sess = r["session_id"] or r["room_code"] or "unknown"
-            bucket = sessions_map.get(sess)
-            if bucket is None:
-                bucket = {
-                    "session_id": sess,
-                    "room_code": r["room_code"],
-                    "started_at": r["joined_at"],
-                    "student_ids": set(),
-                }
-                sessions_map[sess] = bucket
-            else:
-                if r["joined_at"] and (not bucket["started_at"] or r["joined_at"] < bucket["started_at"]):
-                    bucket["started_at"] = r["joined_at"]
-            bucket["student_ids"].add(r["student_id"])
-
-        sessions = [
-            {
-                "session_id": s["session_id"],
-                "room_code": s["room_code"],
-                "started_at": s["started_at"],
-                "student_count": len(s["student_ids"]),
-            }
-            for s in sorted(
-                sessions_map.values(),
-                key=lambda item: item["started_at"] or "",
-                reverse=True,
-            )
-        ]
-
-        filtered_rows = (
-            [r for r in all_rows if r["session_id"] == session_id]
-            if session_id
-            else all_rows
-        )
-        logs = [_serialize_attendance_row(r) for r in filtered_rows]
-        unique_students = len({log["student_id"] for log in logs})
-        avg_duration_sec = (
-            round(sum(log["duration_sec"] for log in logs) / len(logs))
-            if logs
-            else 0
-        )
-
-        return {
-            "class_id": class_id,
-            "sessions": sessions,
-            "logs": logs,
-            "summary": {
-                "total_sessions": len(sessions),
-                "unique_students": unique_students,
-                "avg_duration_sec": int(avg_duration_sec),
-            },
-        }
 
 
 def create_doubt(
@@ -2298,118 +2083,4 @@ def mark_doubt_synced(doubt_id: str, db_path: Path | None = None) -> bool:
     init_classroom_db(db_path)
     with _classroom_conn(db_path) as conn:
         cursor = conn.execute("UPDATE doubts SET synced = 1 WHERE id = ?", (doubt_id,))
-        return cursor.rowcount > 0
-
-
-def _serialize_study_note_row(row: sqlite3.Row) -> dict[str, Any]:
-    key_points = _safe_load_json(row["key_points_json"], [])
-    if not isinstance(key_points, list):
-        key_points = []
-    return {
-        "id": row["id"],
-        "class_id": row["class_id"],
-        "session_id": row["session_id"],
-        "doc_id": row["doc_id"],
-        "doc_title": row["doc_title"],
-        "page_number": row["page_number"],
-        "block_id": row["block_id"],
-        "section_title": row["section_title"],
-        "transcript_text": row["transcript_text"] or "",
-        "summary_md": row["summary_md"] or "",
-        "key_points": [str(kp) for kp in key_points if str(kp).strip()],
-        "created_at": row["created_at"],
-    }
-
-
-def create_study_note(
-    *,
-    class_id: str | None = None,
-    session_id: str | None = None,
-    doc_id: str | None = None,
-    doc_title: str | None = None,
-    page_number: int | None = None,
-    block_id: str | None = None,
-    section_title: str | None = None,
-    transcript_text: str = "",
-    summary_md: str = "",
-    key_points: list[str] | None = None,
-    db_path: Path | None = None,
-) -> dict[str, Any]:
-    """Persist a generated study note row and return the serialized record."""
-    init_classroom_db(db_path)
-    note_id = uuid.uuid4().hex
-    now = _utc_now_iso()
-    kp_list = [str(k).strip() for k in (key_points or []) if str(k).strip()]
-    with _classroom_conn(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO study_notes (
-                id, class_id, session_id, doc_id, doc_title, page_number,
-                block_id, section_title, transcript_text, summary_md, key_points_json, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                note_id,
-                class_id,
-                session_id,
-                doc_id,
-                doc_title,
-                page_number,
-                block_id,
-                section_title,
-                transcript_text,
-                summary_md,
-                json.dumps(kp_list),
-                now,
-            ),
-        )
-        row = conn.execute("SELECT * FROM study_notes WHERE id = ?", (note_id,)).fetchone()
-        return _serialize_study_note_row(row)
-
-
-def list_study_notes(
-    *,
-    doc_id: str | None = None,
-    class_id: str | None = None,
-    session_id: str | None = None,
-    db_path: Path | None = None,
-) -> list[dict[str, Any]]:
-    """List study notes newest first with optional doc/class/session filters."""
-    init_classroom_db(db_path)
-    clauses: list[str] = []
-    params: list[Any] = []
-    if doc_id:
-        clauses.append("doc_id = ?")
-        params.append(doc_id)
-    if class_id:
-        clauses.append("class_id = ?")
-        params.append(class_id)
-    if session_id:
-        clauses.append("session_id = ?")
-        params.append(session_id)
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    with _classroom_conn(db_path) as conn:
-        rows = conn.execute(
-            f"SELECT * FROM study_notes {where_sql} ORDER BY created_at DESC",
-            tuple(params),
-        ).fetchall()
-        return [_serialize_study_note_row(r) for r in rows]
-
-
-def get_study_note(note_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
-    """Return a single study note by ID, or None if missing."""
-    init_classroom_db(db_path)
-    with _classroom_conn(db_path) as conn:
-        row = conn.execute("SELECT * FROM study_notes WHERE id = ?", (note_id,)).fetchone()
-        if row is None:
-            return None
-        return _serialize_study_note_row(row)
-
-
-def delete_study_note(note_id: str, db_path: Path | None = None) -> bool:
-    """Delete a study note by ID."""
-    init_classroom_db(db_path)
-    with _classroom_conn(db_path) as conn:
-        cursor = conn.execute("DELETE FROM study_notes WHERE id = ?", (note_id,))
         return cursor.rowcount > 0

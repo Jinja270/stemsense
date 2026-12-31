@@ -9,7 +9,9 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
+import socket
 from typing import Any, Literal
 from urllib.parse import urlparse
 import uuid
@@ -27,11 +29,6 @@ from api.app.groq_pool import (
     is_pool_rotation_error,
     mark_key_error,
 )
-from api.app.rooms import (
-    _sanitize_room_text,
-    detect_local_lan_ip,
-    is_lan_hosting_enabled,
-)
 from api.app.storage.classroom_db import (
     _UNSET,
     add_roster_student,
@@ -40,11 +37,9 @@ from api.app.storage.classroom_db import (
     create_class,
     create_custom_quiz,
     create_doubt,
-    create_study_note,
     delete_assignment,
     delete_class,
     delete_custom_quiz,
-    delete_study_note,
     get_class_by_code,
     get_class_gradebook,
     get_class_roster,
@@ -52,7 +47,6 @@ from api.app.storage.classroom_db import (
     get_doubt,
     get_doubt_audio_filename,
     get_local_profile,
-    get_study_note,
     grade_assignment_submission,
     grade_submission,
     init_classroom_db,
@@ -60,7 +54,6 @@ from api.app.storage.classroom_db import (
     list_all_doubts,
     list_assignment_submissions,
     list_class_assignments,
-    list_class_attendance,
     list_class_doubts,
     list_class_quizzes,
     list_class_submissions,
@@ -68,17 +61,91 @@ from api.app.storage.classroom_db import (
     list_student_doubts,
     list_student_enrolled_classes,
     list_student_work,
-    list_study_notes,
     remove_roster_student,
     reply_to_doubt,
     resolve_live_doubt,
     submit_assignment_text,
     submit_quiz_or_assignment,
-    update_attendance_status,
     update_custom_quiz,
     upsert_local_profile,
 )
-from api.app.tutor.companion import generate_study_notes_async
+
+_SCRIPT_STYLE_BLOCK_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?>")
+_CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+LAN_CORS_ORIGIN_REGEX = (
+    r"^http://("
+    r"localhost|"
+    r"127\.0\.0\.1|"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"192\.168\.\d{1,3}\.\d{1,3}|"
+    r"172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"):(?:3000|3001)$"
+)
+
+
+def _sanitize_room_text(value: str) -> str:
+    """Strip HTML/script tags and control characters while keeping plain math text intact."""
+    cleaned = _CTRL_CHAR_RE.sub("", value)
+    cleaned = _SCRIPT_STYLE_BLOCK_RE.sub("", cleaned)
+    cleaned = _HTML_TAG_RE.sub("", cleaned)
+    return cleaned.strip()
+
+
+def is_lan_hosting_enabled() -> bool:
+    """Return True when optional LAN hosting is enabled via STEMSENSE_LAN_HOST."""
+    return os.getenv("STEMSENSE_LAN_HOST", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _is_usable_lan_ipv4(raw_ip: str) -> bool:
+    try:
+        addr = ipaddress.IPv4Address(raw_ip)
+    except ValueError:
+        return False
+    return not (addr.is_loopback or addr.is_unspecified or addr.is_multicast)
+
+
+def detect_local_lan_ip() -> str:
+    """Safely detect the host's local LAN IPv4 address without crashing offline.
+
+    Never sends network packets and always falls back to ``"127.0.0.1"``.
+    """
+    candidates: list[str] = []
+
+    for target in ("10.255.255.255", "192.0.2.1"):
+        sock: socket.socket | None = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(0.2)
+            sock.connect((target, 1))
+            ip = sock.getsockname()[0]
+            if _is_usable_lan_ipv4(ip):
+                candidates.append(ip)
+        except OSError:
+            pass
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if isinstance(ip, str) and _is_usable_lan_ipv4(ip) and ip not in candidates:
+                candidates.append(ip)
+    except OSError:
+        pass
+
+    for ip in candidates:
+        addr = ipaddress.IPv4Address(ip)
+        if addr.is_private and not addr.is_link_local:
+            return ip
+    if candidates:
+        return candidates[0]
+    return "127.0.0.1"
 
 router = APIRouter(prefix="/api/v1", tags=["lms"])
 
@@ -1165,14 +1232,8 @@ def get_student_work_endpoint(
 
 
 # ---------------------------------------------------------------------------
-# Phase 3: Attendance & Live/Async Doubts REST Endpoints
+# Phase 3: Doubts REST Endpoints
 # ---------------------------------------------------------------------------
-
-
-class UpdateAttendanceRequest(BaseModel):
-    """Payload for PATCH /api/v1/attendance/{attendance_id}."""
-
-    status: Literal["present", "late", "excused", "absent"]
 
 
 class CreateDoubtRequest(BaseModel):
@@ -1217,74 +1278,6 @@ class ResolveDoubtRequest(BaseModel):
             return None
         cleaned = _sanitize_room_text(value)
         return cleaned or None
-
-
-@router.get("/classes/{class_id}/attendance", dependencies=[Depends(require_teacher_access)])
-def get_class_attendance_endpoint(
-    class_id: str,
-    session_id: str | None = Query(default=None),
-) -> dict[str, Any]:
-    """Return attendance sessions, logs, and summary KPIs for a class."""
-    data = list_class_attendance(class_id, session_id=session_id)
-    if data is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
-    return data
-
-
-@router.patch("/attendance/{attendance_id}", dependencies=[Depends(require_teacher_access)])
-def update_attendance_endpoint(attendance_id: str, payload: UpdateAttendanceRequest) -> dict[str, Any]:
-    """Manually update an attendance log's status."""
-    updated = update_attendance_status(attendance_id, payload.status)
-    if updated is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attendance log not found.")
-    return updated
-
-
-@router.get("/classes/{class_id}/attendance.csv", dependencies=[Depends(require_teacher_access)])
-def export_class_attendance_csv_endpoint(
-    class_id: str,
-    session_id: str | None = Query(default=None),
-) -> Response:
-    """Export class attendance logs as a formula-safe CSV attachment."""
-    data = list_class_attendance(class_id, session_id=session_id)
-    if data is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class not found.")
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(
-        [
-            "Student Name",
-            "Student ID",
-            "Session ID",
-            "Room Code",
-            "Joined At",
-            "Left At",
-            "Duration (sec)",
-            "Status",
-        ]
-    )
-    for log in data["logs"]:
-        writer.writerow(
-            [
-                _csv_safe_cell(log["student_name"]),
-                _csv_safe_cell(log["student_id"]),
-                _csv_safe_cell(log["session_id"]),
-                _csv_safe_cell(log["room_code"]),
-                _csv_safe_cell(log["joined_at"]),
-                _csv_safe_cell(log["left_at"]),
-                _csv_safe_cell(log["duration_sec"]),
-                _csv_safe_cell(log["status"]),
-            ]
-        )
-
-    return Response(
-        content=output.getvalue(),
-        media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="stemsense-attendance-{class_id[:8]}.csv"'
-        },
-    )
 
 
 @router.post("/classes/{class_id}/doubts", status_code=status.HTTP_201_CREATED)
@@ -1334,7 +1327,7 @@ def resolve_doubt_endpoint(doubt_id: str, payload: ResolveDoubtRequest) -> dict[
 
 
 # ---------------------------------------------------------------------------
-# Phase 4: Study Notes Generator & Bidirectional Audio/Text Doubts
+# Phase 4: Bidirectional Audio/Text Doubts
 # ---------------------------------------------------------------------------
 
 MAX_DOUBT_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB hard cap
@@ -1465,137 +1458,6 @@ def _safe_opt_int(value: Any) -> int | None:
         return parsed if parsed >= 1 else None
     except (TypeError, ValueError):
         return None
-
-
-@router.post("/study-notes/generate", status_code=status.HTTP_201_CREATED)
-async def generate_study_note_endpoint(request: Request) -> dict[str, Any]:
-    """Generate and persist Markdown study notes from JSON or multipart (with optional audio)."""
-    content_type = (request.headers.get("content-type") or "").lower()
-    uploaded_audio: UploadFile | None = None
-
-    if "multipart/form-data" in content_type:
-        form = await request.form()
-        class_id = _safe_opt_str(form.get("class_id"), 128)
-        session_id = _safe_opt_str(form.get("session_id"), 128)
-        doc_id = _safe_opt_str(form.get("doc_id"), 128)
-        doc_title = _safe_opt_str(form.get("doc_title"), 200)
-        page_number = _safe_opt_int(form.get("page_number"))
-        block_id = _safe_opt_str(form.get("block_id"), 128)
-        section_title = _safe_opt_str(form.get("section_title"), 200)
-        textbook_context = _safe_opt_str(form.get("textbook_context"), 6000) or ""
-        transcript_text = _safe_opt_str(form.get("transcript_text"), 6000) or ""
-        lang = _safe_opt_str(form.get("lang"), 16) or "en"
-        raw_audio = form.get("audio")
-        if hasattr(raw_audio, "read") and (
-            bool((getattr(raw_audio, "filename", "") or "").strip())
-            or "audio" in (getattr(raw_audio, "content_type", "") or "").lower()
-        ):
-            uploaded_audio = raw_audio  # type: ignore[assignment]
-    else:
-        try:
-            body = await request.json()
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422), detail="Invalid JSON body.") from exc
-        if not isinstance(body, dict):
-            raise HTTPException(status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422), detail="Body must be a JSON object.")
-        class_id = _safe_opt_str(body.get("class_id"), 128)
-        session_id = _safe_opt_str(body.get("session_id"), 128)
-        doc_id = _safe_opt_str(body.get("doc_id"), 128)
-        doc_title = _safe_opt_str(body.get("doc_title"), 200)
-        page_number = _safe_opt_int(body.get("page_number"))
-        block_id = _safe_opt_str(body.get("block_id"), 128)
-        section_title = _safe_opt_str(body.get("section_title"), 200)
-        textbook_context = _safe_opt_str(body.get("textbook_context"), 6000) or ""
-        transcript_text = _safe_opt_str(body.get("transcript_text"), 6000) or ""
-        lang = _safe_opt_str(body.get("lang"), 16) or "en"
-
-    if uploaded_audio is not None:
-        _, saved_path = await _save_validated_audio(uploaded_audio)
-        try:
-            transcribed = await _transcribe_audio_safe(saved_path, lang=lang)
-            if not transcript_text:
-                transcript_text = transcribed
-            elif transcribed and "offline" not in transcribed.lower():
-                transcript_text = f"{transcript_text}\n{transcribed}"
-        finally:
-            # Study-note audio is transient once transcribed.
-            try:
-                saved_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-    generated = await generate_study_notes_async(
-        section_title=section_title or "",
-        textbook_context=textbook_context,
-        transcript_text=transcript_text,
-        lang=lang,
-    )
-    return create_study_note(
-        class_id=class_id,
-        session_id=session_id,
-        doc_id=doc_id,
-        doc_title=doc_title,
-        page_number=page_number,
-        block_id=block_id,
-        section_title=section_title,
-        transcript_text=transcript_text,
-        summary_md=generated["summary_md"],
-        key_points=generated["key_points"],
-    )
-
-
-@router.get("/study-notes", dependencies=[Depends(require_profile_access)])
-def list_study_notes_endpoint(
-    doc_id: str | None = Query(default=None),
-    class_id: str | None = Query(default=None),
-    session_id: str | None = Query(default=None),
-) -> dict[str, Any]:
-    """List saved study notes filtered optionally by doc_id, class_id, or session_id."""
-    return {
-        "notes": list_study_notes(
-            doc_id=doc_id,
-            class_id=class_id,
-            session_id=session_id,
-        )
-    }
-
-
-@router.get("/study-notes/{note_id}/export.md", dependencies=[Depends(require_profile_access)])
-def export_study_note_md_endpoint(note_id: str) -> Response:
-    """Export a saved study note as a downloadable Markdown file."""
-    note = get_study_note(note_id)
-    if note is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study note not found.")
-
-    lines: list[str] = []
-    if note.get("doc_title"):
-        lines.append(f"# {note['doc_title']}")
-    if note.get("section_title"):
-        lines.append(f"**Section:** {note['section_title']}")
-    if note.get("page_number"):
-        lines.append(f"**Page:** {note['page_number']}")
-    lines.append("")
-    lines.append(note.get("summary_md") or "")
-    if note.get("transcript_text"):
-        lines.append("")
-        lines.append("### Transcript")
-        lines.append(note["transcript_text"])
-
-    return Response(
-        content="\n".join(lines).strip() + "\n",
-        media_type="text/markdown; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="stemsense-note-{note_id[:8]}.md"'
-        },
-    )
-
-
-@router.delete("/study-notes/{note_id}", dependencies=[Depends(require_profile_access)])
-def delete_study_note_endpoint(note_id: str) -> dict[str, Any]:
-    """Delete a saved study note by ID."""
-    if not delete_study_note(note_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study note not found.")
-    return {"deleted": True, "id": note_id}
 
 
 @router.post("/doubts/audio", status_code=status.HTTP_201_CREATED)

@@ -14,7 +14,6 @@ export function registerCloudSyncAlertContext(
 export type CloudSyncOpType =
   | "upsert_class"
   | "delete_class"
-  | "update_class_live_state"
   | "upsert_enrollment"
   | "delete_enrollment"
   | "upsert_quiz"
@@ -25,11 +24,8 @@ export type CloudSyncOpType =
   | "update_submission_grade"
   | "upsert_assignment_submission"
   | "update_assignment_grade"
-  | "upsert_attendance"
   | "upsert_doubt"
-  | "update_doubt_reply"
-  | "upsert_study_note"
-  | "delete_study_note";
+  | "update_doubt_reply";
 
 export interface CloudSyncQueueItem {
   id: string;
@@ -63,8 +59,8 @@ export interface JoinedCloudClass {
   name: string;
   subject: string | null;
   teacher_name: string | null;
-  active_room_code: string | null;
-  live_server_url: string | null;
+  active_room_code?: string | null;
+  live_server_url?: string | null;
 }
 
 const QUEUE_KEY = "stemsense.cloud_sync_queue.v1";
@@ -124,7 +120,7 @@ export function enqueueCloudSync(
     if (targetId) {
       items = items.filter((item) => {
         if (
-          (item.op === "upsert_class" || item.op === "update_class_live_state") &&
+          item.op === "upsert_class" &&
           String(item.payload.id || "") === targetId
         ) {
           return false;
@@ -170,28 +166,6 @@ async function applyQueueItem(
         .from("classes")
         .upsert({ ...item.payload, teacher_id: userId });
       if (error) throw error;
-      break;
-    }
-    case "update_class_live_state": {
-      const id = String(item.payload.id || "");
-      if (!id) return;
-      const patch: Record<string, unknown> = {
-        active_room_code: item.payload.active_room_code ?? null,
-        updated_at: item.payload.updated_at ?? new Date().toISOString(),
-      };
-      if ("live_server_url" in item.payload) {
-        patch.live_server_url = item.payload.live_server_url ?? null;
-      }
-      const { error } = await client.from("classes").update(patch).eq("id", id);
-      if (error) {
-        if ("live_server_url" in patch && /live_server_url/i.test(error.message || "")) {
-          delete patch.live_server_url;
-          const retry = await client.from("classes").update(patch).eq("id", id);
-          if (retry.error) throw retry.error;
-          break;
-        }
-        throw error;
-      }
       break;
     }
     case "delete_class": {
@@ -317,21 +291,6 @@ async function applyQueueItem(
       if (error) throw error;
       break;
     }
-    case "upsert_attendance": {
-      const id = String(item.payload.id || "");
-      const hasFullRow = Boolean(item.payload.class_id && item.payload.student_name);
-      if (id && !hasFullRow) {
-        const { error } = await client
-          .from("attendance_logs")
-          .update({ status: item.payload.status })
-          .eq("id", id);
-        if (error) throw error;
-      } else {
-        const { error } = await client.from("attendance_logs").upsert(item.payload);
-        if (error) throw error;
-      }
-      break;
-    }
     case "upsert_doubt": {
       const { error } = await client
         .from("doubts")
@@ -349,20 +308,6 @@ async function applyQueueItem(
         }
       }
       const { error } = await client.from("doubts").update(patch).eq("id", id);
-      if (error) throw error;
-      break;
-    }
-    case "upsert_study_note": {
-      const { error } = await client
-        .from("study_notes")
-        .upsert({ ...item.payload, owner_id: userId });
-      if (error) throw error;
-      break;
-    }
-    case "delete_study_note": {
-      const id = String(item.payload.id || "");
-      if (!id) return;
-      const { error } = await client.from("study_notes").delete().eq("id", id);
       if (error) throw error;
       break;
     }
@@ -459,58 +404,6 @@ export async function flushCloudSyncQueue(): Promise<{
 }
 
 /**
- * Immediately publish live room state to Supabase `classes` so remote students
- * receive instant Realtime notifications; falls back to the offline queue on failure.
- */
-export async function publishClassLiveState(
-  classId: string,
-  activeRoomCode: string | null,
-  liveServerUrl?: string | null
-): Promise<void> {
-  if (!classId || !isSupabaseConfigured()) return;
-  const updatedAt = new Date().toISOString();
-  const payload: Record<string, unknown> = {
-    id: classId,
-    active_room_code: activeRoomCode,
-    live_server_url: liveServerUrl ?? null,
-    updated_at: updatedAt,
-  };
-
-  const client = getSupabaseClient();
-  const online = typeof navigator === "undefined" || navigator.onLine;
-  if (!client || !online) {
-    enqueueCloudSync("update_class_live_state", payload);
-    return;
-  }
-
-  try {
-    const { data: sessionData } = await client.auth.getSession();
-    if (!sessionData.session?.user?.id) {
-      enqueueCloudSync("update_class_live_state", payload);
-      return;
-    }
-    const patch: Record<string, unknown> = {
-      active_room_code: activeRoomCode,
-      live_server_url: liveServerUrl ?? null,
-      updated_at: updatedAt,
-    };
-    const { error } = await client.from("classes").update(patch).eq("id", classId);
-    if (error) {
-      if (/live_server_url/i.test(error.message || "")) {
-        const retry = await client
-          .from("classes")
-          .update({ active_room_code: activeRoomCode, updated_at: updatedAt })
-          .eq("id", classId);
-        if (!retry.error) return;
-      }
-      enqueueCloudSync("update_class_live_state", payload);
-    }
-  } catch {
-    enqueueCloudSync("update_class_live_state", payload);
-  }
-}
-
-/**
  * Immediately delete a class from Supabase so Realtime notifies enrolled students
  * right away; purges stale queued creates/updates for that classId and falls back
  * to the offline queue on failure.
@@ -521,7 +414,7 @@ export async function deleteClassFromCloud(classId: string): Promise<void> {
   // Purge any stale pending queued ops for this classId so delete always wins.
   const filtered = readQueue().filter((item) => {
     if (
-      (item.op === "upsert_class" || item.op === "update_class_live_state") &&
+      item.op === "upsert_class" &&
       String(item.payload.id || "") === classId
     ) {
       return false;
@@ -681,7 +574,6 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
         name: string;
         subject?: string | null;
         teacher_name?: string | null;
-        active_room_code?: string | null;
         created_at?: string;
         updated_at?: string;
       }>;
@@ -697,7 +589,6 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
       name: c.name,
       subject: c.subject ?? null,
       teacher_name: c.teacher_name ?? null,
-      active_room_code: c.active_room_code ?? null,
       created_at: c.created_at || nowIso,
       updated_at: c.updated_at || nowIso,
     }));
@@ -709,7 +600,7 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
 
     const classIds = classes.map((c) => c.id);
 
-    // 2. Fetch all rosters, quizzes, assignments, attendance, and existing cloud enrollments in parallel.
+    // 2. Fetch all rosters, quizzes, assignments, and existing cloud enrollments in parallel.
     const [existingEnrRes, perClassData] = await Promise.all([
       client
         .from("enrollments")
@@ -717,7 +608,7 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
         .in("class_id", classIds),
       Promise.all(
         classes.map(async (c) => {
-          const [rResp, qResp, aResp, attResp] = await Promise.all([
+          const [rResp, qResp, aResp] = await Promise.all([
             fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/roster`, {
               cache: "no-store",
               headers: teacherHeaders,
@@ -727,10 +618,6 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
               headers: teacherHeaders,
             }).catch(() => null),
             fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/assignments`, {
-              cache: "no-store",
-              headers: teacherHeaders,
-            }).catch(() => null),
-            fetch(`/api/v1/classes/${encodeURIComponent(c.id)}/attendance`, {
               cache: "no-store",
               headers: teacherHeaders,
             }).catch(() => null),
@@ -774,61 +661,29 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
                 }>;
               })
             : null;
-          const attData = attResp?.ok
-            ? ((await attResp.json()) as {
-                logs?: Array<{
-                  id: string;
-                  class_id?: string;
-                  session_id?: string;
-                  room_code?: string;
-                  student_id?: string;
-                  student_name?: string;
-                  joined_at?: string;
-                  left_at?: string | null;
-                  duration_sec?: number | null;
-                  status?: string;
-                }>;
-              })
-            : null;
           return {
             classId: c.id,
             students: rData?.students || [],
             quizzes: qData?.quizzes || [],
             assignments: aData?.assignments || [],
-            attendanceLogs: attData?.logs || [],
           };
         })
       ),
     ]);
 
     const existingEmailKeys = new Set<string>();
-    const cloudStudentUuidByKey = new Map<string, string>();
-    const knownCloudStudentUuids = new Set<string>();
     for (const row of existingEnrRes.data || []) {
       const email = String(row.email || "").trim().toLowerCase();
       if (email) existingEmailKeys.add(`${row.class_id}::${email}`);
-      if (row.student_id && isUuid(String(row.student_id))) {
-        const uid = String(row.student_id);
-        knownCloudStudentUuids.add(uid);
-        if (row.student_local_id) {
-          cloudStudentUuidByKey.set(`${row.class_id}::${row.student_local_id}`, uid);
-        }
-        if (email) {
-          cloudStudentUuidByKey.set(`${row.class_id}::${email}`, uid);
-        }
-      }
     }
 
     const enrollmentRows: Array<Record<string, unknown>> = [];
     const quizRows: Array<Record<string, unknown>> = [];
     const assignmentRows: Array<Record<string, unknown>> = [];
-    const attendanceRows: Array<Record<string, unknown>> = [];
 
     for (const bucket of perClassData) {
-      const localEmailById = new Map<string, string>();
       for (const s of bucket.students) {
         const email = (s.email || "").trim().toLowerCase();
-        if (email) localEmailById.set(s.student_id, email);
         // Skip rows already claimed/present in Supabase by email
         if (email && existingEmailKeys.has(`${bucket.classId}::${email}`)) continue;
         enrollmentRows.push({
@@ -865,46 +720,9 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
           created_at: a.created_at || nowIso,
         });
       }
-      for (const log of bucket.attendanceLogs) {
-        if (!log.id) continue;
-        const localSid = String(log.student_id || "");
-        const mappedByLocal = localSid
-          ? cloudStudentUuidByKey.get(`${bucket.classId}::${localSid}`)
-          : undefined;
-        const mappedByEmail =
-          localSid && localEmailById.has(localSid)
-            ? cloudStudentUuidByKey.get(
-                `${bucket.classId}::${localEmailById.get(localSid)}`
-              )
-            : undefined;
-        const resolvedUuid =
-          mappedByLocal ||
-          mappedByEmail ||
-          (localSid && knownCloudStudentUuids.has(localSid) ? localSid : null);
-        attendanceRows.push({
-          id: log.id,
-          class_id: log.class_id || bucket.classId,
-          session_id: log.session_id || "",
-          room_code: log.room_code || "",
-          student_id: resolvedUuid,
-          student_name: log.student_name || "Student",
-          joined_at: log.joined_at || nowIso,
-          left_at: log.left_at ?? null,
-          duration_sec:
-            typeof log.duration_sec === "number" && Number.isFinite(log.duration_sec)
-              ? Math.max(0, Math.round(log.duration_sec))
-              : 0,
-          status:
-            log.status === "absent" ||
-            log.status === "late" ||
-            log.status === "excused"
-              ? log.status
-              : "present",
-        });
-      }
     }
 
-    // 3. Bulk upsert in strict FK order: enrollments -> custom_quizzes -> assignments -> attendance_logs.
+    // 3. Bulk upsert in strict FK order: enrollments -> custom_quizzes -> assignments.
     if (enrollmentRows.length > 0) {
       const { error: eErr } = await client.from("enrollments").upsert(enrollmentRows);
       if (eErr) return { classesSynced, enrollmentsSynced, error: eErr.message };
@@ -917,9 +735,6 @@ export async function syncAllTeacherLocalDataToCloud(): Promise<{
     if (assignmentRows.length > 0) {
       const { error: aErr } = await client.from("assignments").upsert(assignmentRows);
       if (aErr) return { classesSynced, enrollmentsSynced, error: aErr.message };
-    }
-    if (attendanceRows.length > 0) {
-      await client.from("attendance_logs").upsert(attendanceRows);
     }
 
     return { classesSynced, enrollmentsSynced, error: null };
@@ -1075,14 +890,6 @@ export async function joinCloudClassByCode(
     name: String(rec.name || "Class"),
     subject: typeof rec.subject === "string" ? rec.subject : null,
     teacher_name: typeof rec.teacher_name === "string" ? rec.teacher_name : null,
-    active_room_code:
-      typeof rec.active_room_code === "string" && rec.active_room_code
-        ? rec.active_room_code
-        : null,
-    live_server_url:
-      typeof rec.live_server_url === "string" && rec.live_server_url
-        ? rec.live_server_url
-        : null,
   };
 }
 
@@ -1101,22 +908,11 @@ export async function listJoinedCloudClasses(): Promise<JoinedCloudClass[]> {
 
   if (!Array.isArray(enrRows) || enrRows.length === 0) return [];
   const ids = Array.from(new Set(enrRows.map((r) => r.class_id)));
-  const { data, error } = await client
+  const { data } = await client
     .from("classes")
-    .select("id, code, name, subject, teacher_name, active_room_code, live_server_url")
+    .select("id, code, name, subject, teacher_name")
     .in("id", ids)
     .order("created_at", { ascending: false });
-
-  if (error && /live_server_url/i.test(error.message || "")) {
-    const fallback = await client
-      .from("classes")
-      .select("id, code, name, subject, teacher_name, active_room_code")
-      .in("id", ids)
-      .order("created_at", { ascending: false });
-    return Array.isArray(fallback.data)
-      ? fallback.data.map((r) => ({ ...r, live_server_url: null }))
-      : [];
-  }
 
   return Array.isArray(data)
     ? data.map((r) => ({
@@ -1125,8 +921,6 @@ export async function listJoinedCloudClasses(): Promise<JoinedCloudClass[]> {
         name: r.name,
         subject: r.subject ?? null,
         teacher_name: r.teacher_name ?? null,
-        active_room_code: r.active_room_code ?? null,
-        live_server_url: r.live_server_url ?? null,
       }))
     : [];
 }

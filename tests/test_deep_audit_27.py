@@ -97,27 +97,17 @@ def _craft_zip_with_spoofed_small_header(member_name: str, payload: bytes, spoof
 
 
 # ---------------------------------------------------------------------------
-# Bugs #1, #2, #16: X-STEMSense-Forwarded-Host proxy guard & study-notes RBAC
+# Bugs #1, #2, #16: X-STEMSense-Forwarded-Host proxy guard & RBAC
 # ---------------------------------------------------------------------------
 
 
-def test_bugs_1_2_16_forwarded_host_and_study_notes_rbac(
+def test_bugs_1_2_16_forwarded_host_and_rbac(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _isolate_dbs(tmp_path, monkeypatch)
     monkeypatch.setenv("STEMSENSE_EDITION", "teacher")
     monkeypatch.setenv("STEMSENSE_TEACHER_API_TOKEN", "audit27-secret-token")
     client = TestClient(app)
-
-    note = classroom_db.create_study_note(
-        doc_id="audit-doc",
-        doc_title="Wave Optics",
-        page_number=2,
-        section_title="Huygens Principle",
-        summary_md="Every point on a wavefront acts as a secondary source.",
-        key_points=["Wavefront", "Secondary wavelets"],
-    )
-    note_id = note["id"]
 
     # Non-loopback X-STEMSense-Forwarded-Host (simulating LAN client proxied via Next.js :3000)
     lan_proxy_headers = {"X-STEMSense-Forwarded-Host": "192.168.1.50:3000"}
@@ -127,10 +117,7 @@ def test_bugs_1_2_16_forwarded_host_and_study_notes_rbac(
     assert "teacher_api_token" not in ed_lan.json()
 
     assert client.get("/api/v1/classes", headers=lan_proxy_headers).status_code == 403
-    assert client.get("/api/v1/study-notes", headers=lan_proxy_headers).status_code == 403
-    assert client.get(f"/api/v1/study-notes/{note_id}/export.md", headers=lan_proxy_headers).status_code == 403
     assert client.get("/api/v1/doubts", headers=lan_proxy_headers).status_code == 403
-    assert client.delete(f"/api/v1/study-notes/{note_id}", headers=lan_proxy_headers).status_code == 403
 
     # Loopback Teacher (:3000) still receives teacher_api_token
     ed_local = client.get("/api/v1/edition", headers={"X-STEMSense-Forwarded-Host": "127.0.0.1:3000"})
@@ -138,7 +125,7 @@ def test_bugs_1_2_16_forwarded_host_and_study_notes_rbac(
     assert ed_local.json().get("teacher_api_token") == "audit27-secret-token"
 
     # Student Edition :3001 loopback (against Student backend STEMSENSE_EDITION=student)
-    # CAN GET list, export.md, and DELETE /api/v1/study-notes/{id}, while remote LAN gets 403.
+    # does NOT receive teacher_api_token.
     monkeypatch.setenv("STEMSENSE_EDITION", "student")
     student_loopback = {
         "Origin": "http://127.0.0.1:3001",
@@ -147,21 +134,6 @@ def test_bugs_1_2_16_forwarded_host_and_study_notes_rbac(
     ed_stu = client.get("/api/v1/edition", headers=student_loopback)
     assert ed_stu.status_code == 200
     assert "teacher_api_token" not in ed_stu.json()
-
-    assert client.get("/api/v1/study-notes", headers=lan_proxy_headers).status_code == 403
-    assert client.delete(f"/api/v1/study-notes/{note_id}", headers=lan_proxy_headers).status_code == 403
-
-    get_notes = client.get("/api/v1/study-notes", headers=student_loopback)
-    assert get_notes.status_code == 200
-    assert any(n["id"] == note_id for n in get_notes.json()["notes"])
-
-    exp_note = client.get(f"/api/v1/study-notes/{note_id}/export.md", headers=student_loopback)
-    assert exp_note.status_code == 200
-    assert "Huygens Principle" in exp_note.text
-
-    del_note = client.delete(f"/api/v1/study-notes/{note_id}", headers=student_loopback)
-    assert del_note.status_code == 200
-    assert del_note.json().get("deleted") is True
 
 
 # ---------------------------------------------------------------------------

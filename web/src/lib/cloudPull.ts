@@ -5,10 +5,6 @@ import { getSupabaseClient } from "@/lib/supabaseClient";
 import type {
   AssignmentRecord,
   AssignmentSubmissionRecord,
-  AttendanceLog,
-  AttendanceResponse,
-  AttendanceSession,
-  AttendanceStatus,
   ClassGradebookResponse,
   ClassRecord,
   CustomQuizRecord,
@@ -16,7 +12,6 @@ import type {
   GradebookItem,
   RosterStudent,
   StudentWorkItem,
-  StudyNoteRecord,
   SubmissionRecord,
 } from "@/lib/lmsClient";
 
@@ -136,25 +131,14 @@ export async function pullCloudClasses(): Promise<ClassRecord[] | null> {
       const session = await getSignedSession();
       const client = getSupabaseClient();
       if (!session || !client) return null;
-      let rows: Array<Record<string, unknown>> | null = null;
       const res = await client
         .from("classes")
-        .select(
-          "id, code, name, subject, teacher_name, active_room_code, live_server_url, created_at, updated_at"
-        )
+        .select("id, code, name, subject, teacher_name, created_at, updated_at")
         .order("created_at", { ascending: false });
-      if (res.error && /live_server_url/i.test(res.error.message || "")) {
-        const fb = await client
-          .from("classes")
-          .select("id, code, name, subject, teacher_name, active_room_code, created_at, updated_at")
-          .order("created_at", { ascending: false });
-        if (fb.error || !Array.isArray(fb.data)) return null;
-        rows = fb.data as Array<Record<string, unknown>>;
-      } else if (res.error || !Array.isArray(res.data)) {
+      if (res.error || !Array.isArray(res.data)) {
         return null;
-      } else {
-        rows = res.data as Array<Record<string, unknown>>;
       }
+      const rows = res.data as Array<Record<string, unknown>>;
       if (rows.length === 0) return [];
 
       const ids = rows.map((r) => String(r.id));
@@ -183,14 +167,6 @@ export async function pullCloudClasses(): Promise<ClassRecord[] | null> {
           name: String(r.name || ""),
           subject: String(r.subject || ""),
           teacher_name: String(r.teacher_name || ""),
-          active_room_code:
-            typeof r.active_room_code === "string" && r.active_room_code
-              ? r.active_room_code
-              : null,
-          live_server_url:
-            typeof r.live_server_url === "string" && r.live_server_url
-              ? r.live_server_url
-              : null,
           created_at: String(r.created_at || ""),
           updated_at: String(r.updated_at || ""),
           enrolled_count: enrMap.get(id) || 0,
@@ -663,113 +639,6 @@ export async function pullCloudGradebook(
               : null,
         },
       };
-    })(),
-    CLOUD_PULL_TIMEOUT_MS,
-    null
-  );
-}
-
-export async function pullCloudAttendance(
-  classId: string
-): Promise<AttendanceResponse | null> {
-  return withTimeout(
-    (async () => {
-      const session = await getSignedSession();
-      const client = getSupabaseClient();
-      if (!session || !client) return null;
-      const { data, error } = await client
-        .from("attendance_logs")
-        .select(
-          "id, class_id, session_id, room_code, student_id, student_name, joined_at, left_at, duration_sec, status"
-        )
-        .eq("class_id", classId)
-        .order("joined_at", { ascending: false });
-      if (error || !Array.isArray(data)) return null;
-
-      const logs: AttendanceLog[] = data.map((r) => ({
-        id: r.id,
-        class_id: r.class_id,
-        session_id: r.session_id || "",
-        room_code: r.room_code || "",
-        student_id: r.student_id || "",
-        student_name: r.student_name,
-        joined_at: r.joined_at || new Date().toISOString(),
-        left_at: r.left_at ?? null,
-        duration_sec: r.duration_sec ?? 0,
-        status: (r.status === "absent" || r.status === "late" ? r.status : "present") as AttendanceStatus,
-      }));
-
-      const sessionMap = new Map<string, AttendanceSession>();
-      const uniqueStudents = new Set<string>();
-      let totalDur = 0;
-      for (const l of logs) {
-        if (l.student_id) uniqueStudents.add(l.student_id);
-        totalDur += l.duration_sec || 0;
-        const sk = l.session_id || l.room_code || "default";
-        if (!sessionMap.has(sk)) {
-          sessionMap.set(sk, {
-            session_id: sk,
-            room_code: l.room_code,
-            started_at: l.joined_at,
-            student_count: 1,
-          });
-        } else {
-          sessionMap.get(sk)!.student_count += 1;
-        }
-      }
-
-      return {
-        class_id: classId,
-        sessions: Array.from(sessionMap.values()),
-        logs,
-        summary: {
-          total_sessions: sessionMap.size,
-          unique_students: uniqueStudents.size,
-          avg_duration_sec: logs.length > 0 ? Math.round(totalDur / logs.length) : 0,
-        },
-      };
-    })(),
-    CLOUD_PULL_TIMEOUT_MS,
-    null
-  );
-}
-
-export async function pullCloudStudyNotes(options?: {
-  docId?: string | null;
-  classId?: string | null;
-  sessionId?: string | null;
-}): Promise<StudyNoteRecord[] | null> {
-  return withTimeout(
-    (async () => {
-      const session = await getSignedSession();
-      const client = getSupabaseClient();
-      if (!session || !client) return null;
-      let q = client
-        .from("study_notes")
-        .select(
-          "id, class_id, session_id, doc_id, doc_title, page_number, block_id, section_title, transcript_text, summary_md, key_points_json, created_at"
-        )
-        .eq("owner_id", session.userId)
-        .order("created_at", { ascending: false });
-      if (options?.docId) q = q.eq("doc_id", options.docId);
-      if (options?.classId) q = q.eq("class_id", options.classId);
-      if (options?.sessionId) q = q.eq("session_id", options.sessionId);
-      const { data, error } = await q;
-      if (error || !Array.isArray(data)) return null;
-      return data.map((r) => ({
-        id: r.id,
-        class_id: r.class_id ?? null,
-        session_id: r.session_id ?? null,
-        doc_id: r.doc_id ?? null,
-        doc_title: r.doc_title ?? null,
-        page_number: r.page_number ?? null,
-        block_id: r.block_id ?? null,
-        section_title: r.section_title ?? null,
-        transcript_text: r.transcript_text || "",
-        summary_md: r.summary_md || "",
-        key_points: Array.isArray(r.key_points_json) ? r.key_points_json : [],
-        created_at: r.created_at,
-      }));
     })(),
     CLOUD_PULL_TIMEOUT_MS,
     null

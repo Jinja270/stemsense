@@ -6,7 +6,7 @@ latent noise (`supertonic/core.py:458`) and exhibits 2.3x wider Hindi pitch
 drift (42.1 Hz vs 18.4 Hz range) and 1.7x wider English RMS drift across short
 2-5 word alert phrases even when seeded at 15 steps.
 
-Post-processing per clip (62 total: 31 EN + 31 HI):
+Post-processing per clip (36 total: 18 EN + 18 HI):
   1. Decode to 44.1 kHz mono float32 and trim leading/trailing dead air.
   2. Pad exact 120 ms leading silence + 180 ms trailing silence so Windows
      WASAPI / Chromium never clip the attack or tail.
@@ -63,14 +63,6 @@ MIN_LEAD_SILENCE_MS = 80.0
 SILENCE_DETECT_THRESHOLD = 0.01  # -40 dBFS
 
 ALERT_CLIPS: dict[str, dict[str, str]] = {
-    "class_live_home": {
-        "en": "Class live. Press J.",
-        "hi": "कक्षा लाइव। J दबाएँ।",
-    },
-    "class_live_bg": {
-        "en": "Class live. Press Alt J.",
-        "hi": "लाइव कक्षा। Alt J दबाएँ।",
-    },
     "class_deleted": {
         "en": "Teacher removed this class.",
         "hi": "शिक्षक ने कक्षा हटाई।",
@@ -90,38 +82,6 @@ ALERT_CLIPS: dict[str, dict[str, str]] = {
     "doubt_reply_home": {
         "en": "Teacher replied. Press D.",
         "hi": "उत्तर मिला। D दबाएँ।",
-    },
-    "live_quiz_pushed": {
-        "en": "Quiz started. Press Alt Q.",
-        "hi": "क्विज़ शुरू। Alt Q दबाएँ।",
-    },
-    "live_doubt_reply": {
-        "en": "Teacher replied. Press Alt R.",
-        "hi": "उत्तर मिला। Alt R दबाएँ।",
-    },
-    "class_ended": {
-        "en": "Class ended. Saving notes.",
-        "hi": "कक्षा समाप्त। नोट्स सहेज रहे।",
-    },
-    "ws_disconnected": {
-        "en": "Disconnected from live class.",
-        "hi": "लाइव कक्षा कट गई।",
-    },
-    "mic_granted": {
-        "en": "Mic ready. Press Alt M.",
-        "hi": "माइक तैयार। Alt M दबाएँ।",
-    },
-    "mic_revoked": {
-        "en": "Teacher muted your mic.",
-        "hi": "शिक्षक ने माइक बंद किया।",
-    },
-    "audio_blocked": {
-        "en": "Audio blocked. Press Alt U.",
-        "hi": "ऑडियो रुका। Alt U दबाएँ।",
-    },
-    "audio_failed": {
-        "en": "Audio connection failed.",
-        "hi": "ऑडियो कनेक्शन विफल।",
     },
     "mic_blocked": {
         "en": "Microphone permission blocked.",
@@ -163,14 +123,6 @@ ALERT_CLIPS: dict[str, dict[str, str]] = {
         "en": "Save failed. Press R.",
         "hi": "सहेजना विफल। R दबाएँ।",
     },
-    "note_save_failed": {
-        "en": "Note save failed.",
-        "hi": "नोट सहेजना विफल।",
-    },
-    "recording_failed": {
-        "en": "Recording failed.",
-        "hi": "रिकॉर्डिंग विफल हुई।",
-    },
     "sync_dropped": {
         "en": "Sync failed. Check connection.",
         "hi": "सिंक विफल। कनेक्शन जाँचें।",
@@ -182,10 +134,6 @@ ALERT_CLIPS: dict[str, dict[str, str]] = {
     "tts_unavailable": {
         "en": "Speech engine unavailable.",
         "hi": "आवाज़ इंजन उपलब्ध नहीं।",
-    },
-    "not_in_live_class": {
-        "en": "Not in live class.",
-        "hi": "लाइव कक्षा में नहीं।",
     },
 }
 
@@ -403,7 +351,7 @@ async def synth_edge_bytes(text: str, voice: str, *, retries: int = 3) -> bytes:
 
 
 def verify_all_clips(ffmpeg_exe: str) -> list[dict[str, Any]]:
-    """Hard verification gate over all 62 output MP3 files. Raises on any failure."""
+    """Hard verification gate over all output MP3 files. Raises on any failure."""
     failures: list[str] = []
     metrics: list[dict[str, Any]] = []
 
@@ -473,7 +421,8 @@ def verify_all_clips(ffmpeg_exe: str) -> list[dict[str, Any]]:
     tps = [m["tp_dbtp"] for m in metrics]
     leads = [m["lead_ms"] for m in metrics]
     trails = [m["trail_ms"] for m in metrics]
-    print(f"VERIFICATION GATE PASSED: {len(metrics)}/62 clips")
+    expected_total = len(ALERT_CLIPS) * 2
+    print(f"VERIFICATION GATE PASSED: {len(metrics)}/{expected_total} clips")
     print(f"  Total size:       {total_bytes} bytes ({total_bytes / 1024:.2f} KB)")
     print(f"  Duration (s):     min={min(durs):.3f} max={max(durs):.3f} mean={np.mean(durs):.3f}")
     print(f"  RMS (dBFS):       min={min(rmss):.2f} max={max(rmss):.2f} mean={np.mean(rmss):.2f} std={np.std(rmss):.2f}")
@@ -485,7 +434,7 @@ def verify_all_clips(ffmpeg_exe: str) -> list[dict[str, Any]]:
 
 
 async def generate_all_async() -> list[dict[str, Any]]:
-    """Synthesize, trim/pad, 2-pass loudnorm encode, and strictly verify all 62 clips."""
+    """Synthesize, trim/pad, 2-pass loudnorm encode, and strictly verify all alert clips."""
     ffmpeg_exe = find_ffmpeg()
     print(f"Using ffmpeg: {ffmpeg_exe}", flush=True)
     print(
@@ -511,8 +460,9 @@ async def generate_all_async() -> list[dict[str, Any]]:
             out_path = OUT_ROOT / lang / f"{clip_id}.mp3"
             encode_loudnorm_mp3(ffmpeg_exe, padded_wav, out_path)
             count += 1
+            total_expected = len(ALERT_CLIPS) * 2
             print(
-                f"  [{count:2d}/62] [{lang}] {clip_id}: "
+                f"  [{count:2d}/{total_expected}] [{lang}] {clip_id}: "
                 f"{len(padded_wav) / TARGET_SAMPLE_RATE:.3f}s, {out_path.stat().st_size}B",
                 flush=True,
             )

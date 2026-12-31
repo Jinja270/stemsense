@@ -6,7 +6,6 @@ import {
   Check,
   Edit2,
   Plus,
-  Radio,
   Send,
   Sparkles,
   Trash2,
@@ -56,14 +55,12 @@ interface CustomQuizBuilderProps {
   lang: LanguageCode;
   classes: ClassRecord[];
   onCountsChanged?: () => void;
-  onPushQuizLive?: (quiz: CustomQuizRecord, cls: ClassRecord) => Promise<void>;
 }
 
 export function CustomQuizBuilder({
   lang,
   classes,
   onCountsChanged,
-  onPushQuizLive,
 }: CustomQuizBuilderProps) {
   const isHi = lang === "hi";
   const [selectedClassId, setSelectedClassId] = useState<string>(classes[0]?.id ?? "");
@@ -562,7 +559,7 @@ export function CustomQuizBuilder({
           <p className="text-sm text-[var(--ink-secondary)]">
             {isHi
               ? "समयबद्ध बहुविकल्पीय प्रश्नोत्तरी बनाएँ, प्रकाशित करें और कक्षा को असाइन करें।"
-              : "Build timed multi-question quizzes, assign reading tasks, or push live."}
+              : "Build timed multi-question quizzes and assign reading tasks."}
           </p>
         </div>
 
@@ -1011,16 +1008,6 @@ export function CustomQuizBuilder({
                     <Send className="w-3 h-3" aria-hidden="true" />
                     <span>{isHi ? "असाइन" : "Assign"}</span>
                   </button>
-                  {selectedClass?.active_room_code && onPushQuizLive && (
-                    <button
-                      type="button"
-                      onClick={() => void onPushQuizLive(q, selectedClass)}
-                      className="min-h-8 px-2.5 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-bold inline-flex items-center gap-1"
-                    >
-                      <Radio className="w-3 h-3" aria-hidden="true" />
-                      <span>{isHi ? "लाइव भेजें" : "Push Live"}</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => void handleDeleteQuiz(q)}

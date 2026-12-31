@@ -1,4 +1,4 @@
-"""Tests for Phase 2 LMS: custom quizzes, assignments, auto-grading, overrides, gradebook CSV, and multi-question push_quiz."""
+"""Tests for Phase 2 LMS: custom quizzes, assignments, auto-grading, overrides, and gradebook CSV."""
 
 from __future__ import annotations
 
@@ -12,17 +12,6 @@ from fastapi.testclient import TestClient
 import pytest
 
 from api.app.main import app
-
-
-def _receive_until_type(ws: Any, target_type: str, max_messages: int = 10) -> dict[str, Any]:
-    seen: list[str] = []
-    for _ in range(max_messages):
-        msg = ws.receive_json()
-        msg_type = str(msg.get("type"))
-        seen.append(msg_type)
-        if msg_type == target_type:
-            return msg
-    raise AssertionError(f"Expected message type {target_type!r}, saw {seen!r}")
 
 
 def _make_class(client: TestClient, name: str = "Phase 2 Physics") -> dict[str, Any]:
@@ -252,79 +241,6 @@ def test_assignments_submissions_autograde_override_gradebook_and_csv_safety(
     # Delete assignment cleanly.
     assert client.delete(f"/api/v1/assignments/{aid}").status_code == 200
     assert client.delete(f"/api/v1/assignments/{aid}").status_code == 404
-
-
-def test_ws_push_quiz_legacy_and_multiquestion_timed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db_file = tmp_path / "phase2_ws.db"
-    monkeypatch.setenv("STEMSENSE_DB_PATH", str(db_file))
-    client = TestClient(app)
-
-    cls = _make_class(client)
-    room = client.post("/api/rooms", json={"class_id": cls["id"]}).json()
-    code = room["code"]
-    token = room["teacher_token"]
-
-    with client.websocket_connect(f"/ws/rooms/{code}?role=teacher&token={token}") as tws:
-        _receive_until_type(tws, "state_sync")
-        with client.websocket_connect(f"/ws/rooms/{code}?role=student") as sws:
-            _receive_until_type(sws, "state_sync")
-
-            # Legacy single-question push_quiz still works.
-            tws.send_json(
-                {
-                    "type": "push_quiz",
-                    "quiz": {
-                        "id": "legacy-1",
-                        "question": "Unit of force?",
-                        "options": ["Newton", "Joule"],
-                        "correct_index": 0,
-                        "explanation": "Force is measured in Newtons.",
-                    },
-                }
-            )
-            legacy = _receive_until_type(sws, "quiz_pushed")["quiz"]
-            assert legacy["id"] == "legacy-1"
-            assert legacy["question"] == "Unit of force?"
-
-            # New multi-question timed push_quiz.
-            tws.send_json(
-                {
-                    "type": "push_quiz",
-                    "quiz": {
-                        "id": "multi-1",
-                        "title": "Timed Dual Check",
-                        "time_limit_sec": 60,
-                        "class_id": cls["id"],
-                        "custom_quiz_id": "cq-1",
-                        "questions": [
-                            {
-                                "id": "q1",
-                                "question": "Unit of energy?",
-                                "options": ["Joule", "Volt"],
-                                "correct_index": 0,
-                                "points": 1,
-                            },
-                            {
-                                "id": "q2",
-                                "question": "Unit of power?",
-                                "options": ["Ohm", "Watt"],
-                                "correct_index": 1,
-                                "points": 1,
-                            },
-                        ],
-                    },
-                }
-            )
-            multi = _receive_until_type(sws, "quiz_pushed")["quiz"]
-            assert multi["title"] == "Timed Dual Check"
-            assert multi["time_limit_sec"] == 60
-            assert multi["class_id"] == cls["id"]
-            assert len(multi["questions"]) == 2
-
-        tws.send_json({"type": "end_room"})
-        _receive_until_type(tws, "room_ended")
 
 
 def test_phase2_temp_dir_cleanup_zero_winerror32(monkeypatch: pytest.MonkeyPatch) -> None:

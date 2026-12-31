@@ -22,12 +22,9 @@ from api.app.main import app, MAX_DOCUMENT_UPLOAD_BYTES, MAX_STT_UPLOAD_BYTES
 from api.app.routes_lms import _get_teacher_api_token, _transcribe_audio_safe
 from api.app.storage import db as app_db
 from api.app.storage.classroom_db import (
-    clear_all_active_rooms,
-    create_class,
     get_class_gradebook,
     init_classroom_db,
     list_student_work,
-    set_class_active_room,
     submit_assignment_text,
 )
 from api.app.tts import engine as tts_engine
@@ -44,17 +41,6 @@ def _isolate_dbs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     init_classroom_db(db_path)
     app_db.init_db(db_path)
     return db_path
-
-
-def _receive_until_type(ws: object, target_type: str, max_messages: int = 12) -> dict:
-    seen: list[str] = []
-    for _ in range(max_messages):
-        msg = ws.receive_json()  # type: ignore[attr-defined]
-        msg_type = str(msg.get("type"))
-        seen.append(msg_type)
-        if msg_type == target_type:
-            return msg
-    raise AssertionError(f"Expected message type {target_type!r}, saw {seen!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -316,28 +302,6 @@ def test_bug46_lan_rbac_and_student_audio_scoping(
     )
     assert client.get("/api/v1/profile", headers={"X-Forwarded-For": "10.0.0.25"}).status_code == 403
     monkeypatch.setenv("STEMSENSE_EDITION", "teacher")
-
-
-# ---------------------------------------------------------------------------
-# #28: Startup clears stale active_room_code pointers
-# ---------------------------------------------------------------------------
-
-
-def test_bug28_clear_all_active_rooms_on_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db_path = _isolate_dbs(tmp_path, monkeypatch)
-    cls = create_class(name="Stale Room Class", db_path=db_path)
-    set_class_active_room(cls["id"], "9876", db_path=db_path)
-
-    with TestClient(app) as client:
-        res = client.get(f"/api/v1/classes/by-code/{cls['code']}")
-        assert res.status_code == 200
-        assert res.json()["active_room_code"] is None
-
-    # Direct helper check
-    set_class_active_room(cls["id"], "5432", db_path=db_path)
-    assert clear_all_active_rooms(db_path=db_path) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -604,89 +568,3 @@ def test_bug44_bounded_uploads_return_413(
         files={"file": ("big.html", b"<p>" + b"a" * 2048 + b"</p>", "text/html")},
     )
     assert r3.status_code == 413
-
-
-# ---------------------------------------------------------------------------
-# #45: rooms.py prevents student_id double-voting on reconnect & rejects bad SDP/ICE
-# ---------------------------------------------------------------------------
-
-
-def test_bug45_rooms_prevents_student_id_double_vote_and_rejects_bad_webrtc(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _isolate_dbs(tmp_path, monkeypatch)
-    client = TestClient(app)
-
-    room_res = client.post("/api/rooms", json={"title": "Vote & ICE Room"})
-    assert room_res.status_code in {200, 201}, room_res.text
-    room = room_res.json()
-    code = room["code"]
-    token = room["teacher_token"]
-
-    with client.websocket_connect(f"/ws/rooms/{code}?role=teacher&token={token}") as tws:
-        _receive_until_type(tws, "state_sync")
-
-        with client.websocket_connect(f"/ws/rooms/{code}?role=student&name=Asha&student_id=stu-vote-1") as sws1:
-            s1_state = _receive_until_type(sws1, "state_sync")
-            peer1_id = s1_state.get("peer_id")
-
-            # Push a quiz
-            tws.send_json(
-                {
-                    "type": "push_quiz",
-                    "quiz": {
-                        "id": "qz-vote-1",
-                        "question": "Unit of force?",
-                        "options": ["Newton", "Joule"],
-                        "correct_index": 0,
-                    },
-                }
-            )
-            _receive_until_type(sws1, "quiz_pushed")
-            _receive_until_type(tws, "quiz_pushed")
-
-            # Malformed SDP offer & malformed ICE candidate rejected with error
-            sws1.send_json({"type": "rtc_offer", "target_peer_id": peer1_id, "sdp": "not-a-dict"})
-            err1 = _receive_until_type(sws1, "error")
-            assert "sdp" in err1["message"].lower() or "invalid" in err1["message"].lower()
-
-            sws1.send_json({"type": "rtc_ice", "target_peer_id": peer1_id, "candidate": {"bad": 123}})
-            err2 = _receive_until_type(sws1, "error")
-            assert "ice" in err2["message"].lower() or "candidate" in err2["message"].lower() or "invalid" in err2["message"].lower()
-
-            # First vote counted
-            sws1.send_json(
-                {
-                    "type": "quiz_answer",
-                    "quiz_id": "qz-vote-1",
-                    "selected_index": 0,
-                    "correct": True,
-                    "student_id": "stu-vote-1",
-                }
-            )
-            ack1 = _receive_until_type(sws1, "ack")
-            assert ack1.get("duplicate") is False
-            tally1 = _receive_until_type(tws, "tally_update")
-            while tally1["quiz_answered_count"] == 0:
-                tally1 = _receive_until_type(tws, "tally_update")
-            assert tally1["quiz_answered_count"] == 1
-            assert tally1["quiz_correct_count"] == 1
-
-        # Reconnect with SAME student_id on a brand new socket and try voting again
-        with client.websocket_connect(f"/ws/rooms/{code}?role=student&name=Asha&student_id=stu-vote-1") as sws2:
-            _receive_until_type(sws2, "state_sync")
-            sws2.send_json(
-                {
-                    "type": "quiz_answer",
-                    "quiz_id": "qz-vote-1",
-                    "selected_index": 0,
-                    "correct": True,
-                    "student_id": "stu-vote-1",
-                }
-            )
-            ack2 = _receive_until_type(sws2, "ack")
-            assert ack2.get("duplicate") is True
-
-        # Confirm tally stayed at 1 via room status
-        st = client.get(f"/api/rooms/{code}").json()
-        assert st.get("quiz_answered_count", 1) == 1

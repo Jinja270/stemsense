@@ -206,7 +206,7 @@ test.describe("Deep Audit 27-Bug Dual-Stack Verification", () => {
     }
   });
 
-  test("verifies Student study-note delete (200), Teacher text assignment grade override (200), and invalid room 9998 error", async ({
+  test("verifies Teacher text assignment grade override (200) and Student Home WCAG 2.2 AA", async ({
     browser,
   }) => {
     test.setTimeout(180_000);
@@ -224,56 +224,14 @@ test.describe("Deep Audit 27-Bug Dual-Stack Verification", () => {
 
     try {
       // =========================================================================
-      // 1. Student Edition :3001 creates & deletes its own study note (200, not 403)
+      // 1. Student Home loads cleanly with 0 WCAG 2.2 AA violations
       // =========================================================================
-      const noteTitle = `Audit27 Note ${Date.now()}`;
-      const createNoteRes = await fetch(`${STUDENT_WEB_URL}/api/v1/study-notes/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Origin: STUDENT_WEB_URL },
-        body: JSON.stringify({
-          doc_id: "audit27-doc",
-          doc_title: "Audit27 Optics",
-          page_number: 1,
-          section_title: noteTitle,
-          textbook_context: "Diffraction occurs when waves encounter an obstacle or slit.",
-          transcript_text: "Remember that narrower slits spread the pattern wider.",
-          lang: "en",
-        }),
-      });
-      expect(createNoteRes.status).toBe(201);
-      const createdNote = (await createNoteRes.json()) as { id: string; section_title: string };
-      expect(createdNote.id).toBeTruthy();
-
       await student.goto(`${STUDENT_WEB_URL}/?edition=student`, { waitUntil: "domcontentloaded" });
       await expect(student.locator("#student-class-code")).toBeVisible();
       await assertZeroA11y(student, "Student Home (Audit 27)");
 
-      const deleteNoteRespPromise = student.waitForResponse(
-        (res) =>
-          res.request().method() === "DELETE" &&
-          res.url().includes(`/api/v1/study-notes/${createdNote.id}`),
-      );
-      await student.getByRole("button", { name: /My Saved Study Guides/i }).click();
-      await expect(student.getByRole("heading", { name: noteTitle })).toBeVisible();
-      await assertZeroA11y(student, "Student Saved Study Guides Panel");
-      await student.getByRole("button", { name: new RegExp(`Delete ${noteTitle}`, "i") }).click();
-      await student.getByRole("button", { name: new RegExp(`Confirm delete ${noteTitle}`, "i") }).click();
-      const deleteNoteResp = await deleteNoteRespPromise;
-      expect(deleteNoteResp.status()).toBe(200);
-      await expect(student.getByRole("heading", { name: noteTitle })).toBeHidden();
-
       // =========================================================================
-      // 2. Invalid 4-digit room code (9998) does NOT join a phantom room
-      // =========================================================================
-      await student.locator("#student-class-code").fill("9998");
-      await student.getByRole("button", { name: /^Join Class$/i }).click();
-      const roomError = student.getByRole("alert").filter({ hasText: /9998|not found|has ended/i }).first();
-      await expect(roomError).toBeVisible({ timeout: 15_000 });
-      await expect(student.locator('section[aria-label^="Classroom Sync status"]')).toHaveCount(0);
-      await assertZeroA11y(student, "Student Home invalid room error");
-
-      // =========================================================================
-      // 3. Teacher Gradebook override on a graded text assignment calls POST .../grade -> 200
+      // 2. Teacher Gradebook override on a graded text assignment calls POST .../grade -> 200
       // =========================================================================
       const classRes = await fetch(`${TEACHER_WEB_URL}/api/v1/classes`, {
         method: "POST",
@@ -332,7 +290,7 @@ test.describe("Deep Audit 27-Bug Dual-Stack Verification", () => {
 
       await teacher.goto(`${TEACHER_WEB_URL}/?edition=teacher`, { waitUntil: "domcontentloaded" });
       await expect(teacher.getByRole("heading", { name: /^My Classes$/i })).toBeVisible();
-      await teacher.getByRole("button", { name: /Gradebook & Attendance/i }).click();
+      await teacher.getByRole("button", { name: /Gradebook/i }).click();
       await teacher.locator("#gb-class-select").selectOption(cls.id);
       const scoreBtn = teacher.getByRole("button", { name: /80\s*\/\s*100/i });
       await expect(scoreBtn).toBeVisible();

@@ -10,16 +10,13 @@ import {
   Command,
   Copy,
   Eye,
-  FileText,
   Headphones,
   HelpCircle,
   MessageSquare,
   Mic,
   MicOff,
-  Radio,
   Server,
   Users,
-  X,
 } from "lucide-react";
 import { type FormEvent, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { announceToScreenReader } from "@/components/SrAnnouncer";
@@ -41,8 +38,6 @@ import {
   StudentDoubtsPanel,
   type StudentDoubtsPanelHandle,
 } from "@/components/classroom/StudentDoubtsPanel";
-import { StudentNotesPanel } from "@/components/classroom/StudentNotesPanel";
-import { isValidRoomCode, normalizeServerBaseUrl, sanitizeRoomCode } from "@/lib/classroomSync";
 import { isAlertAudioPlaying, playAlertClip } from "@/lib/alertAudio";
 import { playEarcon } from "@/lib/audioCues";
 import {
@@ -51,6 +46,7 @@ import {
   fetchProfile,
   getOrCreateClientUuid,
   joinClassByCode,
+  normalizeServerBaseUrl,
   sanitizeClassCode,
   updateProfile,
 } from "@/lib/lmsClient";
@@ -67,15 +63,12 @@ const QUICK_VISION_OPTIONS: Array<{ id: VisionProfileId; labelEn: string; labelH
 
 export interface StudentJoinedClassInfo {
   classRecord: ClassRecord;
-  activeRoomCode: string | null;
   studentName: string;
   serverBaseUrl: string | null;
 }
 
 export interface StudentHomeHandle {
   focusJoinCode: () => void;
-  joinLiveClass: () => boolean;
-  toggleGuides: () => void;
   toggleDoubts: () => void;
   openAskTeacher: () => void;
   focusAssignments: () => void;
@@ -88,7 +81,6 @@ interface StudentHomeProps {
   lang: LanguageCode;
   activeVisionProfile: VisionProfileId;
   screenReaderMode: boolean;
-  savedGuidesCount?: number;
   doubtsCount?: number;
   voiceCmdsOn?: boolean;
   onToggleVoiceCmds?: () => void;
@@ -98,41 +90,15 @@ interface StudentHomeProps {
   onChangeLang: (lang: LanguageCode) => void;
   onSelectVisionProfile: (id: VisionProfileId) => void;
   onToggleScreenReaderMode: () => void;
-  onJoinLiveRoom: (
-    code: string,
-    serverBaseUrl?: string | null,
-    identity?: { studentId?: string | null; displayName?: string | null }
-  ) => Promise<boolean>;
   onJoinedClass: (info: StudentJoinedClassInfo) => void;
   onOpenSelfStudy: () => void;
-  onOpenStudyGuides?: () => void;
   onOpenDoubts?: () => void;
   onOpenFullApp?: () => void;
   onTeacherServerUrlChange?: (url: string | null) => void;
-  classEndedNotice?: string | null;
-  onDismissClassEndedNotice?: () => void;
 }
 
 const ENROLLED_CLASS_STORAGE_KEY = "stemsense.enrolled_class.v1";
-const CLASS_ENDED_NOTICE_STORAGE_KEY = "stemsense.class_ended_notice.v1";
-const AUTO_JOIN_LIVE_STORAGE_KEY = "stemsense_auto_join_live";
-const MANUALLY_LEFT_ROOMS_SESSION_KEY = "stemsense.manually_left_rooms.v1";
 const STUDENT_HOME_GREETED_KEY = "stemsense.student_home_greeted.v1";
-
-function readManuallyLeftRooms(): Set<string> {
-  if (typeof window === "undefined") return new Set();
-  try {
-    const raw = window.sessionStorage.getItem(MANUALLY_LEFT_ROOMS_SESSION_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return new Set(parsed.filter((v): v is string => typeof v === "string"));
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return new Set();
-}
 
 interface EnrolledClassSummary {
   id: string;
@@ -142,20 +108,11 @@ interface EnrolledClassSummary {
   teacher_name?: string;
 }
 
-interface LiveRoomNotice {
-  classId: string;
-  className: string;
-  classCode: string;
-  roomCode: string;
-  serverUrl: string | null;
-}
-
 export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(function StudentHome(
   {
     lang,
     activeVisionProfile,
     screenReaderMode,
-    savedGuidesCount = 0,
     doubtsCount = 0,
     voiceCmdsOn = false,
     onToggleVoiceCmds,
@@ -165,14 +122,10 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     onChangeLang,
     onSelectVisionProfile,
     onToggleScreenReaderMode,
-    onJoinLiveRoom,
     onJoinedClass,
     onOpenSelfStudy,
-    onOpenStudyGuides,
     onOpenDoubts,
     onTeacherServerUrlChange,
-    classEndedNotice = null,
-    onDismissClassEndedNotice,
   },
   ref
 ) {
@@ -184,34 +137,24 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [activeQuickTab, setActiveQuickTab] = useState<"none" | "guides" | "doubts">("none");
-  const [notesCount, setNotesCount] = useState(savedGuidesCount);
+  const [doubtsOpen, setDoubtsOpen] = useState(false);
   const [studentDoubtsCount, setStudentDoubtsCount] = useState(doubtsCount);
   const [asyncDoubtOpen, setAsyncDoubtOpen] = useState(false);
   const [enrolledClass, setEnrolledClass] = useState<EnrolledClassSummary | null>(null);
   const [joinedClasses, setJoinedClasses] = useState<JoinedCloudClass[]>([]);
-  const [localLiveRoom, setLocalLiveRoom] = useState<LiveRoomNotice | null>(null);
-  const [joiningRoomCode, setJoiningRoomCode] = useState<string | null>(null);
   const [checkingClasses, setCheckingClasses] = useState(false);
   const [cloudProfile, setCloudProfile] = useState<CloudUserProfile | null>(null);
   const [copiedAccountEmail, setCopiedAccountEmail] = useState(false);
   const [cloudRefreshTick, setCloudRefreshTick] = useState(0);
-  const [autoJoinLive, setAutoJoinLive] = useState(false);
   const lastCloudUserRef = useRef<string | null>(null);
-  const knownLiveRoomsRef = useRef<Map<string, string>>(new Map());
-  const announcedLiveRoomsRef = useRef<Set<string>>(new Set());
-  const autoJoinedRoomsRef = useRef<Set<string>>(new Set());
-  const lastLocalLiveKeyRef = useRef<string | null>(null);
   const enrolledClassRef = useRef<EnrolledClassSummary | null>(null);
   const joinedClassesRef = useRef<JoinedCloudClass[]>([]);
   const lastClassIdsSigRef = useRef<string>("");
-  const classEndedNoticeRef = useRef<HTMLOutputElement | null>(null);
   const lastFocusBeforeDoubtRef = useRef<HTMLElement | null>(null);
   const doubtRestoreTimerRef = useRef<number | null>(null);
   const speechCtrlRef = useRef<UnifiedSpeechController | null>(null);
   const assignmentsPanelRef = useRef<StudentAssignmentsPanelHandle | null>(null);
   const doubtsPanelRef = useRef<StudentDoubtsPanelHandle | null>(null);
-  const guidesTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const doubtsTriggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const onTeacherServerUrlChangeRef = useRef(onTeacherServerUrlChange);
   const screenReaderModeRef = useRef(screenReaderMode);
@@ -348,65 +291,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     joinedClassesRef.current = joinedClasses;
   }, [joinedClasses]);
 
-  const announceClassLive = useCallback(
-    (clsName: string, roomCode?: string) => {
-      const dedupeKey = roomCode ? sanitizeRoomCode(roomCode) || roomCode.trim() : "";
-      if (dedupeKey) {
-        if (announcedLiveRoomsRef.current.has(dedupeKey)) return;
-        announcedLiveRoomsRef.current.add(dedupeKey);
-      }
-      const mod = screenReaderMode ? "Alt+Shift+" : "";
-      const msg = isHi
-        ? `${clsName} लाइव है। ${mod}J दबाएँ।`
-        : `${clsName} live. Press ${mod}J.`;
-      playAlertClip("class_live_home", lang, {
-        earcon: "classLive",
-        srText: msg,
-        screenReaderMode,
-      });
-    },
-    [isHi, lang, screenReaderMode]
-  );
-
-  const handleJoinLiveClass = useCallback(
-    async (roomCode: string, liveServerUrl?: string | null) => {
-      const cleanRoom = sanitizeRoomCode(roomCode);
-      if (!cleanRoom || joiningRoomCode === cleanRoom) return;
-      setErrorMsg(null);
-      setJoiningRoomCode(cleanRoom);
-      try {
-        const cleanName =
-          studentName.trim() || cloudProfile?.full_name || (isHi ? "छात्र" : "Student");
-        const clientUuid = getOrCreateClientUuid();
-        const targetServer =
-          normalizeServerBaseUrl(liveServerUrl || "") ||
-          normalizeServerBaseUrl(serverAddress) ||
-          (typeof window !== "undefined" && window.location.port === "3001"
-            ? `${window.location.protocol}//${window.location.hostname}:8000`
-            : null);
-        onTeacherServerUrlChange?.(targetServer);
-        const ok = await onJoinLiveRoom(cleanRoom, targetServer, {
-          studentId: clientUuid,
-          displayName: cleanName,
-        });
-        if (!ok) {
-          const msg = isHi
-            ? `लाइव रूम ${cleanRoom} नहीं मिला या समाप्त हो चुका है।`
-            : `Live room ${cleanRoom} was not found or has ended.`;
-          setErrorMsg(msg);
-          playAlertClip("join_failed", lang, {
-            earcon: "error",
-            srText: msg,
-            screenReaderMode,
-          });
-        }
-      } finally {
-        setJoiningRoomCode(null);
-      }
-    },
-    [cloudProfile?.full_name, isHi, joiningRoomCode, lang, onJoinLiveRoom, onTeacherServerUrlChange, screenReaderMode, serverAddress, studentName]
-  );
-
   const syncStudentClasses = useCallback(
     async (profileName?: string | null, announceResult = false) => {
       setCheckingClasses(true);
@@ -420,19 +304,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         const nextIdsSig = classes.map((c) => c.id).sort().join(",");
         const classSetChanged = nextIdsSig !== lastClassIdsSigRef.current;
         lastClassIdsSigRef.current = nextIdsSig;
-
-        const nextLiveMap = new Map<string, string>();
-        for (const cls of classes) {
-          const code = cls.active_room_code?.trim() || "";
-          if (code) {
-            nextLiveMap.set(cls.id, code);
-            const prevCode = knownLiveRoomsRef.current.get(cls.id);
-            if (prevCode !== code) {
-              announceClassLive(cls.name, code);
-            }
-          }
-        }
-        knownLiveRoomsRef.current = nextLiveMap;
 
         if (classes.length > 0) {
           const cur = enrolledClassRef.current;
@@ -455,8 +326,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           }
         } else {
           setEnrolledClass(null);
-          setLocalLiveRoom(null);
-          lastLocalLiveKeyRef.current = null;
           try {
             window.localStorage.removeItem(ENROLLED_CLASS_STORAGE_KEY);
           } catch {
@@ -482,10 +351,9 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             setCloudRefreshTick((n) => n + 1);
           }
         } else if (announceResult) {
-          const liveCount = nextLiveMap.size;
           const summaryMsg = isHi
-            ? `अपडेट पूर्ण: ${classes.length} कक्षाएँ, ${liveCount} लाइव।`
-            : `Updated: ${classes.length} ${classes.length === 1 ? "class" : "classes"}, ${liveCount} live.`;
+            ? `अपडेट पूर्ण: ${classes.length} कक्षाएँ।`
+            : `Updated: ${classes.length} ${classes.length === 1 ? "class" : "classes"}.`;
           setStatusMsg(summaryMsg);
           playEarcon("success");
           speakOrAnnounce(summaryMsg, "polite");
@@ -503,7 +371,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         setCheckingClasses(false);
       }
     },
-    [announceClassLive, isHi, lang, screenReaderMode, speakOrAnnounce]
+    [isHi, lang, screenReaderMode, speakOrAnnounce]
   );
 
   const handleCloudAuthChange = useCallback(
@@ -521,7 +389,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       } else {
         setJoinedClasses([]);
         joinedClassesRef.current = [];
-        knownLiveRoomsRef.current.clear();
         lastClassIdsSigRef.current = "";
       }
     },
@@ -536,7 +403,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     return () => window.clearInterval(timer);
   }, [cloudProfile, syncStudentClasses]);
 
-  // Supabase Realtime listener for instant live class banners, enrollments,
+  // Supabase Realtime listener for class updates, enrollments,
   // new quizzes/assignments, and doubt replies.
   useEffect(() => {
     if (!cloudProfile) return;
@@ -580,7 +447,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 joinedClassesRef.current = next;
                 return next;
               });
-              if (deletedId) knownLiveRoomsRef.current.delete(deletedId);
               const curEnrolled = enrolledClassRef.current;
               if (
                 curEnrolled &&
@@ -588,21 +454,12 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                   (deletedCode && curEnrolled.code === deletedCode))
               ) {
                 setEnrolledClass(null);
-                setLocalLiveRoom(null);
-                lastLocalLiveKeyRef.current = null;
                 try {
                   window.localStorage.removeItem(ENROLLED_CLASS_STORAGE_KEY);
                 } catch {
                   // ignore storage errors
                 }
               }
-              setLocalLiveRoom((prev) =>
-                prev &&
-                ((deletedId && prev.classId === deletedId) ||
-                  (deletedCode && prev.classCode === deletedCode))
-                  ? null
-                  : prev
-              );
               setCloudRefreshTick((n) => n + 1);
             }
             void syncStudentClasses(cloudProfile.full_name);
@@ -616,18 +473,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
             id?: string;
             code?: string;
             name?: string;
-            active_room_code?: string | null;
-            live_server_url?: string | null;
           } | null;
           if (!row?.id && !row?.code) return;
-          const nextRoom =
-            typeof row.active_room_code === "string" && row.active_room_code.trim()
-              ? row.active_room_code.trim()
-              : null;
-          const nextServerUrl =
-            typeof row.live_server_url === "string" && row.live_server_url.trim()
-              ? row.live_server_url.trim()
-              : null;
 
           setJoinedClasses((prev) => {
             let matched = false;
@@ -636,41 +483,13 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 (row.id && cls.id === row.id) || (row.code && cls.code === row.code);
               if (!isMatch) return cls;
               matched = true;
-              const prevRoom = knownLiveRoomsRef.current.get(cls.id) ?? null;
-              if (nextRoom) {
-                knownLiveRoomsRef.current.set(cls.id, nextRoom);
-                if (prevRoom !== nextRoom) {
-                  announceClassLive(row.name || cls.name, nextRoom);
-                }
-              } else {
-                knownLiveRoomsRef.current.delete(cls.id);
-              }
               return {
                 ...cls,
                 name: row.name || cls.name,
-                active_room_code: nextRoom,
-                live_server_url: nextServerUrl,
               };
             });
             return matched ? updated : prev;
           });
-
-          const curEnrolled = enrolledClassRef.current;
-          if (
-            curEnrolled &&
-            ((row.id && curEnrolled.id === row.id) ||
-              (row.code && curEnrolled.code === row.code))
-          ) {
-            if (!nextRoom) {
-              setLocalLiveRoom((prev) =>
-                prev &&
-                ((row.id && prev.classId === row.id) ||
-                  (row.code && prev.classCode === row.code))
-                  ? null
-                  : prev
-              );
-            }
-          }
         }
       )
       .on(
@@ -753,125 +572,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     return () => {
       void client.removeChannel(channel);
     };
-  }, [announceClassLive, cloudProfile, lang, screenReaderMode, syncStudentClasses]);
-
-  // Localhost / offline-LAN 3s live class detection fallback (works unsigned).
-  useEffect(() => {
-    const classCode = enrolledClass?.code ? sanitizeClassCode(enrolledClass.code) : "";
-    if (!classCode || classCode.length < 4) {
-      setLocalLiveRoom(null);
-      lastLocalLiveKeyRef.current = null;
-      return;
-    }
-
-    const baseUrl =
-      normalizeServerBaseUrl(serverAddress) ||
-      (typeof window !== "undefined" && window.location.port === "3001"
-        ? `${window.location.protocol}//${window.location.hostname}:8000`
-        : null);
-    const url = `${baseUrl ?? ""}/api/v1/classes/by-code/${encodeURIComponent(classCode)}`;
-
-    let active = true;
-    let inFlight: AbortController | null = null;
-    let timer: number | null = null;
-
-    const pollOnce = async () => {
-      if (!active) return;
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (inFlight) inFlight.abort();
-      const controller = new AbortController();
-      inFlight = controller;
-      try {
-        const res = await fetch(url, {
-          method: "GET",
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!active) return;
-        if (res.status === 404) {
-          lastLocalLiveKeyRef.current = null;
-          setLocalLiveRoom(null);
-          const stillInCloud = joinedClassesRef.current.some(
-            (c) => sanitizeClassCode(c.code || "") === classCode
-          );
-          if (stillInCloud && timer !== null) {
-            window.clearInterval(timer);
-            timer = null;
-          }
-          if (!cloudProfile || !stillInCloud) {
-            setEnrolledClass(null);
-            try {
-              window.localStorage.removeItem(ENROLLED_CLASS_STORAGE_KEY);
-            } catch {
-              // ignore storage errors
-            }
-            setCloudRefreshTick((n) => n + 1);
-          }
-          if (cloudProfile) {
-            void syncStudentClasses(cloudProfile.full_name);
-          }
-          return;
-        }
-        if (!res.ok) return;
-        const data = (await res.json()) as Partial<ClassRecord> & {
-          live_server_url?: string | null;
-        };
-        if (!active) return;
-        const roomCode =
-          typeof data.active_room_code === "string" && data.active_room_code.trim()
-            ? data.active_room_code.trim()
-            : null;
-        if (roomCode) {
-          const resolvedName = data.name || enrolledClass?.name || classCode;
-          const resolvedId = data.id || enrolledClass?.id || classCode;
-          const resolvedCode = data.code || classCode;
-          const resolvedServer =
-            (typeof data.live_server_url === "string" && data.live_server_url.trim()
-              ? data.live_server_url.trim()
-              : null) || baseUrl;
-          const liveKey = `${resolvedId}:${roomCode}`;
-          setLocalLiveRoom({
-            classId: resolvedId,
-            className: resolvedName,
-            classCode: resolvedCode,
-            roomCode,
-            serverUrl: resolvedServer,
-          });
-          if (lastLocalLiveKeyRef.current !== liveKey) {
-            lastLocalLiveKeyRef.current = liveKey;
-            const knownCloudRoom = knownLiveRoomsRef.current.get(resolvedId);
-            if (knownCloudRoom !== roomCode) {
-              announceClassLive(resolvedName, roomCode);
-            }
-          }
-        } else {
-          lastLocalLiveKeyRef.current = null;
-          setLocalLiveRoom(null);
-        }
-      } catch {
-        // Offline / teacher local server unreachable — ignore quietly.
-      } finally {
-        if (inFlight === controller) inFlight = null;
-      }
-    };
-
-    void pollOnce();
-    timer = window.setInterval(() => {
-      void pollOnce();
-    }, 3_000);
-
-    const handleVisibility = () => {
-      if (!document.hidden) void pollOnce();
-    };
-    document.addEventListener("visibilitychange", handleVisibility);
-
-    return () => {
-      active = false;
-      if (timer !== null) window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", handleVisibility);
-      if (inFlight) inFlight.abort();
-    };
-  }, [announceClassLive, cloudProfile, enrolledClass?.code, enrolledClass?.id, enrolledClass?.name, serverAddress, syncStudentClasses]);
+  }, [cloudProfile, isHi, lang, screenReaderMode, syncStudentClasses]);
 
   const handleCopyAccountEmail = async () => {
     if (!cloudProfile?.email) return;
@@ -895,85 +596,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       speakOrAnnounce(msg, "assertive");
     }
   };
-  const [storedClassEndedNotice, setStoredClassEndedNotice] = useState<string | null>(null);
-
   useEffect(() => {
-    try {
-      const rawNotice = window.sessionStorage.getItem(CLASS_ENDED_NOTICE_STORAGE_KEY);
-      if (rawNotice && rawNotice.trim()) {
-        setStoredClassEndedNotice(rawNotice.trim());
-      }
-    } catch {
-      // ignore sessionStorage errors
-    }
-  }, []);
-
-  const defaultEndedNoticeText = isHi
-    ? "कक्षा समाप्त हो गई — आपके नोट्स और रिकॉर्डिंग सहेज लिए गए हैं।"
-    : "Class ended — your notes and recording were saved.";
-  const rawActiveNotice = classEndedNotice ?? storedClassEndedNotice;
-  const resolvedClassEndedNotice = rawActiveNotice
-    ? rawActiveNotice === "1" || rawActiveNotice === "true"
-      ? defaultEndedNoticeText
-      : rawActiveNotice
-    : null;
-
-  const dismissClassEndedNotice = () => {
-    setStoredClassEndedNotice(null);
-    try {
-      window.sessionStorage.removeItem(CLASS_ENDED_NOTICE_STORAGE_KEY);
-    } catch {
-      // ignore sessionStorage errors
-    }
-    onDismissClassEndedNotice?.();
-    window.setTimeout(() => {
-      const target =
-        (document.getElementById("student-class-code") as HTMLElement | null) ??
-        (document.getElementById("reader-main") as HTMLElement | null);
-      target?.focus({ preventScroll: true });
-    }, 0);
-  };
-
-  useEffect(() => {
-    if (!resolvedClassEndedNotice) return;
-    announceToScreenReader(resolvedClassEndedNotice, "assertive");
-    try {
-      window.scrollTo({ top: 0, behavior: "auto" });
-    } catch {
-      // ignore scroll errors
-    }
-    classEndedNoticeRef.current?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')) return;
-      e.preventDefault();
-      setStoredClassEndedNotice(null);
-      try {
-        window.sessionStorage.removeItem(CLASS_ENDED_NOTICE_STORAGE_KEY);
-      } catch {
-        // ignore sessionStorage errors
-      }
-      onDismissClassEndedNotice?.();
-      window.setTimeout(() => {
-        const target =
-          (document.getElementById("student-class-code") as HTMLElement | null) ??
-          (document.getElementById("reader-main") as HTMLElement | null);
-        target?.focus({ preventScroll: true });
-      }, 0);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [resolvedClassEndedNotice, onDismissClassEndedNotice]);
-
-  useEffect(() => {
-    try {
-      const savedAutoJoin = window.localStorage.getItem(AUTO_JOIN_LIVE_STORAGE_KEY);
-      if (savedAutoJoin === "true") {
-        setAutoJoinLive(true);
-      }
-    } catch {
-      // ignore storage errors
-    }
     try {
       const raw = window.localStorage.getItem(ENROLLED_CLASS_STORAGE_KEY);
       if (raw) {
@@ -1029,7 +652,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     setStatusMsg(null);
 
     const trimmedRaw = codeInput.trim();
-    const numericOnly = sanitizeRoomCode(trimmedRaw);
     const defaultTeacherServerUrl =
       typeof window !== "undefined" && window.location.port === "3001"
         ? `${window.location.protocol}//${window.location.hostname}:8000`
@@ -1052,8 +674,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
 
     if (!trimmedRaw) {
       const msg = isHi
-        ? "कृपया 6-अक्षर का कक्षा कोड या 4-अंक का लाइव रूम कोड दर्ज करें।"
-        : "Please enter a 6-character Class Code or 4-digit Live Room Code.";
+        ? "कृपया 6-अक्षर का कक्षा कोड दर्ज करें।"
+        : "Please enter a 6-character Class Code.";
       setErrorMsg(msg);
       playAlertClip("join_failed", lang, {
         earcon: "error",
@@ -1078,32 +700,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         // ignore profile persistence failure when connecting to remote server
       });
 
-      // 4-digit pure numeric input joins a live room directly
-      if (/^\d{4}$/.test(trimmedRaw) && isValidRoomCode(numericOnly)) {
-        const ok = await onJoinLiveRoom(numericOnly, serverBaseUrl, {
-          studentId: clientUuid,
-          displayName: cleanName,
-        });
-        if (!ok) {
-          const msg = isHi
-            ? `लाइव रूम ${numericOnly} नहीं मिला या समाप्त हो चुका है।`
-            : `Live room ${numericOnly} was not found or has ended.`;
-          setErrorMsg(msg);
-          playAlertClip("join_failed", lang, {
-            earcon: "error",
-            srText: msg,
-            screenReaderMode,
-          });
-        }
-        return;
-      }
-
-      // Otherwise treat as 6-character class code
       const classCode = sanitizeClassCode(trimmedRaw);
       if (classCode.length < 4) {
         const msg = isHi
-          ? "कृपया 6-अक्षर का कक्षा कोड या 4-अंक का लाइव रूम कोड दर्ज करें।"
-          : "Enter a valid 6-character Class Code or 4-digit Live Room Code.";
+          ? "कृपया 6-अक्षर का कक्षा कोड दर्ज करें।"
+          : "Enter a valid 6-character Class Code.";
         setErrorMsg(msg);
         playAlertClip("join_failed", lang, {
           earcon: "error",
@@ -1150,16 +751,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         setStatusMsg(joinedText);
         announceToScreenReader(joinedText, "polite");
 
-        if (joined.active_room_code) {
-          await onJoinLiveRoom(joined.active_room_code, serverBaseUrl, {
-            studentId: clientUuid,
-            displayName: cleanName,
-          });
-        }
-
         onJoinedClass({
           classRecord: joined.class,
-          activeRoomCode: joined.active_room_code,
           studentName: cleanName,
           serverBaseUrl,
         });
@@ -1193,8 +786,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
               code: cloudJoined.code,
               subject: cloudJoined.subject,
               teacher_name: cloudJoined.teacher_name,
-              active_room_code: cloudJoined.active_room_code,
-              live_server_url: cloudJoined.live_server_url,
             };
             return exists
               ? prev.map((c) => (c.id === cloudJoined.id ? nextItem : c))
@@ -1208,16 +799,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           announceToScreenReader(joinedText, "polite");
           setCloudRefreshTick((n) => n + 1);
 
-          const liveRoom = cloudJoined.active_room_code?.trim() || null;
-          const liveTarget = cloudJoined.live_server_url?.trim() || serverBaseUrl;
-          if (liveRoom) {
-            knownLiveRoomsRef.current.set(cloudJoined.id, liveRoom);
-            await onJoinLiveRoom(liveRoom, liveTarget, {
-              studentId: clientUuid,
-              displayName: cleanName,
-            });
-          }
-
           const nowIso = new Date().toISOString();
           onJoinedClass({
             classRecord: {
@@ -1226,7 +807,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
               name: cloudJoined.name,
               subject: cloudJoined.subject || "STEM",
               teacher_name: cloudJoined.teacher_name || "Teacher",
-              active_room_code: liveRoom,
               created_at: nowIso,
               updated_at: nowIso,
               enrolled_count: 1,
@@ -1234,9 +814,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
               quizzes_count: 0,
               open_doubts_count: 0,
             },
-            activeRoomCode: liveRoom,
             studentName: cleanName,
-            serverBaseUrl: liveTarget,
+            serverBaseUrl,
           });
           return;
         }
@@ -1281,52 +860,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     }, 60);
   }, []);
 
-  const findFirstLiveRoom = useCallback((): { roomCode: string; serverUrl: string | null; className: string } | null => {
-    for (const cls of joinedClassesRef.current) {
-      const localMatch =
-        localLiveRoom &&
-        (localLiveRoom.classId === cls.id || localLiveRoom.classCode === cls.code)
-          ? localLiveRoom
-          : null;
-      const roomCode = cls.active_room_code?.trim() || localMatch?.roomCode || "";
-      if (roomCode) {
-        return {
-          roomCode,
-          serverUrl:
-            cls.live_server_url ||
-            localMatch?.serverUrl ||
-            normalizeServerBaseUrl(serverAddress),
-          className: cls.name,
-        };
-      }
-    }
-    if (localLiveRoom?.roomCode) {
-      return {
-        roomCode: localLiveRoom.roomCode,
-        serverUrl: localLiveRoom.serverUrl,
-        className: localLiveRoom.className,
-      };
-    }
-    return null;
-  }, [localLiveRoom, serverAddress]);
-
-  // Optional opt-in Auto-Join Live Class (default false).
-  useEffect(() => {
-    if (!autoJoinLive || busy || joiningRoomCode) return;
-    const live = findFirstLiveRoom();
-    if (!live) return;
-    const cleanRoom = sanitizeRoomCode(live.roomCode);
-    if (!cleanRoom) return;
-    if (autoJoinedRoomsRef.current.has(cleanRoom)) return;
-    if (readManuallyLeftRooms().has(cleanRoom)) return;
-    autoJoinedRoomsRef.current.add(cleanRoom);
-    if (!announcedLiveRoomsRef.current.has(cleanRoom)) {
-      announcedLiveRoomsRef.current.add(cleanRoom);
-      playEarcon("classLive");
-    }
-    void handleJoinLiveClass(cleanRoom, live.serverUrl);
-  }, [autoJoinLive, busy, findFirstLiveRoom, handleJoinLiveClass, joinedClasses, joiningRoomCode, localLiveRoom]);
-
   // Once-per-app-launch cold-start cue when SR First is OFF
   useEffect(() => {
     if (screenReaderModeRef.current || typeof window === "undefined") return;
@@ -1339,58 +872,42 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
       if (screenReaderModeRef.current) return;
       if (isAlertAudioPlaying() || isAnySpeechControllerActive()) return;
       try {
-        if (window.sessionStorage.getItem(CLASS_ENDED_NOTICE_STORAGE_KEY)) return;
         if (window.sessionStorage.getItem(STUDENT_HOME_GREETED_KEY) === "1") return;
         window.sessionStorage.setItem(STUDENT_HOME_GREETED_KEY, "1");
       } catch {
         return;
       }
-      const live = findFirstLiveRoom();
       const base =
         langRef.current === "hi"
           ? "छात्र गृह। स्थिति के लिए I या सहायता के लिए 0 दबाएँ।"
           : "Student Home. Press I for status, or 0 for help.";
-      const livePart = live
-        ? langRef.current === "hi"
-          ? " लाइव कक्षा तैयार है, J दबाएँ।"
-          : " Live class ready, press J."
-        : "";
       playEarcon("start");
-      handleSpeakText(`${base}${livePart}`);
+      handleSpeakText(base);
     }, 650);
     return () => window.clearTimeout(timer);
     // Intentionally fire only once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Escape closes inline My Doubts / My Saved Study Guides panels and restores focus to trigger
+  // Escape closes inline My Doubts panel and restores focus to trigger
   useEffect(() => {
-    if (activeQuickTab === "none") return;
+    if (!doubtsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey) return;
       if (document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')) return;
       e.preventDefault();
-      const closing = activeQuickTab;
-      setActiveQuickTab("none");
+      setDoubtsOpen(false);
       speakOrAnnounce(
-        closing === "guides"
-          ? isHi
-            ? "अध्ययन गाइड बंद किए गए।"
-            : "My Saved Study Guides closed."
-          : isHi
-            ? "मेरे प्रश्न पैनल बंद किया गया।"
-            : "My Doubts panel closed.",
+        isHi ? "मेरे प्रश्न पैनल बंद किया गया।" : "My Doubts panel closed.",
         "polite"
       );
       window.setTimeout(() => {
-        const trigger =
-          closing === "guides" ? guidesTriggerBtnRef.current : doubtsTriggerBtnRef.current;
-        trigger?.focus();
+        doubtsTriggerBtnRef.current?.focus();
       }, 0);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeQuickTab, isHi, speakOrAnnounce]);
+  }, [doubtsOpen, isHi, speakOrAnnounce]);
 
   useImperativeHandle(
     ref,
@@ -1407,71 +924,19 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         }
         speakOrAnnounce(
           isHi
-            ? "कक्षा या लाइव रूम कोड बॉक्स पर फ़ोकस किया गया।"
-            : "Focused on Class or Live Room Code input.",
+            ? "कक्षा कोड बॉक्स पर फ़ोकस किया गया।"
+            : "Focused on Class Code input.",
           "polite"
         );
-      },
-      joinLiveClass: () => {
-        const live = findFirstLiveRoom();
-        if (live) {
-          speakOrAnnounce(
-            isHi
-              ? `${live.className} की लाइव कक्षा रूम ${live.roomCode} से जुड़ रहे हैं।`
-              : `Joining live class ${live.className}, room ${live.roomCode}.`,
-            "polite"
-          );
-          void handleJoinLiveClass(live.roomCode, live.serverUrl);
-          return true;
-        }
-        const el = document.getElementById("student-class-code") as HTMLInputElement | null;
-        if (el) {
-          el.focus();
-          try {
-            el.scrollIntoView({ behavior: "auto", block: "center" });
-          } catch {
-            // ignore
-          }
-        }
-        const msg = isHi
-          ? "अभी कोई लाइव कक्षा नहीं चल रही है। कोड दर्ज करने के लिए बॉक्स पर फ़ोकस किया गया।"
-          : "No live class is active right now. Focused on the class code box.";
-        speakOrAnnounce(msg, "polite");
-        return false;
-      },
-      toggleGuides: () => {
-        if (onOpenStudyGuides) {
-          onOpenStudyGuides();
-          return;
-        }
-        setActiveQuickTab((prev) => {
-          const next = prev === "guides" ? "none" : "guides";
-          speakOrAnnounce(
-            next === "guides"
-              ? isHi
-                ? "मेरे सहेजे गए अध्ययन गाइड खोले गए।"
-                : "My Saved Study Guides opened."
-              : isHi
-                ? "अध्ययन गाइड बंद किए गए।"
-                : "My Saved Study Guides closed.",
-            "polite"
-          );
-          if (next === "guides") {
-            focusHeadingById("saved-guides-heading");
-          } else {
-            window.setTimeout(() => guidesTriggerBtnRef.current?.focus(), 0);
-          }
-          return next;
-        });
       },
       toggleDoubts: () => {
         if (onOpenDoubts) {
           onOpenDoubts();
           return;
         }
-        setActiveQuickTab((prev) => {
-          const next = prev === "doubts" ? "none" : "doubts";
-          if (next === "doubts") {
+        setDoubtsOpen((prev) => {
+          const next = !prev;
+          if (next) {
             speakOrAnnounce(
               isHi ? "मेरे प्रश्न पैनल खोला गया।" : "My Doubts panel opened.",
               "polite"
@@ -1540,7 +1005,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         }
       },
       announceHomeStatus: () => {
-        const live = findFirstLiveRoom();
         const mod = screenReaderMode ? "Alt+Shift+" : "";
         const classSummary =
           joinedClassesRef.current.length > 0
@@ -1554,14 +1018,9 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
               : isHi
                 ? "अभी कोई जुड़ी कक्षा नहीं"
                 : "no joined classes yet";
-        const liveSummary = live
-          ? isHi
-            ? `। लाइव अभी: ${live.className}, रूम ${live.roomCode}`
-            : `. Live now: ${live.className}, room ${live.roomCode}`
-          : "";
         const msg = isHi
-          ? `छात्र गृह। ${classSummary}${liveSummary}। ${notesCount} अध्ययन गाइड, ${studentDoubtsCount} प्रश्न। शॉर्टकट: ${mod}J लाइव कक्षा या कोड, ${mod}L पुस्तकालय, ${mod}N गाइड, ${mod}D प्रश्न, ${mod}A शिक्षक से पूछें, ${mod}Q असाइनमेंट, ${mod}R रीफ्रेश, ${mod}P दृष्टि प्रोफ़ाइल, ${mod}V वॉइस कमांड, ${mod}0 सहायता।`
-          : `Student Home. ${classSummary}${liveSummary}. ${notesCount} saved study guides, ${studentDoubtsCount} doubts. Shortcuts: ${mod}J join live class or code box, ${mod}L library, ${mod}N study guides, ${mod}D doubts, ${mod}A ask teacher, ${mod}Q assignments, ${mod}R refresh, ${mod}P vision profile, ${mod}V voice commands, ${mod}0 help.`;
+          ? `छात्र गृह। ${classSummary}। ${studentDoubtsCount} प्रश्न। शॉर्टकट: ${mod}J कक्षा कोड, ${mod}L पुस्तकालय, ${mod}D प्रश्न, ${mod}A शिक्षक से पूछें, ${mod}Q असाइनमेंट, ${mod}R रीफ्रेश, ${mod}P दृष्टि प्रोफ़ाइल, ${mod}V वॉइस कमांड, ${mod}0 सहायता।`
+          : `Student Home. ${classSummary}. ${studentDoubtsCount} doubts. Shortcuts: ${mod}J class code box, ${mod}L library, ${mod}D doubts, ${mod}A ask teacher, ${mod}Q assignments, ${mod}R refresh, ${mod}P vision profile, ${mod}V voice commands, ${mod}0 help.`;
         setStatusMsg(msg);
         speakOrAnnounce(msg, "polite");
       },
@@ -1569,13 +1028,9 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
     [
       cloudProfile,
       enrolledClass,
-      findFirstLiveRoom,
       focusHeadingById,
-      handleJoinLiveClass,
       isHi,
-      notesCount,
       onOpenDoubts,
-      onOpenStudyGuides,
       openAskDoubtWithFocusCapture,
       screenReaderMode,
       speakOrAnnounce,
@@ -1664,8 +1119,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 ? "Alt+Shift शॉर्टकट सक्रिय · ऑटो-स्पीच बंद"
                 : "Alt+Shift shortcuts active · Auto-speech off"
               : isHi
-                ? "J: कक्षा · L: पुस्तकालय · N: गाइड · D: प्रश्न · A: पूछें · 0: सहायता"
-                : "J: Live/Code · L: Library · N: Guides · D: Doubts · A: Ask · 0: Help"}
+                ? "J: कोड · L: पुस्तकालय · D: प्रश्न · A: पूछें · 0: सहायता"
+                : "J: Code · L: Library · D: Doubts · A: Ask · 0: Help"}
           </span>
         </div>
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
@@ -1749,34 +1204,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         tabIndex={-1}
         className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
       >
-        {resolvedClassEndedNotice && (
-          <output
-            ref={classEndedNoticeRef}
-            tabIndex={-1}
-            aria-live="assertive"
-            className="w-full p-3.5 sm:p-4 lms-surface border-[1.5px] border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-primary)] flex items-center justify-between gap-3 focus:outline-2 focus:outline-[var(--accent)]"
-          >
-            <div className="flex items-start gap-2.5 min-w-0">
-              <CheckCircle2
-                className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5"
-                aria-hidden="true"
-              />
-              <p className="text-sm font-semibold leading-snug break-words">
-                {resolvedClassEndedNotice}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={dismissClassEndedNotice}
-              aria-keyshortcuts="Escape"
-              aria-label={isHi ? "सूचना बंद करें (Escape)" : "Dismiss class ended notice (Escape)"}
-              className="min-w-8 min-h-8 w-8 h-8 lms-control border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center justify-center shrink-0"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </output>
-        )}
-
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
             <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
@@ -1839,64 +1266,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
           )}
         </div>
 
-        {localLiveRoom &&
-          !(
-            cloudProfile &&
-            joinedClasses.some(
-              (cls) =>
-                (cls.id === localLiveRoom.classId || cls.code === localLiveRoom.classCode) &&
-                Boolean(cls.active_room_code || localLiveRoom.roomCode)
-            )
-          ) && (
-            <section
-              aria-label={isHi ? "लाइव कक्षा उपलब्ध" : "Live class available"}
-              className="w-full p-4 lms-card border-[1.5px] border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-ink)] flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                <span className="inline-flex items-center gap-1.5 lms-pill px-2.5 py-1 text-xs font-extrabold mono-data border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--danger-ink)] shrink-0">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2 w-2 rounded-full bg-current motion-safe:animate-pulse"
-                  />
-                  <span>
-                    {isHi
-                      ? `LIVE · रूम ${localLiveRoom.roomCode}`
-                      : `LIVE · Room ${localLiveRoom.roomCode}`}
-                  </span>
-                </span>
-                <div className="min-w-0">
-                  <p className="text-sm font-bold leading-snug break-words">
-                    {localLiveRoom.className}
-                  </p>
-                  <p className="text-xs font-semibold opacity-90">
-                    {isHi
-                      ? "शिक्षक की लाइव कक्षा शुरू हो गई है।"
-                      : "Your teacher's live class is in session."}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={joiningRoomCode === localLiveRoom.roomCode}
-                onClick={() =>
-                  void handleJoinLiveClass(localLiveRoom.roomCode, localLiveRoom.serverUrl)
-                }
-                className="min-h-10 px-4 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 hover:opacity-95 disabled:opacity-60 cursor-pointer"
-              >
-                <Radio className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>
-                  {joiningRoomCode === localLiveRoom.roomCode
-                    ? isHi
-                      ? "जुड़ रहे हैं..."
-                      : "Joining..."
-                    : isHi
-                      ? "लाइव कक्षा से जुड़ें"
-                      : "Join Live Class"}
-                </span>
-              </button>
-            </section>
-          )}
-
         {cloudProfile && joinedClasses.length > 0 && (
           <section
             aria-labelledby="student-classes-heading"
@@ -1927,78 +1296,28 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
               </button>
             </div>
             <ul className="grid grid-cols-1 gap-2.5">
-              {joinedClasses.map((cls) => {
-                const localMatch =
-                  localLiveRoom &&
-                  (localLiveRoom.classId === cls.id || localLiveRoom.classCode === cls.code)
-                    ? localLiveRoom
-                    : null;
-                const liveRoomCode = cls.active_room_code || localMatch?.roomCode || null;
-                const liveTargetUrl =
-                  cls.live_server_url || localMatch?.serverUrl || normalizeServerBaseUrl(serverAddress);
-                return (
-                  <li
-                    key={cls.id}
-                    className={`flex flex-wrap items-center justify-between gap-3 lms-control px-3.5 py-2.5 text-xs font-bold border ${
-                      liveRoomCode
-                        ? "bg-[var(--danger-bg)] text-[var(--danger-ink)] border-[var(--danger-border)]"
-                        : "bg-[var(--accent-soft)] text-[var(--ink-primary)] border-[var(--accent)]"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <CheckCircle2
-                        className={`w-4 h-4 shrink-0 ${
-                          liveRoomCode ? "text-[var(--danger-ink)]" : "text-[var(--accent)]"
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="text-sm font-bold break-words">{cls.name}</span>
-                      {(cls.subject || cls.teacher_name) && (
-                        <span
-                          className={`font-medium ${
-                            liveRoomCode ? "text-[var(--danger-ink)] opacity-90" : "text-[var(--ink-secondary)]"
-                          }`}
-                        >
-                          · {[cls.subject, cls.teacher_name].filter(Boolean).join(" · ")}
-                        </span>
-                      )}
-                      {cls.code && (
-                        <span className="mono-data text-[11px] opacity-85">({cls.code})</span>
-                      )}
-                    </div>
-                    {liveRoomCode && (
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1.5 lms-pill px-2.5 py-1 text-[11px] font-extrabold mono-data border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--danger-ink)]">
-                          <span
-                            aria-hidden="true"
-                            className="inline-block h-2 w-2 rounded-full bg-current motion-safe:animate-pulse"
-                          />
-                          <span>
-                            {isHi ? `LIVE · रूम ${liveRoomCode}` : `LIVE · Room ${liveRoomCode}`}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          disabled={joiningRoomCode === liveRoomCode}
-                          onClick={() => void handleJoinLiveClass(liveRoomCode, liveTargetUrl)}
-                          className="min-h-9 px-3.5 lms-control bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 cursor-pointer"
-                        >
-                          <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          <span>
-                            {joiningRoomCode === liveRoomCode
-                              ? isHi
-                                ? "जुड़ रहे हैं..."
-                                : "Joining..."
-                              : isHi
-                                ? "लाइव कक्षा से जुड़ें"
-                                : "Join Live Class"}
-                          </span>
-                        </button>
-                      </div>
+              {joinedClasses.map((cls) => (
+                <li
+                  key={cls.id}
+                  className="flex flex-wrap items-center justify-between gap-3 lms-control px-3.5 py-2.5 text-xs font-bold border bg-[var(--accent-soft)] text-[var(--ink-primary)] border-[var(--accent)]"
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <CheckCircle2
+                      className="w-4 h-4 shrink-0 text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                    <span className="text-sm font-bold break-words">{cls.name}</span>
+                    {(cls.subject || cls.teacher_name) && (
+                      <span className="font-medium text-[var(--ink-secondary)]">
+                        · {[cls.subject, cls.teacher_name].filter(Boolean).join(" · ")}
+                      </span>
                     )}
-                  </li>
-                );
-              })}
+                    {cls.code && (
+                      <span className="mono-data text-[11px] opacity-85">({cls.code})</span>
+                    )}
+                  </div>
+                </li>
+              ))}
             </ul>
           </section>
         )}
@@ -2020,8 +1339,8 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                   </h3>
                   <p className="text-sm text-[var(--ink-secondary)] mt-0.5">
                     {isHi
-                      ? "6-अक्षर का कक्षा कोड या 4-अंक का लाइव रूम कोड दर्ज करें।"
-                      : "Enter your 6-character Class Code or 4-digit Live Room Code."}
+                      ? "6-अक्षर का कक्षा कोड दर्ज करें।"
+                      : "Enter your 6-character Class Code."}
                   </p>
                   {enrolledClass && (
                     <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 lms-pill px-2.5 py-1 text-[11px] font-bold bg-[var(--accent-soft)] text-[var(--ink-primary)] border border-[var(--accent)]">
@@ -2036,7 +1355,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
               <form onSubmit={(e) => void handleJoinSubmit(e)} className="space-y-3.5" noValidate>
                 <div className="space-y-1">
                   <label htmlFor="student-class-code" className="block text-xs font-bold mono-data text-[var(--ink-primary)]">
-                    {isHi ? "कक्षा या रूम कोड" : "Class or Live Room Code"}
+                    {isHi ? "कक्षा कोड" : "Class Code"}
                   </label>
                   <input
                     id="student-class-code"
@@ -2048,7 +1367,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                       setCodeInput(next);
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    placeholder={isHi ? "जैसे: PHY12A या 4821" : "e.g. PHY12A or 4821"}
+                    placeholder={isHi ? "जैसे: PHY12A" : "e.g. PHY12A"}
                     className="w-full min-h-11 px-3.5 lms-control border border-[var(--border-muted)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] text-base font-bold mono-data tracking-wider uppercase"
                   />
                 </div>
@@ -2141,52 +1460,6 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                   </output>
                 )}
 
-                <div className="space-y-1">
-                  <label
-                    htmlFor="student-auto-join-live"
-                    className="flex items-center gap-2.5 min-h-9 px-3 py-1.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer select-none"
-                  >
-                    <input
-                      id="student-auto-join-live"
-                      type="checkbox"
-                      aria-describedby="student-auto-join-live-desc"
-                      checked={autoJoinLive}
-                      onChange={(e) => {
-                        const next = e.target.checked;
-                        setAutoJoinLive(next);
-                        playEarcon(next ? "toggleOn" : "toggleOff");
-                        try {
-                          window.localStorage.setItem(AUTO_JOIN_LIVE_STORAGE_KEY, String(next));
-                        } catch {
-                          // ignore storage errors
-                        }
-                        speakOrAnnounce(
-                          next
-                            ? isHi
-                              ? "लाइव कक्षा में स्वतः जुड़ना चालू। कक्षा शुरू होने पर आप स्वतः प्रवेश करेंगे।"
-                              : "Auto-join live classes enabled. You will join automatically when a class goes live."
-                            : isHi
-                              ? "लाइव कक्षा में स्वतः जुड़ना बंद।"
-                              : "Auto-join live classes disabled.",
-                          "polite"
-                        );
-                      }}
-                      className="h-4 w-4 accent-[var(--accent)] shrink-0 cursor-pointer"
-                    />
-                    <span>
-                      {isHi ? "लाइव कक्षा में स्वतः जुड़ें" : "Auto-join live classes"}
-                    </span>
-                  </label>
-                  <p
-                    id="student-auto-join-live-desc"
-                    className="text-[11px] text-[var(--ink-secondary)] px-1"
-                  >
-                    {isHi
-                      ? "चालू होने पर शिक्षक की लाइव कक्षा शुरू होते ही स्वतः जुड़ जाएंगे। बाहर निकलने के लिए लाइव बार में Leave दबाएँ।"
-                      : "When enabled, you enter automatically when your teacher starts a live class. Press Leave in the live bar to exit."}
-                  </p>
-                </div>
-
                 <button
                   type="submit"
                   disabled={busy}
@@ -2238,34 +1511,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
               </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <button
-                  ref={guidesTriggerBtnRef}
-                  type="button"
-                  onClick={() => {
-                    if (onOpenStudyGuides) {
-                      onOpenStudyGuides();
-                    } else {
-                      setActiveQuickTab((prev) => (prev === "guides" ? "none" : "guides"));
-                    }
-                  }}
-                  aria-pressed={activeQuickTab === "guides"}
-                  className="text-left p-3.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)] transition-colors space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <FileText className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-                    <span className="lms-pill px-2 py-0.5 text-[11px] font-bold mono-data bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                      {notesCount}
-                    </span>
-                  </div>
-                  <div className="text-sm font-bold">
-                    {isHi ? "मेरे सहेजे गए अध्ययन गाइड" : "My Saved Study Guides"}
-                  </div>
-                  <p className="text-xs text-[var(--ink-secondary)]">
-                    {isHi ? "ऑफ़लाइन रिवीज़न पैक और सारांश" : "Offline revision packs & notes"}
-                  </p>
-                </button>
-
+              <div className="pt-1">
                 <button
                   ref={doubtsTriggerBtnRef}
                   type="button"
@@ -2273,11 +1519,11 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                     if (onOpenDoubts) {
                       onOpenDoubts();
                     } else {
-                      setActiveQuickTab((prev) => (prev === "doubts" ? "none" : "doubts"));
+                      setDoubtsOpen((prev) => !prev);
                     }
                   }}
-                  aria-pressed={activeQuickTab === "doubts"}
-                  className="text-left p-3.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)] transition-colors space-y-1"
+                  aria-pressed={doubtsOpen}
+                  className="w-full text-left p-3.5 lms-control border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--accent-soft)] transition-colors space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <MessageSquare className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
@@ -2294,22 +1540,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
                 </button>
               </div>
 
-              {activeQuickTab === "guides" && (
-                <StudentNotesPanel
-                  key={`notes-${cloudRefreshTick}`}
-                  lang={lang}
-                  screenReaderMode={screenReaderMode}
-                  serverBaseUrl={
-                    typeof window !== "undefined" && window.location.port === "3001"
-                      ? null
-                      : normalizeServerBaseUrl(serverAddress)
-                  }
-                  onSpeakText={handleSpeakText}
-                  onCountChange={setNotesCount}
-                />
-              )}
-
-              {activeQuickTab === "doubts" && (
+              {doubtsOpen && (
                 <StudentDoubtsPanel
                   ref={doubtsPanelRef}
                   key={`doubts-${cloudRefreshTick}`}
@@ -2348,7 +1579,7 @@ export const StudentHome = forwardRef<StudentHomeHandle, StudentHomeProps>(funct
         onSpeakText={handleSpeakText}
         onClose={closeAskDoubtAndRestoreFocus}
         onSubmitted={() => {
-          setActiveQuickTab("doubts");
+          setDoubtsOpen(true);
         }}
       />
     </div>

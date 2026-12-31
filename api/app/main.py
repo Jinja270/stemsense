@@ -38,14 +38,12 @@ from api.app.pipeline import (
     schedule_session_page_prefetch,
     stream_session_page,
 )
-from api.app.rooms import (
+from api.app.routes_lms import (
     LAN_CORS_ORIGIN_REGEX,
     is_lan_hosting_enabled,
-    router as rooms_router,
+    router as lms_router,
 )
-from api.app.routes_lms import router as lms_router
 from api.app.routes_parity import read_upload_bounded, router as parity_router
-from api.app.storage.classroom_db import clear_all_active_rooms
 from api.app.samples import list_available_samples, load_sample_pdf_bytes
 from api.app.schemas import DocumentAnalysisResponse
 from api.app.tts import (
@@ -70,11 +68,7 @@ EXTENSION_CORS_ORIGIN_REGEX = r"^chrome-extension://[a-z0-9]+$"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Clear stale active_room_code pointers left over from prior server processes."""
-    try:
-        clear_all_active_rooms()
-    except Exception as exc:  # noqa: BLE001
-        logging.getLogger(__name__).warning("Startup active room cleanup skipped: %s", exc)
+    """Schedule background Supertonic TTS warmup on server startup."""
     import asyncio as _asyncio
     import os as _os
 
@@ -99,7 +93,6 @@ app = FastAPI(
 )
 
 app.include_router(parity_router)
-app.include_router(rooms_router)
 app.include_router(lms_router)
 
 _origin_regex = (

@@ -158,9 +158,9 @@ test.describe("STEMSense Phase 2 Custom Quiz, Gradebook & Timed Runner (E2E + WC
       await expect(dialog.getByText(/Score saved to teacher gradebook/i)).toBeVisible({ timeout: 10_000 });
       await dialog.getByRole("button", { name: /Close/i }).first().click();
 
-      // 4. Teacher opens Gradebook & Attendance, reviews score, overrides feedback, checks CSV
-      await teacher.getByRole("button", { name: /Gradebook & Attendance/i }).click();
-      await expect(teacher.getByRole("heading", { name: /^Gradebook & Attendance$/i })).toBeVisible();
+      // 4. Teacher opens Gradebook, reviews score, overrides feedback, checks CSV
+      await teacher.getByRole("button", { name: /Gradebook/i }).click();
+      await expect(teacher.getByRole("heading", { name: /Gradebook/i })).toBeVisible();
       await teacher.locator("#gb-class-select").selectOption({ label: `${testClassName} (${classCode})` });
 
       const studentRow = teacher.locator("tr", { hasText: "Asha Test" });

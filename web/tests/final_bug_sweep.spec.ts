@@ -217,10 +217,10 @@ test.describe("Final Bug Sweep Dual-Stack Verification (#19, #21, #22, #23, #46)
     }
   });
 
-  test("verifies #19 runtime proxy, #46 RBAC, #21 live custom timed quiz, #22 PDF sync, #23 reader doubts", async ({
+  test("verifies #19 runtime proxy, #46 RBAC, #23 async doubt dialog", async ({
     browser,
   }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(120_000);
 
     const teacherCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const studentCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -231,18 +231,6 @@ test.describe("Final Bug Sweep Dual-Stack Verification (#19, #21, #22, #23, #46)
     const issues: FatalIssue[] = [];
     attachListeners(teacher, "teacher", issues);
     attachListeners(student, "student", issues);
-
-    let capturedRoomToken = "";
-    teacher.on("response", async (res) => {
-      if (res.url().includes("/api/rooms") && res.request().method() === "POST" && res.status() < 300) {
-        try {
-          const data = (await res.json()) as { teacher_token?: string };
-          if (data.teacher_token) capturedRoomToken = data.teacher_token;
-        } catch {
-          // ignore non-json
-        }
-      }
-    });
 
     try {
       // =========================================================================
@@ -299,24 +287,9 @@ test.describe("Final Bug Sweep Dual-Stack Verification (#19, #21, #22, #23, #46)
       expect(stuClassesJson.classes.some((c) => c.id === cls.id)).toBe(true);
 
       // =========================================================================
-      // #21: Teacher pushes multi-question Custom Timed Quiz live -> Student sees ALL Qs + timer -> Gradebook
+      // #23: Student opens Self-Study Home -> My Doubts -> Ask Teacher (AsyncDoubtDialog)
+      //      and fetches /api/v1/students/{id}/classes from :8000
       // =========================================================================
-      const quizTitle = `Live Timed Sweep ${Date.now()}`;
-      const quizRes = await fetch(`${TEACHER_WEB_URL}/api/v1/classes/${cls.id}/quizzes`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: quizTitle,
-          time_limit_sec: 120,
-          is_published: true,
-          questions: [
-            { question: "Unit of wavelength?", options: ["Meter", "Hertz"], correct_index: 0, points: 1 },
-            { question: "Fringe width when lambda doubles?", options: ["Halves", "Doubles"], correct_index: 1, points: 1 },
-          ],
-        }),
-      });
-      expect(quizRes.status).toBe(201);
-
       await student.addInitScript(
         ({ sid, sname, serverUrl }) => {
           window.localStorage.setItem("stemsense.client_uuid.v1", sid);
@@ -326,141 +299,6 @@ test.describe("Final Bug Sweep Dual-Stack Verification (#19, #21, #22, #23, #46)
         { sid: studentId, sname: studentName, serverUrl: TEACHER_API_URL },
       );
 
-      await teacher.goto(`${TEACHER_WEB_URL}/?edition=teacher`, { waitUntil: "domcontentloaded" });
-      await expect(teacher.getByRole("heading", { name: /^My Classes$/i })).toBeVisible();
-      const classCard = teacher.locator("article", { hasText: cls.code }).first();
-      await expect(classCard).toBeVisible();
-      await classCard.getByRole("button", { name: /Launch Live Class/i }).click();
-
-      const startModal = teacher.getByRole("dialog", { name: /Start Live Class/i });
-      if ((await startModal.count()) > 0 && (await startModal.isVisible())) {
-        await startModal.getByRole("button", { name: /Start Class & Open Textbook/i }).click();
-      }
-      const meetBar = teacher.locator('section[aria-label^="Teacher live class controls"]');
-      await expect(meetBar).toBeVisible();
-      const barText = (await meetBar.textContent()) || "";
-      const roomMatch = barText.match(/Room (\d{4})/);
-      expect(roomMatch).not.toBeNull();
-      const roomCode = roomMatch![1];
-      await expect.poll(() => capturedRoomToken.length, { timeout: 10_000 }).toBeGreaterThan(0);
-
-      await student.goto(`${STUDENT_WEB_URL}/?edition=student`, { waitUntil: "domcontentloaded" });
-      await expect(student.locator("#student-class-code")).toBeVisible();
-      const serverToggle = student.getByRole("button", { name: /Teacher Server Address/i });
-      await serverToggle.click();
-      await student.locator("#student-server-url").fill(TEACHER_API_URL);
-      await student.locator("#student-class-code").fill(cls.code);
-      await student.locator("#student-display-name").fill(studentName);
-      await student.getByRole("button", { name: /^Join Class$/i }).click();
-      await expect(student.locator('section[aria-label^="Classroom Sync status"]')).toContainText(`Room ${roomCode}`);
-
-      // Navigate back to Teacher Dashboard (live room remains active) and click real "Push Live" button
-      await teacher.getByRole("button", { name: /Back to Dashboard/i }).click();
-      await teacher.getByRole("button", { name: /Assignments & Quizzes/i }).click();
-      await teacher.locator("#quiz-class-select").selectOption(cls.id);
-      const qCard = teacher.locator("article", { hasText: quizTitle }).first();
-      await expect(qCard).toBeVisible();
-      await qCard.getByRole("button", { name: /^Push Live$/i }).click();
-
-      // Student MUST see ALL questions + countdown timer in QuizDialog
-      const quizDialog = student.getByRole("dialog");
-      await expect(quizDialog).toContainText(/Unit of wavelength\?/i, { timeout: 15_000 });
-      await expect(quizDialog).toContainText(/0[012]:\d{2}/);
-      await assertZeroA11y(student, "Student Live Custom Timed Quiz Dialog");
-
-      await quizDialog.getByRole("button", { name: /Meter/i }).click();
-      await quizDialog.getByRole("button", { name: /Next Question/i }).click();
-      await expect(quizDialog).toContainText(/Fringe width when lambda doubles\?/i);
-      await quizDialog.getByRole("button", { name: /Doubles/i }).click();
-      await quizDialog.getByRole("button", { name: /See Score/i }).click();
-      await quizDialog.getByRole("button", { name: /Close/i }).first().click();
-
-      // Confirm auto-graded score landed in Teacher Gradebook
-      await expect
-        .poll(
-          async () => {
-            const gbRes = await fetch(`${TEACHER_WEB_URL}/api/v1/classes/${cls.id}/gradebook`);
-            const gbJson = (await gbRes.json()) as {
-              submissions: Array<{ student_name: string; score: number | null }>;
-            };
-            return gbJson.submissions.some((s) => s.student_name === studentName && (s.score ?? 0) >= 2);
-          },
-          { timeout: 15_000 },
-        )
-        .toBe(true);
-
-      // =========================================================================
-      // #22: Teacher uploads a small synthetic PDF -> Student receives/renders synced snapshot
-      // =========================================================================
-      const pdfBytes = createTinyValidPdf();
-      const form = new FormData();
-      form.append("file", new Blob([new Uint8Array(pdfBytes)], { type: "application/pdf" }), "sweep_synthetic.pdf");
-      const upRes = await fetch(`${TEACHER_WEB_URL}/api/v1/sessions/upload`, { method: "POST", body: form });
-      expect(upRes.status).toBe(200);
-      const upJson = (await upRes.json()) as { session_id: string };
-      expect(upJson.session_id).toBeTruthy();
-
-      const customDocKey = `upload:${upJson.session_id}`;
-      // Broadcast state_update + page_snapshot on Teacher WS using the real room token
-      await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(
-          `${TEACHER_API_URL.replace(/^http/, "ws")}/ws/rooms/${roomCode}?role=teacher&token=${encodeURIComponent(capturedRoomToken)}`,
-        );
-        const timer = setTimeout(() => {
-          ws.close();
-          reject(new Error("Teacher WS timed out sending PDF snapshot"));
-        }, 10_000);
-        ws.addEventListener("open", () => {
-          ws.send(
-            JSON.stringify({
-              type: "sync_page_content",
-              snapshot: {
-                doc_id: customDocKey,
-                page_number: 1,
-                title: "Sweep Synthetic PDF",
-                blocks: [
-                  {
-                    block_id: "b1",
-                    block_type: "paragraph",
-                    text_en: "Sweep Synthetic PDF: Diffraction Basics",
-                    text_hi: "डिफ्रैक्शन की मूल बातें",
-                  },
-                ],
-                narrations: {},
-              },
-            }),
-          );
-          ws.send(
-            JSON.stringify({
-              type: "sync_state",
-              state: {
-                doc_id: customDocKey,
-                page: 1,
-                active_block_id: "b1",
-                active_block_text: "Sweep Synthetic PDF: Diffraction Basics",
-                active_figure_id: null,
-              },
-            }),
-          );
-          setTimeout(() => {
-            clearTimeout(timer);
-            ws.close();
-            resolve();
-          }, 500);
-        });
-        ws.addEventListener("error", (err) => {
-          clearTimeout(timer);
-          reject(err);
-        });
-      });
-
-      await expect(student.getByText(/Sweep Synthetic PDF: Diffraction Basics/i).first()).toBeVisible({
-        timeout: 15_000,
-      });
-
-      // =========================================================================
-      // #23: Student opens Self-Study Reader AsyncDoubtDialog -> fetches /api/v1/students/{id}/classes from :8000
-      // =========================================================================
       let fetchedStudentClassesFromTeacher = false;
       student.on("request", (req) => {
         if (req.url().startsWith(TEACHER_API_URL) && req.url().includes(`/api/v1/students/${studentId}/classes`)) {
@@ -468,20 +306,6 @@ test.describe("Final Bug Sweep Dual-Stack Verification (#19, #21, #22, #23, #46)
         }
       });
 
-      await student.keyboard.press("4");
-      const askDialog = student.getByRole("dialog");
-      await expect(askDialog).toBeVisible();
-      const askInput = askDialog.locator("input, textarea").first();
-      await askInput.fill("What is diffraction?");
-      await askInput.press("Enter");
-      const escalateBtn = askDialog.getByRole("button", { name: /Still unclear\? Raise Doubt to Teacher/i });
-      await expect(escalateBtn).toBeVisible({ timeout: 20_000 });
-      await escalateBtn.click();
-
-      // Also verify AsyncDoubtDialog directly in Self-Study mode via Home -> My Doubts -> Ask Teacher
-      await askDialog.getByRole("button", { name: /Close/i }).first().click();
-      await student.locator('section[aria-label^="Classroom Sync status"]').getByRole("button", { name: /Leave Room/i }).click();
-      await expect(student.locator('section[aria-label^="Classroom Sync status"]')).toBeHidden({ timeout: 10_000 });
       await student.goto(`${STUDENT_WEB_URL}/?edition=student`, { waitUntil: "domcontentloaded" });
       await expect(student.getByRole("button", { name: /My Doubts/i })).toBeVisible({ timeout: 20_000 });
       await student.getByRole("button", { name: /My Doubts/i }).click();

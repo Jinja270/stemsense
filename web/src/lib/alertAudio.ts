@@ -3,21 +3,11 @@ import { playEarcon, type EarconKind } from "@/lib/audioCues";
 import { STOP_ALL_AUDIO_EVENT } from "@/lib/ttsClient";
 
 export type AlertClipId =
-  | "class_live_home"
-  | "class_live_bg"
   | "class_deleted"
   | "class_enrolled"
   | "new_assignment"
   | "new_quiz"
   | "doubt_reply_home"
-  | "live_quiz_pushed"
-  | "live_doubt_reply"
-  | "class_ended"
-  | "ws_disconnected"
-  | "mic_granted"
-  | "mic_revoked"
-  | "audio_blocked"
-  | "audio_failed"
   | "mic_blocked"
   | "sync_error"
   | "join_failed"
@@ -28,41 +18,25 @@ export type AlertClipId =
   | "quiz_15s_left"
   | "quiz_time_up"
   | "quiz_save_failed"
-  | "note_save_failed"
-  | "recording_failed"
   | "sync_dropped"
   | "tts_autoplay_blocked"
-  | "tts_unavailable"
-  | "not_in_live_class";
+  | "tts_unavailable";
 
 export type AlertLang = "en" | "hi";
 
 export const ALERT_AUDIO_CACHE_VERSION = "2";
 
 export const CORE_LIVE_ALERT_CLIPS: readonly AlertClipId[] = [
-  "class_live_home",
-  "class_live_bg",
-  "live_quiz_pushed",
-  "live_doubt_reply",
-  "class_ended",
-  "ws_disconnected",
-  "mic_granted",
-  "mic_revoked",
-  "audio_blocked",
-  "audio_failed",
+  "class_deleted",
+  "class_enrolled",
+  "new_assignment",
+  "new_quiz",
+  "doubt_reply_home",
   "sync_error",
   "join_failed",
 ];
 
 export const ALERT_CLIP_TEXT: Record<AlertClipId, { en: string; hi: string }> = {
-  class_live_home: {
-    en: "Class live. Press J.",
-    hi: "कक्षा लाइव। J दबाएँ।",
-  },
-  class_live_bg: {
-    en: "Class live. Press Alt J.",
-    hi: "लाइव कक्षा। Alt J दबाएँ।",
-  },
   class_deleted: {
     en: "Teacher removed this class.",
     hi: "शिक्षक ने कक्षा हटाई।",
@@ -82,38 +56,6 @@ export const ALERT_CLIP_TEXT: Record<AlertClipId, { en: string; hi: string }> = 
   doubt_reply_home: {
     en: "Teacher replied. Press D.",
     hi: "उत्तर मिला। D दबाएँ।",
-  },
-  live_quiz_pushed: {
-    en: "Quiz started. Press Alt Q.",
-    hi: "क्विज़ शुरू। Alt Q दबाएँ।",
-  },
-  live_doubt_reply: {
-    en: "Teacher replied. Press Alt R.",
-    hi: "उत्तर मिला। Alt R दबाएँ।",
-  },
-  class_ended: {
-    en: "Class ended. Saving notes.",
-    hi: "कक्षा समाप्त। नोट्स सहेज रहे।",
-  },
-  ws_disconnected: {
-    en: "Disconnected from live class.",
-    hi: "लाइव कक्षा कट गई।",
-  },
-  mic_granted: {
-    en: "Mic ready. Press Alt M.",
-    hi: "माइक तैयार। Alt M दबाएँ।",
-  },
-  mic_revoked: {
-    en: "Teacher muted your mic.",
-    hi: "शिक्षक ने माइक बंद किया।",
-  },
-  audio_blocked: {
-    en: "Audio blocked. Press Alt U.",
-    hi: "ऑडियो रुका। Alt U दबाएँ।",
-  },
-  audio_failed: {
-    en: "Audio connection failed.",
-    hi: "ऑडियो कनेक्शन विफल।",
   },
   mic_blocked: {
     en: "Microphone permission blocked.",
@@ -155,14 +97,6 @@ export const ALERT_CLIP_TEXT: Record<AlertClipId, { en: string; hi: string }> = 
     en: "Save failed. Press R.",
     hi: "सहेजना विफल। R दबाएँ।",
   },
-  note_save_failed: {
-    en: "Note save failed.",
-    hi: "नोट सहेजना विफल।",
-  },
-  recording_failed: {
-    en: "Recording failed.",
-    hi: "रिकॉर्डिंग विफल हुई।",
-  },
   sync_dropped: {
     en: "Sync failed. Check connection.",
     hi: "सिंक विफल। कनेक्शन जाँचें।",
@@ -174,10 +108,6 @@ export const ALERT_CLIP_TEXT: Record<AlertClipId, { en: string; hi: string }> = 
   tts_unavailable: {
     en: "Speech engine unavailable.",
     hi: "आवाज़ इंजन उपलब्ध नहीं।",
-  },
-  not_in_live_class: {
-    en: "Not in live class.",
-    hi: "लाइव कक्षा में नहीं।",
   },
 };
 
@@ -255,20 +185,16 @@ function fallbackEarconForClip(clipId: AlertClipId): EarconKind {
     clipId.endsWith("_failed") ||
     clipId.endsWith("_error") ||
     clipId.endsWith("_blocked") ||
-    clipId === "ws_disconnected" ||
     clipId === "sync_dropped" ||
     clipId === "tts_unavailable"
   ) {
     return "error";
   }
-  if (clipId === "live_quiz_pushed" || clipId === "new_quiz" || clipId === "new_assignment") {
+  if (clipId === "new_quiz" || clipId === "new_assignment") {
     return "quizAlert";
   }
-  if (clipId === "live_doubt_reply" || clipId === "doubt_reply_home") {
+  if (clipId === "doubt_reply_home") {
     return "teacherReply";
-  }
-  if (clipId === "mic_granted") {
-    return "micReady";
   }
   return "classLive";
 }

@@ -1,19 +1,15 @@
 """Adversarial red-team hardening tests for STEMSense.
 
 Probes:
-- Classroom Sync WebSocket security, non-ASCII tokens, malformed/oversized/binary frames,
-  privilege escalation, mid-broadcast dead-socket pruning, TTL expiry, and room cap.
 - Document ingest resilience: 0-byte files, fake PDFs, encrypted PDFs, path-traversal
   filenames, encrypted/corrupt ZIP archives, and HTML import title traversal.
-- XSS & XML sanitization across tactile SVG export, MathML conversion, HTML import,
-  and Classroom Sync payloads.
+- XSS & XML sanitization across tactile SVG export, MathML conversion, and HTML import.
 - Fresh-clone 100% offline parity: zero ONNX weights, STEMSENSE_DISABLE_YOLO=1,
   unavailable Supertonic 3 & Kokoro weights, and no API keys.
 """
 
 from __future__ import annotations
 
-import asyncio
 import io
 from pathlib import Path
 from typing import Any
@@ -24,17 +20,11 @@ import zlib
 from fastapi.testclient import TestClient
 import pymupdf
 import pytest
-from starlette.websockets import WebSocketDisconnect
 
 from api.app.config import Settings, get_settings
 from api.app.ingest.layout import clear_onnx_detector_cache, detect_page_layout
 from api.app.ingest.normalize import normalize_pdf
 from api.app.main import app, get_tts_dependencies
-from api.app.rooms import (
-    MAX_WS_MESSAGE_BYTES,
-    WS_CLOSE_UNAUTHORIZED,
-    ClassroomRoomManager,
-)
 from api.app.tts import engine as tts_engine
 
 
@@ -62,48 +52,6 @@ def _make_encrypted_pdf() -> bytes:
     )
     doc.close()
     return data
-
-
-def _receive_until_type(ws: Any, target_type: str, max_messages: int = 12) -> dict[str, Any]:
-    seen: list[str] = []
-    for _ in range(max_messages):
-        msg = ws.receive_json()
-        mtype = str(msg.get("type"))
-        seen.append(mtype)
-        if mtype == target_type:
-            return msg
-    raise AssertionError(f"Expected {target_type!r}, saw {seen!r}")
-
-
-def _create_room(client: TestClient, **kwargs: Any) -> dict[str, Any]:
-    resp = client.post("/api/rooms", **kwargs)
-    assert resp.status_code == 201, resp.text
-    return resp.json()
-
-
-def _end_room(client: TestClient, code: str, token: str) -> None:
-    try:
-        with client.websocket_connect(f"/ws/rooms/{code}?role=teacher&token={token}") as ws:
-            _receive_until_type(ws, "state_sync")
-            ws.send_json({"type": "end_room"})
-            _receive_until_type(ws, "room_ended")
-    except Exception:
-        pass
-
-
-class _FakeWebSocket:
-    def __init__(self, *, fail_send: bool = False) -> None:
-        self.fail_send = fail_send
-        self.sent: list[dict[str, Any]] = []
-        self.closed_codes: list[int] = []
-
-    async def send_json(self, message: dict[str, Any]) -> None:
-        if self.fail_send:
-            raise RuntimeError("Simulated broken socket mid-broadcast")
-        self.sent.append(message)
-
-    async def close(self, code: int = 1000, reason: str = "") -> None:
-        self.closed_codes.append(code)
 
 
 def _make_corrupt_deflate_docx() -> bytes:
@@ -149,158 +97,6 @@ def _make_zip_bomb_docx() -> bytes:
         )
         zf.writestr("word/media/bomb.png", b"\x00" * 12_000_000)
     return buf.getvalue()
-
-
-# ---------------------------------------------------------------------------
-# 1. Classroom WebSocket Stress & Security
-# ---------------------------------------------------------------------------
-
-def test_ws_malformed_and_oversized_frames_stay_alive() -> None:
-    client = TestClient(app)
-    created = _create_room(client)
-    code, token = created["code"], created["teacher_token"]
-    try:
-        with client.websocket_connect(f"/ws/rooms/{code}?role=teacher&token={token}") as ws:
-            _receive_until_type(ws, "state_sync")
-            _receive_until_type(ws, "tally_update")
-
-            for bad_frame in ("not-json{{{", "[]", "123", '"str"', "{}", '{"type": 42}'):
-                ws.send_text(bad_frame)
-                err = ws.receive_json()
-                assert err["type"] == "error"
-
-            # ASCII oversized frame
-            ws.send_text("x" * (MAX_WS_MESSAGE_BYTES + 10))
-            assert ws.receive_json()["type"] == "error"
-
-            # Multi-byte UTF-8 frame: len(str) < cap, len(utf8) > cap
-            utf8_payload = "क" * ((MAX_WS_MESSAGE_BYTES // 3) + 100)
-            assert len(utf8_payload) < MAX_WS_MESSAGE_BYTES
-            assert len(utf8_payload.encode("utf-8")) > MAX_WS_MESSAGE_BYTES
-            ws.send_text(utf8_payload)
-            assert ws.receive_json()["type"] == "error"
-
-            # Connection must still respond cleanly to ping
-            ws.send_json({"type": "ping"})
-            assert ws.receive_json() == {"type": "pong"}
-    finally:
-        _end_room(client, code, token)
-
-
-def test_ws_non_ascii_teacher_token_returns_4403_not_crash() -> None:
-    client = TestClient(app)
-    created = _create_room(client)
-    code, token = created["code"], created["teacher_token"]
-    try:
-        with client.websocket_connect(f"/ws/rooms/{code}?role=teacher&token=h%C3%A9llo%E2%9C%93") as ws:
-            with pytest.raises(WebSocketDisconnect) as exc_info:
-                ws.receive_json()
-            assert exc_info.value.code == WS_CLOSE_UNAUTHORIZED
-    finally:
-        _end_room(client, code, token)
-
-
-def test_ws_student_cannot_broadcast_or_end_room() -> None:
-    client = TestClient(app)
-    created = _create_room(client)
-    code, token = created["code"], created["teacher_token"]
-    try:
-        with client.websocket_connect(f"/ws/rooms/{code}?role=student") as sws:
-            _receive_until_type(sws, "state_sync")
-            for forbidden in (
-                {"type": "sync_state", "page": 99},
-                {
-                    "type": "push_quiz",
-                    "quiz": {"question": "Hack?", "options": ["Yes", "No"], "correct_index": 0},
-                },
-                {"type": "clear_repeat_pings"},
-                {"type": "end_room"},
-            ):
-                sws.send_json(forbidden)
-                resp = sws.receive_json()
-                assert resp["type"] == "error"
-                assert "unauthorized" in resp["message"].lower()
-
-        pub = client.get(f"/api/rooms/{code}").json()
-        assert pub["state"]["page"] is None
-        assert pub["state"]["pushed_quiz"] is None
-    finally:
-        _end_room(client, code, token)
-
-
-def test_ws_dead_sockets_prune_mid_broadcast_and_room_caps() -> None:
-    async def _run() -> None:
-        mgr = ClassroomRoomManager(ttl_seconds=0.05, max_rooms=2)
-        r1 = await mgr.create_room()
-        await mgr.create_room()
-
-        # Max-room cap enforced
-        with pytest.raises(RuntimeError):
-            await mgr.create_room()
-
-        code = r1["code"]
-        room = mgr._rooms[code]
-        dead_student = _FakeWebSocket(fail_send=True)
-        alive_student = _FakeWebSocket(fail_send=False)
-        dead_teacher = _FakeWebSocket(fail_send=True)
-        alive_teacher = _FakeWebSocket(fail_send=False)
-
-        room.student_sockets["s_dead"] = dead_student  # type: ignore[assignment]
-        room.student_sockets["s_alive"] = alive_student  # type: ignore[assignment]
-        room.quiz_answered_conn_ids.add("s_dead")
-        room.teacher_sockets["t_dead"] = dead_teacher  # type: ignore[assignment]
-        room.teacher_sockets["t_alive"] = alive_teacher  # type: ignore[assignment]
-
-        await mgr._broadcast_and_prune(
-            code,
-            teachers=True,
-            students=True,
-            message={"type": "state_sync", "code": code, "state": {}},
-        )
-
-        # Dead sockets and their quiz tracking must be pruned cleanly; alive receive message
-        assert "s_dead" not in room.student_sockets
-        assert "s_dead" not in room.quiz_answered_conn_ids
-        assert "t_dead" not in room.teacher_sockets
-        assert "s_alive" in room.student_sockets
-        assert "t_alive" in room.teacher_sockets
-        assert len(alive_student.sent) == 1
-        assert alive_teacher.sent[0]["type"] == "state_sync"
-        assert alive_teacher.sent[1]["type"] == "tally_update"
-        assert alive_teacher.sent[1]["student_count"] == 1
-
-        # TTL expiry cleanup closes remaining sockets and frees capacity
-        await asyncio.sleep(0.08)
-        expired_count = await mgr.cleanup_expired()
-        assert expired_count == 2
-        assert len(mgr._rooms) == 0
-        assert alive_student.closed_codes == [1000]
-        assert alive_teacher.closed_codes == [1000]
-
-        r3 = await mgr.create_room()
-        assert r3["code"]
-
-    asyncio.run(_run())
-
-
-def test_ws_origin_host_rejects_injection_payloads() -> None:
-    client = TestClient(app)
-    for bad_host in (
-        "evil.com/<script>alert(1)</script>",
-        "javascript:alert(1)",
-        "127.0.0.1:99999",
-        "127.0.0.1:0",
-        "127.0.0.1\r\nX-Injected: 1",
-    ):
-        created = _create_room(client, json={"origin_host": bad_host})
-        try:
-            assert created["join_url"].startswith("http://127.0.0.1:3000/?room=") or (
-                created["join_url"].startswith(f"http://{created['lan_ip']}:3000/?room=")
-            )
-            assert "<script" not in created["join_url"].lower()
-            assert "\r" not in created["join_url"]
-        finally:
-            _end_room(client, created["code"], created["teacher_token"])
 
 
 # ---------------------------------------------------------------------------
@@ -478,37 +274,6 @@ def test_xss_html_import_strips_script_and_inline_handlers() -> None:
     assert "evil" not in all_text.lower()
 
 
-def test_xss_classroom_sync_state_and_quiz_sanitized() -> None:
-    client = TestClient(app)
-    created = _create_room(client)
-    code, token = created["code"], created["teacher_token"]
-    try:
-        with client.websocket_connect(f"/ws/rooms/{code}?role=teacher&token={token}") as tws:
-            _receive_until_type(tws, "state_sync")
-            _receive_until_type(tws, "tally_update")
-
-            tws.send_json(
-                {
-                    "type": "sync_state",
-                    "doc_id": "<script>alert(1)</script>chapter1",
-                    "active_figure_id": '<img src=x onerror="alert(2)">fig1',
-                    "pushed_quiz": {
-                        "question": "What is <script>alert(3)</script> Ohm's law?",
-                        "options": ["V = IR", '<img src=x onerror="alert(4)"> P = VI'],
-                        "correct_index": 0,
-                        "explanation": "Check <svg onload=alert(5)> V = IR.",
-                    },
-                }
-            )
-            ack = _receive_until_type(tws, "state_ack")
-            state_blob = str(ack["state"]).lower()
-            assert "<script" not in state_blob, f"Raw <script leaked in room state: {ack['state']!r}"
-            assert "onerror=" not in state_blob, f"Raw onerror= leaked in room state: {ack['state']!r}"
-            assert "onload=" not in state_blob, f"Raw onload= leaked in room state: {ack['state']!r}"
-    finally:
-        _end_room(client, code, token)
-
-
 # ---------------------------------------------------------------------------
 # 4. Fresh-Clone 100% Offline Parity
 # ---------------------------------------------------------------------------
@@ -581,7 +346,7 @@ def test_fresh_clone_offline_parity_boots_and_degrades_cleanly(
 
 def test_cors_allows_student_port_3001_preflight_and_lan_regex() -> None:
     import re
-    from api.app.rooms import LAN_CORS_ORIGIN_REGEX
+    from api.app.routes_lms import LAN_CORS_ORIGIN_REGEX
 
     client = TestClient(app)
     resp = client.options(
