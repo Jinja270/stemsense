@@ -31,3 +31,9 @@ data/doubt_audio/
 scripts/bench_fixtures/
 *.log
 mindmap-out/
+demo_video/node_modules/
+demo_video/raw/
+demo_video/out/
+demo_video/studio/node_modules/
+pitch_deck/node_modules/
+pitch_deck/review/
