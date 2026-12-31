@@ -2499,7 +2499,6 @@ export function WorkspaceShell() {
 
   const handleLanguageChange = useCallback(
     (nextLang: LanguageCode) => {
-      if (nextLang === langRef.current) return;
       stopPlayback(true);
       langRef.current = nextLang;
       setLang(nextLang);
@@ -3470,10 +3469,19 @@ export function WorkspaceShell() {
         break;
       }
       case "set_lang":
+        studyLangRef.current = cmd.lang;
         setStudyLang(cmd.lang);
+        try {
+          window.localStorage.setItem("stemsense.study_lang.v1", cmd.lang);
+        } catch {
+          // ignore
+        }
         if (cmd.lang === "hi" || cmd.lang === "en") {
           handleLanguageChange(cmd.lang);
         } else {
+          const nextVoice = getDefaultVoice(cmd.lang, voicesRef.current);
+          voiceRef.current = nextVoice;
+          setSelectedVoice(nextVoice);
           playEarcon("tick");
           setStatusMessage(`Study language set to ${cmd.lang.toUpperCase()}.`);
         }
@@ -7892,6 +7900,9 @@ export function WorkspaceShell() {
             langRef.current = next;
             studyLangRef.current = next;
             setStudyLang(next);
+            const nextVoice = getDefaultVoice(next, voicesRef.current);
+            voiceRef.current = nextVoice;
+            setSelectedVoice(nextVoice);
             try {
               window.localStorage.setItem("stemsense.study_lang.v1", next);
             } catch {
@@ -8059,6 +8070,9 @@ export function WorkspaceShell() {
             langRef.current = next;
             studyLangRef.current = next;
             setStudyLang(next);
+            const nextVoice = getDefaultVoice(next, voicesRef.current);
+            voiceRef.current = nextVoice;
+            setSelectedVoice(nextVoice);
             try {
               window.localStorage.setItem("stemsense.study_lang.v1", next);
             } catch {
@@ -8167,6 +8181,9 @@ export function WorkspaceShell() {
           langRef.current = next;
           studyLangRef.current = next;
           setStudyLang(next);
+          const nextVoice = getDefaultVoice(next, voicesRef.current);
+          voiceRef.current = nextVoice;
+          setSelectedVoice(nextVoice);
           try {
             window.localStorage.setItem("stemsense.study_lang.v1", next);
           } catch {
